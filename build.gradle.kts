@@ -314,7 +314,7 @@ mixin {
 //    }
     dumpTargetOnFailure = true
 
-    isQuiet = true
+    isQuiet = false
 }
 
 tasks.withType<JavaCompile> {
@@ -367,16 +367,8 @@ tasks.named<Jar>("jar") {
     finalizedBy("reobfJar")
 }
 
-// jarJar (-all.jar) тоже должен пройти reobf, иначе в нём останутся
-// mojmap-имена (например, player вместо f_91074_) и Forge не найдёт поля в Minecraft
-if (!tasks.names.contains("reobfJarJar")) {
-    val reobfContainer = extensions.getByName("reobf") as org.gradle.api.NamedDomainObjectContainer<*>
-    reobfContainer.create("jarJar")
-}
-
 tasks.named<Jar>("jarJar") {
     from("COPYING", "COPYING.LESSER")
-    finalizedBy("reobfJarJar")
 }
 
 java {
