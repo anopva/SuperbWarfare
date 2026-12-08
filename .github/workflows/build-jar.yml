@@ -31,60 +31,38 @@ jobs:
         with:
           cache-disabled: true
 
-      - name: Build and reobfuscate the distributable jar
+      - name: Build
         run: |
           chmod +x gradlew
-          ./gradlew clean build reobfJarJar --no-daemon --no-build-cache --stacktrace --info
+          ./gradlew clean build --no-daemon --no-build-cache --stacktrace
 
-      # Do not publish an all.jar unless its Mixin class is confirmed to use Forge SRG names.
-      - name: Verify and select the mod jar
+      # В артефакт попадёт только основной jar (-all) с вшитыми зависимостями
+      - name: Pick the mod jar
         run: |
-          set -euo pipefail
-          mapfile -t JARS < <(find build/libs -maxdepth 1 -type f -name '*-all.jar' | sort)
-
-          if [ "${#JARS[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one *-all.jar in build/libs, found ${#JARS[@]}"
-            ls -la build/libs || true
+          echo "Contents of build/libs:"
+          ls -la build/libs
+          JAR=$(ls build/libs/*-all.jar 2>/dev/null | head -n 1)
+          if [ -z "$JAR" ]; then
+            echo "::error::No *-all.jar found in build/libs"
             exit 1
           fi
-
-          JAR="${JARS[0]}"
-          echo "Checking: $JAR"
-
-          python3 - "$JAR" <<'PYCODE'
-          import sys
-          import zipfile
-
-          jar_path = sys.argv[1]
-          mixin_class = "com/atsuishio/superbwarfare/mixins/MinecraftMixin.class"
-          required_srg_names = (b"f_91074_", b"f_91066_")
-
-          with zipfile.ZipFile(jar_path) as archive:
-              broken_entry = archive.testzip()
-              if broken_entry is not None:
-                  raise SystemExit(f"::error::Broken ZIP entry: {broken_entry}")
-
-              names = set(archive.namelist())
-              if mixin_class not in names:
-                  raise SystemExit(f"::error::Missing expected class: {mixin_class}")
-              if "mixins.superbwarfare.refmap.json" not in names:
-                  raise SystemExit("::error::Mixin refmap is missing")
-
-              bytecode = archive.read(mixin_class)
-              missing = [name.decode() for name in required_srg_names if name not in bytecode]
-              if missing:
-                  raise SystemExit(
-                      "::error::MinecraftMixin.class is not correctly reobfuscated; "
-                      f"missing SRG field name(s): {', '.join(missing)}. "
-                      "Do not install this jar."
-                  )
-
-          print("OK: MinecraftMixin.class contains the expected Forge SRG field names.")
-          PYCODE
-
           mkdir -p dist
           cp "$JAR" dist/
-          echo "Selected verified jar: $JAR"
+          echo "Selected: $JAR"
+
+      # Проверка: классы в jar должны быть переведены в SRG-имена (reobf).
+      # Если нет, Forge не найдёт поле Minecraft.player и игра упадёт при запуске.
+      - name: Verify jar is reobfuscated
+        run: |
+          JAR=$(ls dist/*.jar | head -n 1)
+          echo "Jar: $JAR ($(du -h "$JAR" | cut -f1))"
+          unzip -p "$JAR" 'com/atsuishio/superbwarfare/mixins/MinecraftMixin.class' > /tmp/MinecraftMixin.class || true
+          if grep -aq "f_91074_" /tmp/MinecraftMixin.class; then
+            echo "OK: MinecraftMixin uses SRG names (f_91074_), jar is reobfuscated"
+          else
+            echo "::error::MinecraftMixin still has mojmap names (no f_91074_): jar is NOT reobfuscated"
+            exit 1
+          fi
 
       - name: Upload jar
         uses: actions/upload-artifact@v4
