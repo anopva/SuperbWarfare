@@ -83,6 +83,9 @@ jobs:
           JAR=$(ls dist/*.jar | head -n 1)
           echo "Jar: $JAR"
 
+          echo "--- [mixinfix] lines from build.log:"
+          grep -n "\[mixinfix\]" build.log | cut -c1-600 || echo "  (none: patch not applied)"
+
           echo "--- refmap / mixin json files in jar:"
           unzip -Z1 "$JAR" | grep -i -E "refmap|mixins.*\.json" || echo "  (none found)"
 
