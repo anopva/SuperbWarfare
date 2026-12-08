@@ -388,4 +388,22 @@ kotlin {
     jvmToolchain(17)
 }
 
-// 确保 Mixin AP 能在 FG6 的编译管线中正确运行
+// Передаём mapping от Mixin AP в reobf (иначе @Shadow-поля не переименуются в SRG-имена).
+// Блок сам пишет в лог строки [mixinfix], чтобы было видно, сработал ли он.
+val mixinTsrg = layout.buildDirectory.file("tmp/compileJava/compileJava-mappings.tsrg")
+
+listOf("reobfJar", "reobfJarJar").forEach { taskName ->
+    tasks.matching { it.name == taskName }.configureEach {
+        dependsOn(tasks.named("compileJava"))
+        val getter = javaClass.methods.firstOrNull { it.name == "getExtraMappings" }
+        if (getter != null) {
+            (getter.invoke(this) as ConfigurableFileCollection).from(mixinTsrg)
+            logger.lifecycle("[mixinfix] $taskName: extraMappings += ${mixinTsrg.get().asFile}")
+        } else {
+            logger.lifecycle(
+                "[mixinfix] $taskName: no getExtraMappings(); mapping-related methods = " +
+                    javaClass.methods.map { it.name }.filter { it.contains("apping", true) }.distinct()
+            )
+        }
+    }
+}
