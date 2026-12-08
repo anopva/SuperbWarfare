@@ -4,6 +4,7 @@ import com.atsuishio.superbwarfare.Mod.Companion.queueServerWork
 import com.atsuishio.superbwarfare.config.server.VehicleConfig
 import com.atsuishio.superbwarfare.data.vehicle.subdata.DestroyInfo
 import com.atsuishio.superbwarfare.data.vehicle.subdata.VehicleType
+import com.atsuishio.superbwarfare.entity.vehicle.DroneEntity
 import com.atsuishio.superbwarfare.entity.vehicle.TurretWreckEntity
 import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity
 import com.atsuishio.superbwarfare.entity.vehicle.utils.VehicleVecUtils.getYRotFromVector
@@ -89,6 +90,11 @@ object VehicleDestroyUtils {
 
                 if (!destroyInfo.explodeBlocks) {
                     explosion.keepBlock()
+                }
+
+                // Взрыв при уничтожении дрона: защита редстоун-блоков от слабых взрывов
+                if (vehicle is DroneEntity) {
+                    explosion.protectRedstone(true)
                 }
 
                 explosion.explode()
