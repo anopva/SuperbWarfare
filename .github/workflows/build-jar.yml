@@ -33,8 +33,29 @@ jobs:
 
       - name: Build
         run: |
+          set -o pipefail
           chmod +x gradlew
-          ./gradlew clean build --no-daemon --no-build-cache --stacktrace
+          ./gradlew clean build --no-daemon --no-build-cache --stacktrace --console=plain 2>&1 | tee build.log
+
+      # Диагностика: какие reobf-задачи выполнились и какие jar реально прошли reobf
+      - name: Diagnostics (reobf tasks and jars)
+        if: always()
+        run: |
+          echo "--- reobf / jarJar lines from Gradle log:"
+          grep -n -i -E "reobf|jarJar" build.log || echo "(none)"
+          echo "--- jars in build/libs:"
+          for J in build/libs/*.jar; do
+            rm -f /tmp/mm.class
+            unzip -p "$J" 'com/atsuishio/superbwarfare/mixins/MinecraftMixin.class' > /tmp/mm.class 2>/dev/null || true
+            if [ ! -s /tmp/mm.class ]; then
+              R="no MinecraftMixin.class inside"
+            elif grep -aq "f_91074_" /tmp/mm.class; then
+              R="reobf OK (f_91074_)"
+            else
+              R="NOT reobfuscated (no f_91074_)"
+            fi
+            echo "$J ($(du -h "$J" | cut -f1)) -> $R"
+          done
 
       # В артефакт попадёт только основной jar (-all) с вшитыми зависимостями
       - name: Pick the mod jar
