@@ -33,6 +33,7 @@ import net.minecraft.world.level.ExplosionDamageCalculator
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.SoundType
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.gameevent.GameEvent
 import net.minecraft.world.level.storage.loot.LootParams
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams
@@ -70,6 +71,7 @@ open class CustomExplosion(
     private val damageCalculator: ExplosionDamageCalculator
     private var fireTime = 0
     private var beast = false
+    private var protectRedstone = false
 
     init {
         this.damageSource = source ?: level.damageSources().explosion(this)
@@ -137,6 +139,12 @@ open class CustomExplosion(
 
     fun setBeast(flag: Boolean): CustomExplosion {
         this.beast = flag
+        return this
+    }
+
+    /** Включает избирательную защиту редстоун-блоков от этого взрыва (по умолчанию выключена). */
+    fun setProtectRedstone(flag: Boolean): CustomExplosion {
+        this.protectRedstone = flag
         return this
     }
 
@@ -214,6 +222,13 @@ open class CustomExplosion(
         val vsShipCache = if (ValkyrienSkiesCompat.hasMod())
             ValkyrienSkiesCompat.ShipTransformCache.create(this.level, aabb)
         else null
+
+        // Selective redstone protection (grenades / RPG / drone explosions only).
+        // Depends on the power of this explosion, not on the distance to a block:
+        // if it cannot break both reference blocks (steel and lead), protected blocks survive.
+        val protectRedstoneBlocks =
+            (this.protectRedstone || RedstoneBlastProtection.isProtectedAmmo(this.entity)) &&
+                    !RedstoneBlastProtection.breaksReferenceBlocks(this.radius, this.damage)
 
         // ================================================================
         // Process each tier: search → filter → destroy → clear toBlow.
@@ -299,10 +314,8 @@ open class CustomExplosion(
                         vsShipCache?.toShipSpace(blockpos) ?: blockpos
                     else blockpos
                     val blockState = this.level.getBlockState(actualPos)
-                    var resistance = blockState.block.defaultDestroyTime()
-                    if (blockState.soundType === SoundType.METAL || blockState.soundType === SoundType.COPPER || blockState.soundType === SoundType.NETHERITE_BLOCK) {
-                        resistance *= 3f
-                    }
+                    if (protectRedstoneBlocks && RedstoneBlastProtection.isProtectedBlock(blockState)) continue
+                    val resistance = blockResistance(blockState)
                     force *= ((1f - (flattenedDistSqr / (flattenedRadius * flattenedRadius))).coerceIn(
                         0.0,
                         1.0
@@ -523,6 +536,7 @@ open class CustomExplosion(
         private var damageSource: DamageSource? = null
         private var particlePosition: Vec3? = null
         private var beast = false
+        private var protectRedstone = false
         var position: Vec3
 
         init {
@@ -596,6 +610,12 @@ open class CustomExplosion(
             return this
         }
 
+        /** Включает избирательную защиту редстоун-блоков (по умолчанию выключена). */
+        fun protectRedstone(flag: Boolean = true): Builder {
+            this.protectRedstone = flag
+            return this
+        }
+
         fun explode() {
             if (level.isClientSide) return
 
@@ -618,6 +638,7 @@ open class CustomExplosion(
             )
                 .setFireTime(fireTime)
                 .setBeast(beast)
+                .setProtectRedstone(protectRedstone)
 
             customExplosion.explode()
             ForgeEventFactory.onExplosionStart(directSource.level(), customExplosion)
@@ -634,6 +655,19 @@ open class CustomExplosion(
     }
 
     companion object {
+        /**
+         * Сопротивление блока взрыву в этой системе: время разрушения, для металлических блоков x3.
+         * Используется и в [explodeBlocks], и при расчёте порога защиты редстоуна.
+         */
+        @JvmStatic
+        fun blockResistance(state: BlockState): Float {
+            var resistance = state.block.defaultDestroyTime()
+            if (state.soundType === SoundType.METAL || state.soundType === SoundType.COPPER || state.soundType === SoundType.NETHERITE_BLOCK) {
+                resistance *= 3f
+            }
+            return resistance
+        }
+
         /**
          * Replacement for [Explosion.getSeenPercent] that samples points on the
          * actual OBB surfaces instead of a dense grid over the vanilla AABB.
