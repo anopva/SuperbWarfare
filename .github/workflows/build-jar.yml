@@ -20,6 +20,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Проверка: существуют ли классы боеприпасов и блоки-эталоны, на которые опирается защита редстоуна
+      - name: Check redstone-protection prerequisites
+        continue-on-error: true
+        run: |
+          echo "--- ammo classes (names used by RedstoneBlastProtection):"
+          for C in HandGrenadeEntity RgoGrenadeEntity GunGrenadeEntity RpgRocketStandardEntity RpgRocketTBGEntity; do
+            if grep -rqE "class[[:space:]]+$C\b" src/main; then
+              echo "OK      $C"
+            else
+              echo "::warning::MISSING class $C - protection will NOT work for it, fix PROTECTED_AMMO_CLASS_NAMES"
+            fi
+          done
+          echo "--- reference blocks (ids used by RedstoneBlastProtection):"
+          for B in steel_block lead_block; do
+            if grep -rqE "\"$B\"" src/main; then
+              echo "OK      $B"
+            else
+              echo "::warning::MISSING block $B - protection will be disabled, fix REFERENCE_BLOCK_IDS"
+            fi
+          done
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
