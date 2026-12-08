@@ -1,0 +1,76 @@
+name: Build mod jar
+
+on:
+  push:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle (cache off)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew clean build --no-daemon --no-build-cache --stacktrace
+
+      # В артефакт попадёт только основной jar (-all) с вшитыми зависимостями
+      - name: Pick the mod jar
+        run: |
+          echo "Contents of build/libs:"
+          ls -la build/libs
+          JAR=$(ls build/libs/*-all.jar 2>/dev/null | head -n 1)
+          if [ -z "$JAR" ]; then
+            echo "::error::No *-all.jar found in build/libs"
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$JAR" dist/
+          echo "Selected: $JAR"
+
+      # Диагностика, на результат сборки не влияет
+      - name: Check mixin refmap in jar
+        continue-on-error: true
+        run: |
+          JAR=$(ls dist/*.jar | head -n 1)
+          echo "Jar: $JAR ($(du -h "$JAR" | cut -f1))"
+          if unzip -l "$JAR" | grep -q "mixins.superbwarfare.refmap.json"; then
+            echo "refmap: FOUND"
+            if unzip -p "$JAR" mixins.superbwarfare.refmap.json | grep -q "f_91074_"; then
+              echo "OK: refmap contains f_91074_ (Minecraft.player)"
+            else
+              echo "::warning::refmap does NOT contain f_91074_ (Minecraft.player)"
+            fi
+          else
+            echo "::warning::refmap NOT FOUND in jar"
+          fi
+
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: superbwarfare-jar
+          path: dist/*.jar
+          if-no-files-found: error
+          retention-days: 14
