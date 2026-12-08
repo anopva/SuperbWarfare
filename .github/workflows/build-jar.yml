@@ -14,8 +14,14 @@ concurrency:
 
 jobs:
   build:
+    name: build (ForgeGradle ${{ matrix.fg }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Проверяем, какая версия ForgeGradle даёт jar с переименованным полем player
+        fg: ["6.0.16", "6.0.24", "6.0.30", "6.0.36", "6.0.44"]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,12 +37,11 @@ jobs:
         with:
           cache-disabled: true
 
-      # Диагностика: какие версии плагинов реально подтянулись
-      - name: Show plugin versions
-        continue-on-error: true
+      # Меняем версию ForgeGradle только внутри этой сборки, файл в репозитории не трогаем
+      - name: Pin ForgeGradle ${{ matrix.fg }}
         run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon buildEnvironment | grep -iE "ForgeGradle|spongepowered|librarian" | sort -u
+          sed -i 's/net.minecraftforge.gradle") version "[^"]*"/net.minecraftforge.gradle") version "${{ matrix.fg }}"/' build.gradle.kts
+          grep -n 'net.minecraftforge.gradle' build.gradle.kts
 
       - name: Build
         run: |
@@ -56,41 +61,30 @@ jobs:
           cp "$JAR" dist/
           echo "Selected: $JAR"
 
-      # Диагностика: где теряется переименование поля player (f_91074_)
-      - name: Diagnostics (mixin AP, srg, jars)
+      # Результат: есть ли f_91074_ в MinecraftMixin.class (YES = jar правильный)
+      - name: Check result
         if: always()
         continue-on-error: true
         run: |
-          echo "--- Mixin AP lines from Gradle log:"
-          grep -n -i -E "shadow|obfuscation mapping|mixin" build.log | head -n 60 || echo "(none)"
-
-          echo "--- .srg files produced in build/:"
+          echo "--- .srg files in build/:"
           find build -name "*.srg" -exec ls -la {} \; || true
-
-          echo "--- lines about MinecraftMixin in those .srg files:"
-          for F in $(find build -name "*.srg"); do
-            echo "[$F]"
-            grep -m 5 "MinecraftMixin" "$F" || echo "  (no MinecraftMixin lines)"
-          done
-
-          echo "--- jars: does MinecraftMixin.class contain f_91074_ ?"
-          for J in build/libs/*.jar; do
-            rm -f /tmp/mm.class
-            unzip -p "$J" 'com/atsuishio/superbwarfare/mixins/MinecraftMixin.class' > /tmp/mm.class 2>/dev/null || true
-            if [ ! -s /tmp/mm.class ]; then
-              R="no MinecraftMixin.class inside"
-            elif grep -aq "f_91074_" /tmp/mm.class; then
-              R="YES (f_91074_)"
-            else
-              R="NO (still player)"
-            fi
-            echo "$J -> $R"
-          done
+          JAR=$(ls dist/*.jar | head -n 1)
+          rm -f /tmp/mm.class
+          unzip -p "$JAR" 'com/atsuishio/superbwarfare/mixins/MinecraftMixin.class' > /tmp/mm.class 2>/dev/null || true
+          if [ ! -s /tmp/mm.class ]; then
+            R="no MinecraftMixin.class"
+          elif grep -aq "f_91074_" /tmp/mm.class; then
+            R="YES"
+          else
+            R="NO"
+          fi
+          echo "RESULT ForgeGradle ${{ matrix.fg }}: f_91074_ in MinecraftMixin.class -> $R"
+          echo "ForgeGradle ${{ matrix.fg }}: f_91074_ in MinecraftMixin.class -> **$R**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload jar
         uses: actions/upload-artifact@v4
         with:
-          name: superbwarfare-jar
+          name: superbwarfare-jar-fg${{ matrix.fg }}
           path: dist/*.jar
           if-no-files-found: error
           retention-days: 14
