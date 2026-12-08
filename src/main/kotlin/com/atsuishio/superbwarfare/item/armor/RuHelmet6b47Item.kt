@@ -21,6 +21,9 @@ import java.util.function.Consumer
 import kotlin.math.max
 
 class RuHelmet6b47Item : ArmorItem(ModArmorMaterial.CEMENTED_CARBIDE, Type.HELMET, Properties()) {
+    
+    override fun isDamageable(stack: net.minecraft.world.item.ItemStack): Boolean = false
+    
     companion object {
         val TEXTURE = loc("textures/bedrock/armor/ru_helmet_6b47.png")
         val MODEL = loc("models/bedrock/armor/ru_helmet_6b47.geo.json")
