@@ -20,6 +20,7 @@ import com.atsuishio.superbwarfare.item.misc.MonitorItem.Companion.link
 import com.atsuishio.superbwarfare.tools.DamageHandler.doDamage
 import com.atsuishio.superbwarfare.tools.EntityFindUtil.findEntity
 import com.atsuishio.superbwarfare.tools.EntityFindUtil.findPlayer
+import com.atsuishio.superbwarfare.tools.RedstoneBlastProtection
 import com.atsuishio.superbwarfare.tools.TagDataParser
 import com.atsuishio.superbwarfare.tools.getMaxZoom
 import net.minecraft.ChatFormatting
@@ -756,6 +757,8 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
             .attacker(attacker)
             .damage(data.explosionDamage)
             .radius(radius)
+            // Гранаты и RPG на дроне защищают редстоун так же, как без дрона; мины и авиабомбы не затрагиваются
+            .protectRedstone(RedstoneBlastProtection.isProtectedAmmo(bomb))
             .explode()
 
         // TODO 药水迫击炮炮弹
