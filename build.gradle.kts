@@ -367,22 +367,16 @@ tasks.named<Jar>("jar") {
     finalizedBy("reobfJar")
 }
 
-tasks.named<Jar>("jarJar") {
-    from("COPYING", "COPYING.LESSER")
+// jarJar (-all.jar) тоже должен пройти reobf, иначе в нём останутся
+// mojmap-имена (например, player вместо f_91074_) и Forge не найдёт поля в Minecraft
+if (!tasks.names.contains("reobfJarJar")) {
+    val reobfContainer = extensions.getByName("reobf") as org.gradle.api.NamedDomainObjectContainer<*>
+    reobfContainer.create("jarJar")
 }
 
-// The distributable artifact is jarJar (*-all.jar), not the plain jar.
-// Explicitly make the production build wait for ForgeGradle's reobfJarJar task.
-afterEvaluate {
-    val jarJarTask = tasks.named("jarJar")
-    val reobfJarJarTask = tasks.named("reobfJarJar")
-
-    reobfJarJarTask.configure {
-        dependsOn(jarJarTask)
-    }
-    tasks.named("build") {
-        dependsOn(reobfJarJarTask)
-    }
+tasks.named<Jar>("jarJar") {
+    from("COPYING", "COPYING.LESSER")
+    finalizedBy("reobfJarJar")
 }
 
 java {
