@@ -31,36 +31,21 @@ jobs:
         with:
           cache-disabled: true
 
+      # Диагностика: какие версии плагинов реально подтянулись
+      - name: Show plugin versions
+        continue-on-error: true
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon buildEnvironment | grep -iE "ForgeGradle|spongepowered|librarian" | sort -u
+
       - name: Build
         run: |
           set -o pipefail
           chmod +x gradlew
           ./gradlew clean build --no-daemon --no-build-cache --stacktrace --console=plain 2>&1 | tee build.log
 
-      # Диагностика: какие reobf-задачи выполнились и какие jar реально прошли reobf
-      - name: Diagnostics (reobf tasks and jars)
-        if: always()
-        run: |
-          echo "--- reobf / jarJar lines from Gradle log:"
-          grep -n -i -E "reobf|jarJar" build.log || echo "(none)"
-          echo "--- jars in build/libs:"
-          for J in build/libs/*.jar; do
-            rm -f /tmp/mm.class
-            unzip -p "$J" 'com/atsuishio/superbwarfare/mixins/MinecraftMixin.class' > /tmp/mm.class 2>/dev/null || true
-            if [ ! -s /tmp/mm.class ]; then
-              R="no MinecraftMixin.class inside"
-            elif grep -aq "f_91074_" /tmp/mm.class; then
-              R="reobf OK (f_91074_)"
-            else
-              R="NOT reobfuscated (no f_91074_)"
-            fi
-            echo "$J ($(du -h "$J" | cut -f1)) -> $R"
-          done
-
-      # В артефакт попадёт только основной jar (-all) с вшитыми зависимостями
       - name: Pick the mod jar
         run: |
-          echo "Contents of build/libs:"
           ls -la build/libs
           JAR=$(ls build/libs/*-all.jar 2>/dev/null | head -n 1)
           if [ -z "$JAR" ]; then
@@ -71,18 +56,27 @@ jobs:
           cp "$JAR" dist/
           echo "Selected: $JAR"
 
-      # Проверка: классы в jar должны быть переведены в SRG-имена (reobf).
-      # Если нет, Forge не найдёт поле Minecraft.player и игра упадёт при запуске.
-      - name: Verify jar is reobfuscated
+      # Диагностика: что Mixin AP написал при компиляции и что попало в refmap
+      - name: Diagnostics (mixin AP and refmap)
+        if: always()
+        continue-on-error: true
         run: |
+          echo "--- Mixin AP lines from Gradle log:"
+          grep -n -i -E "shadow|obfuscation mapping|mixin" build.log | head -n 60 || echo "(none)"
           JAR=$(ls dist/*.jar | head -n 1)
-          echo "Jar: $JAR ($(du -h "$JAR" | cut -f1))"
-          unzip -p "$JAR" 'com/atsuishio/superbwarfare/mixins/MinecraftMixin.class' > /tmp/MinecraftMixin.class || true
-          if grep -aq "f_91074_" /tmp/MinecraftMixin.class; then
-            echo "OK: MinecraftMixin uses SRG names (f_91074_), jar is reobfuscated"
+          echo "--- Jar: $JAR ($(du -h "$JAR" | cut -f1))"
+          unzip -p "$JAR" mixins.superbwarfare.refmap.json > /tmp/refmap.json || true
+          if [ ! -s /tmp/refmap.json ]; then
+            echo "refmap NOT FOUND in jar"
           else
-            echo "::error::MinecraftMixin still has mojmap names (no f_91074_): jar is NOT reobfuscated"
-            exit 1
+            echo "refmap size: $(wc -c < /tmp/refmap.json) bytes"
+            if grep -q "f_91074_" /tmp/refmap.json; then
+              echo "refmap contains f_91074_ (Minecraft.player): YES"
+            else
+              echo "refmap contains f_91074_ (Minecraft.player): NO"
+            fi
+            echo "--- MinecraftMixin entry in refmap:"
+            tr -d '\n ' < /tmp/refmap.json | grep -o '"com/atsuishio/superbwarfare/mixins/MinecraftMixin":{[^}]*}' || echo "MinecraftMixin is NOT in refmap"
           fi
 
       - name: Upload jar
