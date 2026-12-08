@@ -75,6 +75,32 @@ jobs:
           echo "--- how reobf tool was started (mapping files passed):"
           grep -n -i "renamingtool" build.log | cut -c1-1500 | head -n 6 || echo "(none)"
 
+      # Диагностика: есть ли refmap в итоговом jar и какие там имена
+      - name: Diagnostics (refmap in jar)
+        if: always()
+        continue-on-error: true
+        run: |
+          JAR=$(ls dist/*.jar | head -n 1)
+          echo "Jar: $JAR"
+
+          echo "--- refmap / mixin json files in jar:"
+          unzip -Z1 "$JAR" | grep -i -E "refmap|mixins.*\.json" || echo "  (none found)"
+
+          for R in $(unzip -Z1 "$JAR" | grep -i "refmap.json"); do
+            echo "[$R]"
+            unzip -p "$JAR" "$R" | head -c 2000
+            echo
+            if unzip -p "$JAR" "$R" | grep -q "f_91074_"; then
+              echo "  -> f_91074_ FOUND in refmap"
+            else
+              echo "  -> f_91074_ NOT found in refmap"
+            fi
+          done
+
+          echo "--- MinecraftMixin.class strings (player / f_91074_):"
+          unzip -p "$JAR" 'com/atsuishio/superbwarfare/mixins/MinecraftMixin.class' 2>/dev/null \
+            | strings | grep -E "player|f_91074_" || echo "  (class not found or no matches)"
+
       - name: Upload jar
         uses: actions/upload-artifact@v4
         with:
