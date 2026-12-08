@@ -25,7 +25,7 @@ import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.Level
 import kotlin.random.Random
 
-open class RpgRocketTBGItem : Item(Properties().stacksTo(16)), DispenserLaunchable {
+open class RpgRocketTBGItem : Item(Properties().stacksTo(64)), DispenserLaunchable {
     override fun getAttributeModifiers(
         slot: EquipmentSlot,
         stack: ItemStack
