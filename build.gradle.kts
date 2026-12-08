@@ -371,6 +371,20 @@ tasks.named<Jar>("jarJar") {
     from("COPYING", "COPYING.LESSER")
 }
 
+// The distributable artifact is jarJar (*-all.jar), not the plain jar.
+// Explicitly make the production build wait for ForgeGradle's reobfJarJar task.
+afterEvaluate {
+    val jarJarTask = tasks.named("jarJar")
+    val reobfJarJarTask = tasks.named("reobfJarJar")
+
+    reobfJarJarTask.configure {
+        dependsOn(jarJarTask)
+    }
+    tasks.named("build") {
+        dependsOn(reobfJarJarTask)
+    }
+}
+
 java {
     withSourcesJar()
 }
