@@ -2,5 +2,13 @@
   "parent": "minecraft:item/generated",
   "textures": {
     "layer0": "superbwarfare:item/wing_drone_monitor"
-  }
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "superbwarfare:wing_drone_monitor_linked": 1
+      },
+      "model": "superbwarfare:item/wing_drone_monitor_linked"
+    }
+  ]
 }
