@@ -19,4 +19,5 @@ val SERVER_CONFIG = buildConfig(
     AmmoConfig,
     MapConfig,
     SyncConfig,
+    WingDroneConfig,
 )
