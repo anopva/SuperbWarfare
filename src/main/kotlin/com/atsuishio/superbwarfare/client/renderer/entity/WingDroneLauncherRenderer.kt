@@ -35,11 +35,16 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         blue: Float,
         alpha: Float
     ) {
+        var launcherBuffer = buffer
         if (bone.name == RAIL_BONE && animatable.hasDrone()) {
             renderDrone(poseStack, animatable, bone, bufferSource, partialTick, packedLight, packedOverlay)
+            // Рисуя аппарат, мы запросили у bufferSource другой RenderType (текстура дрона). Все такие типы делят
+            // один BufferBuilder, поэтому прежний `buffer` теперь записывал бы вершины рельсы с текстурой дрона
+            // (рельса «меняла текстуру»). Запрашиваем буфер пусковой заново.
+            if (renderType != null) launcherBuffer = bufferSource.getBuffer(renderType)
         }
         super.renderRecursively(
-            poseStack, animatable, bone, renderType, bufferSource, buffer,
+            poseStack, animatable, bone, renderType, bufferSource, launcherBuffer,
             isReRender, partialTick, packedLight, packedOverlay, red, green, blue, alpha
         )
     }
@@ -70,7 +75,7 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         poseStack.pushPose()
         RenderUtils.prepMatrixForBone(poseStack, railBone)
         poseStack.translate(DRONE_X / 16.0, (DRONE_Y + lift) / 16.0, DRONE_Z / 16.0)
-        // Масштаб 0.42 вокруг центра аппарата (так же, как в его анимациях)
+        // Масштаб 0.5 вокруг центра аппарата (так же, как в его анимациях)
         poseStack.translate(0.0, DRONE_PIVOT_Y / 16.0, 0.0)
         poseStack.scale(DRONE_SCALE, DRONE_SCALE, DRONE_SCALE)
         poseStack.translate(0.0, -DRONE_PIVOT_Y / 16.0, 0.0)
@@ -125,11 +130,11 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
          * Если аппарат висит над рельсой или врезается в неё, меняйте DRONE_Y; если съехал вдоль рельсы, DRONE_Z.
          */
         private const val DRONE_X = 0.0
-        private const val DRONE_Y = -3.0
+        private const val DRONE_Y = -2.4
         private const val DRONE_Z = 0.5
 
         private const val DRONE_PIVOT_Y = 12.0
-        private const val DRONE_SCALE = 0.42f
+        private const val DRONE_SCALE = 0.5f
         private const val DROP_HEIGHT = 6.0f
     }
 }
