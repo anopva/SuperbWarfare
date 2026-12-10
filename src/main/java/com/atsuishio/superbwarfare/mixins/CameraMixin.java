@@ -99,7 +99,12 @@ public abstract class CameraMixin {
                     WingDroneCameraClient.applyMouse(player);
                     float[] railView = WingDroneCameraClient.composeView(aimYaw, -elevation);
                     setRotation(railView[0], railView[1]);
-                    setPosition(start.x, start.y + 0.45, start.z);
+                    // Камера у носа аппарата и чуть выше рельсы (сам аппарат для оператора не рисуется), чтобы не упираться в корпус
+                    Vec3 railForward = Vec3.directionFromRotation(-elevation, aimYaw);
+                    Vec3 railUp = Vec3.directionFromRotation(-elevation - 90f, aimYaw);
+                    setPosition(start.x + railForward.x * 0.9 + railUp.x * 0.35,
+                            start.y + railForward.y * 0.9 + railUp.y * 0.35,
+                            start.z + railForward.z * 0.9 + railUp.z * 0.35);
                     info.cancel();
                 }
                 return;
