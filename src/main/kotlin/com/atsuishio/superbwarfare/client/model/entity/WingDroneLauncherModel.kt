@@ -35,13 +35,32 @@ class WingDroneLauncherModel : GeoModel<WingDroneLauncherEntity>() {
         val relativeYaw = Mth.wrapDegrees(animatable.getAimYaw(partialTick) - baseYaw)
         val extraPitch = animatable.getAimPitch(partialTick)
 
+        // Кости rotating_platform и rail не анимируются ни одной анимацией, поэтому GeckoLib их не сбрасывает.
+        // Раньше угол прибавлялся к текущему значению каждый кадр и установка бесконечно крутилась
+        // (ошибка округления курса в пакете сущности давала постоянную ненулевую добавку).
+        // Теперь значение всегда считается заново: исходная поза кости из модели плюс угол наведения.
         animationProcessor.getBone("rotating_platform")?.let {
-            it.rotY = it.rotY + YAW_SIGN * relativeYaw * Mth.DEG_TO_RAD
+            val base = baseRotation(it.name, it.rotX, it.rotY, it.rotZ)
+            it.rotX = base[0]
+            it.rotY = base[1] + YAW_SIGN * relativeYaw * Mth.DEG_TO_RAD
+            it.rotZ = base[2]
         }
         animationProcessor.getBone("rail")?.let {
-            it.rotX = it.rotX + PITCH_SIGN * extraPitch * Mth.DEG_TO_RAD
+            val base = baseRotation(it.name, it.rotX, it.rotY, it.rotZ)
+            it.rotX = base[0] + PITCH_SIGN * extraPitch * Mth.DEG_TO_RAD
+            it.rotY = base[1]
+            it.rotZ = base[2]
         }
     }
+
+    /**
+     * Исходная поза кости из модели (для rail это базовый наклон 16 градусов). Запоминается при первом обращении,
+     * пока кость ещё не тронута нашим кодом.
+     */
+    private fun baseRotation(name: String, x: Float, y: Float, z: Float): FloatArray =
+        baseRotations.getOrPut(name) { floatArrayOf(x, y, z) }
+
+    private val baseRotations = HashMap<String, FloatArray>()
 
     companion object {
         // Если в игре платформа крутится в обратную сторону, поменяйте YAW_SIGN на 1f.
