@@ -25,63 +25,52 @@ import net.minecraftforge.api.distmarker.OnlyIn
  * весь код FPV-дрона проверяет предмет через `=== ModItems.MONITOR`, поэтому FPV-монитор не подключается
  * к «Wing Drone», а этот монитор не подключается к FPV и не затрагивается его логикой.
  *
- * ПКМ по пусковой с установленным аппаратом подключает монитор, Shift + ПКМ отключает.
+ * ПКМ по пусковой с установленным аппаратом подключает монитор. Вручную он не отключается: только при потере связи или уничтожении аппарата.
  * ПКМ в воздухе включает режим управления, но только пока двигатель работает.
  * Отключение монитора аппарат не уничтожает.
  */
 class WingDroneMonitorItem : Item(Properties().stacksTo(1).rarity(Rarity.UNCOMMON)) {
 
+    /**
+     * Как у FPV-монитора, use() выполняется и на клиенте, и на сервере: флаг Using (а с ним камера и HUD) переключается
+     * у игрока сразу, не дожидаясь синхронизации предмета с сервера. Сервер проверяет те же условия и, если отказал,
+     * вернёт предмет в прежнее состояние при синхронизации. Сообщения показывает только сервер.
+     */
     override fun use(level: Level, player: Player, hand: InteractionHand): InteractionResultHolder<ItemStack> {
         val stack = player.getItemInHand(hand)
-        if (level.isClientSide || hand != InteractionHand.MAIN_HAND) return InteractionResultHolder.pass(stack)
+        if (hand != InteractionHand.MAIN_HAND) return InteractionResultHolder.pass(stack)
+        val server = !level.isClientSide
+
+        fun say(key: String, color: ChatFormatting) {
+            if (server) player.displayClientMessage(Component.translatable(key).withStyle(color), true)
+        }
 
         val tag = stack.getOrCreateTag()
         if (!tag.getBoolean(LINKED)) {
-            player.displayClientMessage(
-                Component.translatable("tips.superbwarfare.wing_drone_monitor.not_linked").withStyle(ChatFormatting.RED),
-                true
-            )
+            say("tips.superbwarfare.wing_drone_monitor.not_linked", ChatFormatting.RED)
             return InteractionResultHolder.fail(stack)
         }
 
         if (tag.getBoolean(USING)) {
             tag.putBoolean(USING, false)
-            player.displayClientMessage(
-                Component.translatable("tips.superbwarfare.wing_drone_monitor.control_off").withStyle(ChatFormatting.GRAY),
-                true
-            )
             return InteractionResultHolder.success(stack)
         }
 
-        val wingDrone = findWingDrone(level, stack)
-        if (wingDrone != null) {
+        if (findWingDrone(level, stack) != null) {
             tag.putBoolean(USING, true)
-            player.displayClientMessage(Component.translatable("tips.superbwarfare.wing_drone_monitor.control_on").withStyle(ChatFormatting.GREEN), true)
+            say("tips.superbwarfare.wing_drone_monitor.control_on", ChatFormatting.GREEN)
             return InteractionResultHolder.success(stack)
         }
 
         val launcher = findLauncher(level, stack)
-        if (launcher == null) {
-            // Установка не загружена или далеко: подключение сохраняется, но управлять пока нельзя
-            player.displayClientMessage(
-                Component.translatable("tips.superbwarfare.wing_drone_monitor.out_of_range")
-                    .withStyle(ChatFormatting.RED), true
-            )
-            return InteractionResultHolder.fail(stack)
-        }
-        if (!launcher.isEngineRunning()) {
-            player.displayClientMessage(
-                Component.translatable("tips.superbwarfare.wing_drone_monitor.engine_off")
-                    .withStyle(ChatFormatting.RED), true
-            )
+        if (launcher == null || !launcher.hasDrone()) {
+            // Установка не загружена, далеко или аппарат с неё снят: подключение сохраняется, но смотреть пока нельзя
+            say("tips.superbwarfare.wing_drone_monitor.out_of_range", ChatFormatting.RED)
             return InteractionResultHolder.fail(stack)
         }
 
         tag.putBoolean(USING, true)
-        player.displayClientMessage(
-            Component.translatable("tips.superbwarfare.wing_drone_monitor.control_on").withStyle(ChatFormatting.GREEN),
-            true
-        )
+        say("tips.superbwarfare.wing_drone_monitor.control_on", ChatFormatting.GREEN)
         return InteractionResultHolder.success(stack)
     }
 
@@ -96,7 +85,8 @@ class WingDroneMonitorItem : Item(Properties().stacksTo(1).rarity(Rarity.UNCOMMO
 
         val linkedWingDrone = findWingDrone(level, stack)
         if (tag.contains(LINKED_WING_DRONE) && tag.getString(LINKED_WING_DRONE) != "none") {
-            if (linkedWingDrone == null) {
+            // Аппарат уничтожен или связь с ним потеряна (шум на экране уже показан): монитор отключается
+            if (linkedWingDrone == null || linkedWingDrone.isMonitorShutdown()) {
                 disLink(stack)
                 return
             }
@@ -123,16 +113,9 @@ class WingDroneMonitorItem : Item(Properties().stacksTo(1).rarity(Rarity.UNCOMMO
         }
 
         if (tag.getBoolean(USING)) {
-            // Управление действует, только пока монитор в руке, установка найдена и двигатель работает
-            val engineOff = launcher == null || !launcher.isEngineRunning()
-            if (!selected || engineOff) {
+            // Камера на пусковой работает, пока монитор в руке и на направляющей лежит аппарат (двигатель не нужен)
+            if (!selected || launcher == null || !launcher.hasDrone()) {
                 tag.putBoolean(USING, false)
-                if (selected && entity is Player) {
-                    entity.displayClientMessage(
-                        Component.translatable("tips.superbwarfare.wing_drone_monitor.engine_off")
-                            .withStyle(ChatFormatting.RED), true
-                    )
-                }
             }
         }
     }
@@ -177,10 +160,11 @@ class WingDroneMonitorItem : Item(Properties().stacksTo(1).rarity(Rarity.UNCOMMO
         }
 
         @JvmStatic
-        fun linkToWingDrone(stack: ItemStack, wingDrone: WingDroneEntity, player: Player) {
+        fun linkToWingDrone(stack: ItemStack, wingDrone: WingDroneEntity, player: Player, keepUsing: Boolean = false) {
             val tag = stack.getOrCreateTag()
             tag.putBoolean(LINKED, true)
-            tag.putBoolean(USING, false)
+            // При старте с направляющей монитор ничего не меняет для игрока: камера, если была включена, остаётся включённой
+            tag.putBoolean(USING, keepUsing && tag.getBoolean(USING))
             tag.putString(LINKED_LAUNCHER, "none")
             tag.putString(LINKED_WING_DRONE, wingDrone.stringUUID)
             tag.putDouble("PosX", wingDrone.x)
