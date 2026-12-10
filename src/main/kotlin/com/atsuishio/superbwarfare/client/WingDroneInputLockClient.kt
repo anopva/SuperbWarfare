@@ -32,11 +32,8 @@ object WingDroneInputLockClient {
         val stack = player.mainHandItem
         if (stack.item !== ModItems.WING_DRONE_MONITOR.get()) return false
         val tag = stack.tag ?: return false
-        // Только когда монитор смотрит на летящий аппарат (как камера, зум и управление). Режим управления,
-        // включённый на пусковой, ничего не показывает, поэтому игрока там не блокируем.
-        val droneId = tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE)
-        return tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED) &&
-                droneId.isNotBlank() && droneId != "none"
+        // Камера включена и на летящем аппарате, и на аппарате, который лежит на пусковой: игрок блокируется в обоих случаях
+        return tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED)
     }
 
     /** Обнуляет движение сразу после чтения клавиатуры: без хода вперёд бег не включается. */

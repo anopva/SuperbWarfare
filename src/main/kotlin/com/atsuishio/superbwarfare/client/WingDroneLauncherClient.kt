@@ -2,6 +2,7 @@ package com.atsuishio.superbwarfare.client
 
 import com.atsuishio.superbwarfare.client.overlay.OverlayTraceHandler
 import com.atsuishio.superbwarfare.client.sound.WingDroneEngineSoundInstance
+import com.atsuishio.superbwarfare.client.sound.WingDroneEngineStartSoundInstance
 import com.atsuishio.superbwarfare.client.sound.WingDroneLauncherDriveSound
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 import com.atsuishio.superbwarfare.init.ModSounds
@@ -36,6 +37,10 @@ object WingDroneLauncherClient {
         // Звук работающего двигателя: ближний и дальний циклы стартуют один раз и сами гаснут
         val engine = launcher.isEngineRunning()
         if (engine && !launcher.engineSoundPlaying) {
+            // Звук запуска только если двигатель действительно только что завели (не при загрузке чанка с уже работающим)
+            if (launcher.getEngineTicks() < WingDroneLauncherEntity.ENGINE_SPINUP_TICKS) {
+                mc.soundManager.play(WingDroneEngineStartSoundInstance(launcher, ModSounds.WING_DRONE_ENGINE_START.get()))
+            }
             mc.soundManager.play(WingDroneEngineSoundInstance(launcher, ModSounds.WING_DRONE_ENGINE_LOOP.get(), false))
             mc.soundManager.play(WingDroneEngineSoundInstance(launcher, ModSounds.WING_DRONE_ENGINE_LOOP_FAR.get(), true))
         }

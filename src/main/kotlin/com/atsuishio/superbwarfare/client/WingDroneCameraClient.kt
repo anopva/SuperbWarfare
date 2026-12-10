@@ -40,9 +40,14 @@ object WingDroneCameraClient {
         val stack = player.mainHandItem
         if (stack.item !== ModItems.WING_DRONE_MONITOR.get()) return false
         val tag = stack.tag ?: return false
-        val id = tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE)
-        return tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED) &&
-            id.isNotBlank() && id != "none"
+        // И на летящем аппарате, и на лежащем на пусковой: камера подвижна в обоих случаях
+        return tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED)
+    }
+
+    /** Подвес на модели синхронизируется только у летящего аппарата (на пусковой пакет слать некому). */
+    private fun flyingDrone(player: LocalPlayer): Boolean {
+        val id = player.mainHandItem.tag?.getString(WingDroneMonitorItem.LINKED_WING_DRONE) ?: return false
+        return id.isNotBlank() && id != "none"
     }
 
     /** Вызывается каждый кадр из CameraMixin: переводит движение мыши в поворот камеры и возвращает взгляд игрока на место. */
@@ -110,6 +115,7 @@ object WingDroneCameraClient {
             }
             return
         }
+        if (!flyingDrone(player)) return
         if (tickCounter++ % 2 == 0 && (abs(camYaw - sentYaw) > 0.5f || abs(camPitch - sentPitch) > 0.5f)) {
             sendCamera()
         }
