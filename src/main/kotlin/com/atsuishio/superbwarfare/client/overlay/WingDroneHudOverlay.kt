@@ -1,5 +1,6 @@
 package com.atsuishio.superbwarfare.client.overlay
 
+import com.atsuishio.superbwarfare.Mod.Companion.loc
 import com.atsuishio.superbwarfare.client.WingDroneWarningClient
 import com.atsuishio.superbwarfare.client.WingDroneZoomHandler
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
@@ -8,6 +9,8 @@ import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
 import com.atsuishio.superbwarfare.tools.FormatTool.format1D
 import com.atsuishio.superbwarfare.tools.SeekTool
 import com.atsuishio.superbwarfare.tools.worldToScreen
+import com.mojang.blaze3d.platform.NativeImage
+import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.network.chat.Component
 import net.minecraft.world.level.ClipContext
 import net.minecraft.world.phys.Vec3
@@ -25,10 +28,99 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         return WingDroneMonitorItem.findWingDrone(player.level(), stack)
     }
 
-    override fun shouldRender(): Boolean = super.shouldRender() && currentWingDrone() != null
+    private const val NOISE_W = 128
+    private const val NOISE_H = 72
+    private val NOISE_ID = loc("wing_drone_signal_noise")
+    private var noiseTexture: DynamicTexture? = null
+    private val noiseRandom = java.util.Random()
+    private var lastNoiseMillis = 0L
+
+    /** Текстура шума создаётся один раз и перерисовывается примерно 25 раз в секунду. */
+    private fun RenderContext.updateNoise(): DynamicTexture? {
+        var tex = noiseTexture
+        if (tex == null) {
+            tex = DynamicTexture(NativeImage(NativeImage.Format.RGBA, NOISE_W, NOISE_H, false))
+            mc.textureManager.register(NOISE_ID, tex)
+            noiseTexture = tex
+        }
+        val image = tex.pixels ?: return null
+        val now = System.currentTimeMillis()
+        if (now - lastNoiseMillis >= 40) {
+            lastNoiseMillis = now
+            for (y in 0 until NOISE_H) {
+                // Редкие строки сдвинуты по яркости: похоже на помехи аналоговой картинки
+                val bright = if (noiseRandom.nextInt(18) == 0) 70 else 0
+                for (x in 0 until NOISE_W) {
+                    val g = (noiseRandom.nextInt(200) + bright).coerceAtMost(255)
+                    image.setPixelRGBA(x, y, (0xFF shl 24) or (g shl 16) or (g shl 8) or g)
+                }
+            }
+            tex.upload()
+        }
+        return tex
+    }
+
+    /** Связь потеряна: на весь экран шум и надпись, затем (через несколько секунд) монитор сам отключится. */
+    private fun RenderContext.renderSignalLost() {
+        val tex = updateNoise()
+        if (tex != null) {
+            guiGraphics.blit(NOISE_ID, 0, 0, screenWidth, screenHeight, 0f, 0f, NOISE_W, NOISE_H, NOISE_W, NOISE_H)
+        } else {
+            guiGraphics.fill(0, 0, screenWidth, screenHeight, 0xFF303030.toInt())
+        }
+        val font = mc.font
+        val label = Component.translatable("hud.superbwarfare.wing_drone.signal_lost_big")
+        val scale = 3f
+        val textW = font.width(label)
+        val cx = screenWidth / 2
+        val cy = screenHeight / 2
+        guiGraphics.fill(cx - (textW * scale / 2).toInt() - 10, cy - 18, cx + (textW * scale / 2).toInt() + 10, cy + 18, 0xB0000000.toInt())
+        val pose = guiGraphics.pose()
+        pose.pushPose()
+        pose.translate(cx.toFloat(), cy.toFloat(), 0f)
+        pose.scale(scale, scale, 1f)
+        guiGraphics.drawString(font, label, -textW / 2, -4, 0xFFFF5555.toInt(), false)
+        pose.popPose()
+    }
+
+    /** Монитор включён, а аппарат ещё лежит на пусковой: HUD упрощённый. */
+    private fun currentLauncher(): com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity? {
+        val player = com.atsuishio.superbwarfare.tools.localPlayer ?: return null
+        val stack = player.mainHandItem
+        if (stack.item !== ModItems.WING_DRONE_MONITOR.get()) return null
+        val tag = stack.tag ?: return null
+        if (!tag.getBoolean(WingDroneMonitorItem.USING) || !tag.getBoolean(WingDroneMonitorItem.LINKED)) return null
+        val launcher = WingDroneMonitorItem.findLauncher(player.level(), stack) ?: return null
+        return if (launcher.hasDrone()) launcher else null
+    }
+
+    private fun RenderContext.renderOnRail(launcher: com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity) {
+        val font = mc.font
+        val white = 0xFFE8F0F2.toInt()
+        val cyan = 0xFF72D7E8.toInt()
+        guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.title"), 12, 12, cyan, false)
+        guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.on_rail"), 12, 26, white, false)
+        val engine = if (launcher.isEngineRunning()) "hud.superbwarfare.wing_drone.rail_engine_on" else "hud.superbwarfare.wing_drone.rail_engine_off"
+        guiGraphics.drawString(font, Component.translatable(engine), 12, 38, white, false)
+        guiGraphics.drawString(
+            font, Component.translatable("hud.superbwarfare.wing_drone.zoom", format1D(WingDroneZoomHandler.getZoom())),
+            12, 50, white, false
+        )
+        guiGraphics.drawString(font, Component.literal("+"), screenWidth / 2 - 2, screenHeight / 2 - 4, cyan, false)
+    }
+
+    override fun shouldRender(): Boolean = super.shouldRender() && (currentWingDrone() != null || currentLauncher() != null)
 
     override fun RenderContext.render() {
-        val wingDrone = currentWingDrone() ?: return
+        val wingDrone = currentWingDrone()
+        if (wingDrone == null) {
+            currentLauncher()?.let { renderOnRail(it) }
+            return
+        }
+        if (wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE) < 0) {
+            renderSignalLost()
+            return
+        }
         val graphics = guiGraphics
         val font = mc.font
         val x = 12
