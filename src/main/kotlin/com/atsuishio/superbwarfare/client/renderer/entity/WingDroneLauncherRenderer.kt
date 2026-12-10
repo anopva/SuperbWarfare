@@ -36,7 +36,7 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         alpha: Float
     ) {
         var launcherBuffer = buffer
-        if (bone.name == RAIL_BONE && animatable.hasDrone()) {
+        if (bone.name == RAIL_BONE && animatable.hasDrone() && !com.atsuishio.superbwarfare.client.WingDroneCameraClient.isOperatorView(animatable)) {
             renderDrone(poseStack, animatable, bone, bufferSource, partialTick, packedLight, packedOverlay)
             // Рисуя аппарат, мы запросили у bufferSource другой RenderType (текстура дрона). Все такие типы делят
             // один BufferBuilder, поэтому прежний `buffer` теперь записывал бы вершины рельсы с текстурой дрона
@@ -130,7 +130,7 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
          * Если аппарат висит над рельсой или врезается в неё, меняйте DRONE_Y; если съехал вдоль рельсы, DRONE_Z.
          */
         private const val DRONE_X = 0.0
-        private const val DRONE_Y = -2.4
+        private const val DRONE_Y = -2.75
         private const val DRONE_Z = 0.5
 
         private const val DRONE_PIVOT_Y = 12.0
