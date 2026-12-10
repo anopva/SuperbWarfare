@@ -1,6 +1,9 @@
 package com.atsuishio.superbwarfare.mixins;
 
 import com.atsuishio.superbwarfare.entity.vehicle.DroneEntity;
+import com.atsuishio.superbwarfare.client.WingDroneCameraClient;
+import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity;
+import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem;
 import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity;
 import com.atsuishio.superbwarfare.event.ClientEventHandler;
 import com.atsuishio.superbwarfare.init.ModItems;
@@ -16,6 +19,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Math;
 import org.joml.Matrix4d;
 import org.joml.Vector4d;
@@ -43,6 +47,49 @@ public abstract class CameraMixin {
 
         if (player != null) {
             ItemStack stack = player.getMainHandItem();
+
+            if (stack.getItem() == ModItems.WING_DRONE_MONITOR.get()
+                    && stack.getOrCreateTag().getBoolean(WingDroneMonitorItem.USING)
+                    && stack.getOrCreateTag().getBoolean(WingDroneMonitorItem.LINKED)) {
+                String wingDroneId = stack.getOrCreateTag().getString(WingDroneMonitorItem.LINKED_WING_DRONE);
+                Entity found = EntityFindUtil.findEntity(player.level(), wingDroneId);
+                if (found instanceof WingDroneEntity wingDrone) {
+                    // Интерполяция по partialTicks: сущность двигается раз в тик, без неё камера дёргается.
+                    double x = wingDrone.getX();
+                    double y = wingDrone.getY();
+                    double z = wingDrone.getZ();
+                    double dx = x - wingDrone.xo;
+                    double dy = y - wingDrone.yo;
+                    double dz = z - wingDrone.zo;
+                    // Телепорт или первый кадр после появления: старая позиция недостоверна, не интерполируем.
+                    if (dx * dx + dy * dy + dz * dz < 64.0) {
+                        x = Mth.lerp((double) partialTicks, wingDrone.xo, x);
+                        y = Mth.lerp((double) partialTicks, wingDrone.yo, y);
+                        z = Mth.lerp((double) partialTicks, wingDrone.zo, z);
+                    }
+                    // Мышь двигает камеру относительно корпуса, а не игрока
+                    WingDroneCameraClient.applyMouse(player);
+                    float[] view = WingDroneCameraClient.composeView(
+                            Mth.rotLerp(partialTicks, wingDrone.yRotO, wingDrone.getYRot()),
+                            Mth.lerp(partialTicks, wingDrone.xRotO, wingDrone.getXRot()));
+                    float yaw = view[0];
+                    float pitch = view[1];
+
+                    boolean firstPerson = mc.options.getCameraType() == CameraType.FIRST_PERSON
+                            || mc.options.getCameraType() == CameraType.THIRD_PERSON_BACK;
+                    if (firstPerson) {
+                        setRotation(yaw, pitch);
+                        setPosition(x, y + 0.45, z);
+                        info.cancel();
+                    } else {
+                        Vec3 look = Vec3.directionFromRotation(pitch, yaw);
+                        setRotation(yaw, pitch);
+                        setPosition(x - look.x * 4.0, y + 1.1 - look.y * 4.0, z - look.z * 4.0);
+                        info.cancel();
+                    }
+                }
+                return;
+            }
 
             if (stack.is(ModItems.MONITOR.get()) && stack.getOrCreateTag().getBoolean("Using") && stack.getOrCreateTag().getBoolean("Linked")) {
                 DroneEntity drone = EntityFindUtil.findDrone(player.level(), stack.getOrCreateTag().getString("LinkedDrone"));
