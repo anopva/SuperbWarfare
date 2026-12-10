@@ -8,6 +8,8 @@ import net.minecraft.world.entity.player.Player
 import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.client.event.InputEvent
 import net.minecraftforge.client.event.MovementInputUpdateEvent
+import net.minecraftforge.client.event.RenderGuiOverlayEvent
+import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay
 import net.minecraftforge.event.TickEvent
 import net.minecraftforge.eventbus.api.EventPriority
 import net.minecraftforge.eventbus.api.SubscribeEvent
@@ -25,6 +27,9 @@ import net.minecraftforge.fml.common.Mod
 object WingDroneInputLockClient {
     /** ПКМ уже сработала в текущем нажатии: повторы зажатой клавиши (каждые 4 тика) игнорируются. */
     private var useLatched = false
+
+    /** Слот хотбара, который был выбран при включении монитора (-1, пока монитор выключен). */
+    private var lockedSlot = -1
 
     @JvmStatic
     fun isMonitorActive(player: Player?): Boolean {
@@ -58,6 +63,15 @@ object WingDroneInputLockClient {
         val mc = Minecraft.getInstance()
         if (event.phase == TickEvent.Phase.END) {
             if (!mc.options.keyUse.isDown) useLatched = false
+            // Страховка: каким бы путём (колесо, цифры, другой мод) ни сменился слот, пока монитор включён,
+            // слот возвращается до отправки на сервер, и хотбар остаётся «мёртвым», как у FPV-монитора.
+            val inventory = mc.player?.inventory
+            if (inventory != null && isMonitorActive(mc.player)) {
+                if (lockedSlot < 0) lockedSlot = inventory.selected
+                else if (inventory.selected != lockedSlot) inventory.selected = lockedSlot
+            } else {
+                lockedSlot = -1
+            }
             return
         }
         // START: до обработки клавиш в Minecraft.tick - съедаем нажатия, которые сменили бы слот или открыли меню
@@ -83,6 +97,20 @@ object WingDroneInputLockClient {
         useLatched = true
         // Мимо блоков и сущностей под прицелом: сразу use() монитора, который выключает управление
         mc.gameMode?.useItem(player, InteractionHand.MAIN_HAND)
+    }
+
+    /**
+     * Пока монитор включён, обычный интерфейс прячется, как у экрана FPV-монитора: хотбар, название предмета в руке
+     * и ванильный прицел (свой прицел рисует WingDroneHudOverlay). Хотбар вернётся, когда монитор выключат (ПКМ).
+     */
+    @SubscribeEvent
+    fun onRenderGuiOverlay(event: RenderGuiOverlayEvent.Pre) {
+        val overlay = event.overlay
+        if (overlay != VanillaGuiOverlay.HOTBAR.type()
+            && overlay != VanillaGuiOverlay.ITEM_NAME.type()
+            && overlay != VanillaGuiOverlay.CROSSHAIR.type()
+        ) return
+        if (isMonitorActive(Minecraft.getInstance().player)) event.isCanceled = true
     }
 
     /** Колесо мыши не листает хотбар (смена слота выключила бы монитор). Зум дрона получает событие раньше. */

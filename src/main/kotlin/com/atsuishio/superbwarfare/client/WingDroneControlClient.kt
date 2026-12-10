@@ -22,6 +22,15 @@ object WingDroneControlClient {
         val player = mc.player ?: run { lastKeys = -1; return }
         val stack = player.mainHandItem
         val tag = stack.tag
+        // Запуск с пусковой: клавиша работает, пока включён монитор и аппарат ещё на направляющей
+        while (WingDroneKeyMappings.LAUNCH.consumeClick()) {
+            if (stack.item === ModItems.WING_DRONE_MONITOR.get() && tag != null &&
+                tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED) &&
+                tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE).let { it.isBlank() || it == "none" }
+            ) {
+                sendPacketToServer(com.atsuishio.superbwarfare.network.message.send.WingDroneLaunchMessage)
+            }
+        }
         if (stack.item !== ModItems.WING_DRONE_MONITOR.get() || tag == null ||
             !tag.getBoolean(WingDroneMonitorItem.USING) ||
             tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE).let { it.isBlank() || it == "none" }) {

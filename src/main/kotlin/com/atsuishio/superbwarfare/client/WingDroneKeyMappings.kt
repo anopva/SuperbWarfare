@@ -55,12 +55,20 @@ object WingDroneKeyMappings {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, ModKeyMappings.CATEGORY
     )
 
+    /** Запуск аппарата с пусковой из режима монитора (по умолчанию пробел). */
+    @JvmField
+    val LAUNCH = KeyMapping(
+        "key.superbwarfare.wing_drone_launch", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_SPACE, ModKeyMappings.CATEGORY
+    )
+
     @SubscribeEvent
     fun register(event: RegisterKeyMappingsEvent) {
         event.register(PITCH_UP)
         event.register(PITCH_DOWN)
         event.register(THROTTLE_UP)
         event.register(THROTTLE_DOWN)
+        event.register(LAUNCH)
     }
 
     /**

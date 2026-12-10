@@ -10,6 +10,7 @@ import net.minecraft.client.player.LocalPlayer
 import net.minecraft.util.Mth
 import net.minecraft.world.phys.Vec3
 import net.minecraftforge.api.distmarker.Dist
+import net.minecraftforge.client.event.ViewportEvent
 import net.minecraftforge.event.TickEvent
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod
@@ -42,6 +43,27 @@ object WingDroneCameraClient {
         val tag = stack.tag ?: return false
         // И на летящем аппарате, и на лежащем на пусковой: камера подвижна в обоих случаях
         return tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED)
+    }
+
+    private fun firstPersonCamera(): Boolean {
+        val type = Minecraft.getInstance().options.cameraType
+        return type == net.minecraft.client.CameraType.FIRST_PERSON || type == net.minecraft.client.CameraType.THIRD_PERSON_BACK
+    }
+
+    /** Локальный игрок смотрит через камеру именно этого летящего аппарата от первого лица. */
+    @JvmStatic
+    fun isOperatorView(wingDrone: WingDroneEntity): Boolean {
+        val player = Minecraft.getInstance().player ?: return false
+        if (!isActive(player) || !firstPersonCamera()) return false
+        return player.mainHandItem.tag?.getString(WingDroneMonitorItem.LINKED_WING_DRONE) == wingDrone.stringUUID
+    }
+
+    /** Локальный игрок смотрит через камеру аппарата, который лежит на этой пусковой, от первого лица. */
+    @JvmStatic
+    fun isOperatorView(launcher: com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity): Boolean {
+        val player = Minecraft.getInstance().player ?: return false
+        if (!isActive(player) || !firstPersonCamera()) return false
+        return player.mainHandItem.tag?.getString(WingDroneMonitorItem.LINKED_LAUNCHER) == launcher.stringUUID
     }
 
     /** Подвес на модели синхронизируется только у летящего аппарата (на пусковой пакет слать некому). */
@@ -98,6 +120,28 @@ object WingDroneCameraClient {
         val yaw = Math.toDegrees(atan2(-w.x, w.z)).toFloat()
         val pitch = (-Math.toDegrees(asin(w.y.coerceIn(-1.0, 1.0)))).toFloat()
         return floatArrayOf(yaw, pitch)
+    }
+
+    /**
+     * Оператор для остальных игроков просто стоит (как у FPV-монитора): взгляд игрока всегда возвращается на якорь
+     * до того, как клиент отправит свой поворот серверу (PlayerTickEvent выполняется до sendPosition).
+     */
+    @SubscribeEvent
+    fun onLocalPlayerTick(event: TickEvent.PlayerTickEvent) {
+        if (event.phase != TickEvent.Phase.END) return
+        val player = event.player as? LocalPlayer ?: return
+        if (player !== Minecraft.getInstance().player) return
+        applyMouse(player)
+    }
+
+    /**
+     * Запасной путь: если аппарат или пусковая сейчас не найдены (не прогружены), CameraMixin не доходит до applyMouse,
+     * и мышь повернула бы игрока. Событие приходит в каждом кадре до настройки камеры; повторный вызов безвреден.
+     */
+    @SubscribeEvent
+    fun onComputeCameraAngles(event: ViewportEvent.ComputeCameraAngles) {
+        val player = Minecraft.getInstance().player ?: return
+        applyMouse(player)
     }
 
     @SubscribeEvent

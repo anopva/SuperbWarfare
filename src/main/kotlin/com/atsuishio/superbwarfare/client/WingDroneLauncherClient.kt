@@ -3,7 +3,6 @@ package com.atsuishio.superbwarfare.client
 import com.atsuishio.superbwarfare.client.overlay.OverlayTraceHandler
 import com.atsuishio.superbwarfare.client.sound.WingDroneEngineSoundInstance
 import com.atsuishio.superbwarfare.client.sound.WingDroneEngineStartSoundInstance
-import com.atsuishio.superbwarfare.client.sound.WingDroneLauncherDriveSound
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.network.message.send.AdjustWingDroneLauncherAngleMessage
@@ -15,25 +14,13 @@ import net.minecraftforge.client.event.InputEvent
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod
 
-/** Клиентская часть пусковой «Wing Drone»: звуки приводов и обработка колеса мыши. */
+/** Клиентская часть пусковой «Wing Drone»: звук двигателя и обработка колеса мыши. */
 @Mod.EventBusSubscriber(Dist.CLIENT)
 object WingDroneLauncherClient {
 
     /** Вызывается из тика сущности на клиенте: запускает петлю звука, когда привод начал движение. */
     @JvmStatic
     fun tickDriveSounds(launcher: WingDroneLauncherEntity) {
-        val yaw = launcher.isMovingYaw()
-        if (yaw && !launcher.yawSoundPlaying) {
-            mc.soundManager.play(WingDroneLauncherDriveSound(launcher, ModSounds.WING_DRONE_LAUNCHER_ROTATE.get(), true))
-        }
-        launcher.yawSoundPlaying = yaw
-
-        val pitch = launcher.isMovingPitch()
-        if (pitch && !launcher.pitchSoundPlaying) {
-            mc.soundManager.play(WingDroneLauncherDriveSound(launcher, ModSounds.WING_DRONE_LAUNCHER_ELEVATE.get(), false))
-        }
-        launcher.pitchSoundPlaying = pitch
-
         // Звук работающего двигателя: ближний и дальний циклы стартуют один раз и сами гаснут
         val engine = launcher.isEngineRunning()
         if (engine && !launcher.engineSoundPlaying) {
