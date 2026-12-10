@@ -13,6 +13,8 @@ object ModEntityRenderers {
     fun registerEntityRenderers(event: EntityRenderersEvent.RegisterRenderers) {
         with(event) {
             registerEntityRenderer(ModEntities.MORTAR.get(), ::MortarRenderer)
+            registerEntityRenderer(ModEntities.WING_DRONE_LAUNCHER.get(), ::WingDroneLauncherRenderer)
+            registerEntityRenderer(ModEntities.WING_DRONE.get(), ::WingDroneRenderer)
             registerEntityRenderer(ModEntities.SENPAI.get(), ::SenpaiRenderer)
             registerEntityRenderer(ModEntities.CLAYMORE.get(), ::ClaymoreRenderer)
             registerEntityRenderer(ModEntities.C4.get(), ::C4Renderer)
