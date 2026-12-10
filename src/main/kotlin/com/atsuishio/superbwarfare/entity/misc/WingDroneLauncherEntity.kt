@@ -18,6 +18,7 @@ import net.minecraft.sounds.SoundSource
 import net.minecraft.util.Mth
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.InteractionResult
+import net.minecraft.world.damagesource.DamageSource
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.Entity.RemovalReason
 import net.minecraft.world.entity.EntityType
@@ -181,12 +182,26 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (ticks <= 0) return 0f
         val t = (ticks + partialTick).toDouble()
         val spin = ENGINE_SPINUP_TICKS.toDouble()
+        // Скорость винта растёт по кривой smootherstep v(u) = MAX * (6u^5 - 15u^4 + 10u^3), u = t / spin:
+        // старт совсем медленный (лопасти видно), ускорение и его изменение плавно нарастают и так же плавно
+        // сходят на нет у полных оборотов. Угол - интеграл скорости: MAX * spin * (u^6 - 3u^5 + 2.5u^4).
         val deg = if (t < spin) {
-            PROPELLER_MAX_SPEED * t * t * t / (3.0 * spin * spin)
+            val u = t / spin
+            val u2 = u * u
+            val u4 = u2 * u2
+            PROPELLER_MAX_SPEED * spin * (u4 * u2 - 3.0 * u4 * u + 2.5 * u4)
         } else {
-            PROPELLER_MAX_SPEED * spin / 3.0 + PROPELLER_MAX_SPEED * (t - spin)
+            PROPELLER_MAX_SPEED * spin * 0.5 + PROPELLER_MAX_SPEED * (t - spin)
         }
         return (deg % 360.0).toFloat()
+    }
+
+    /** Доля оборотов винта от 0 до 1 (та же кривая smootherstep, что и у угла): по ней звук нарастает вместе с винтом. */
+    fun getEngineSpin(partialTick: Float): Float {
+        val ticks = this.entityData.get(ENGINE_TICKS)
+        if (ticks <= 0) return 0f
+        val u = ((ticks + partialTick) / ENGINE_SPINUP_TICKS).coerceIn(0f, 1f)
+        return u * u * u * (u * (u * 6f - 15f) + 10f)
     }
 
     /** UUID игрока, к чьему монитору подключена установка, или "none". */
@@ -229,8 +244,17 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             val message = when {
                 !isDeployed() || !hasDrone() -> "tips.superbwarfare.wing_drone_monitor.need_drone"
                 isLinked() -> "tips.superbwarfare.wing_drone_monitor.launcher_busy"
+                // Монитор привязан к одному аппарату и к другому подключиться не может, пока не отключён Shift + ПКМ
                 tag.getBoolean(WingDroneMonitorItem.LINKED) -> "tips.superbwarfare.monitor.already_linked"
                 else -> null
+            }
+            // Монитор уже подключён именно к этой установке этим игроком: повторный ПКМ по ней включает/выключает
+            // камеру (раньше писало «уже подключён», и камера включалась только ПКМ в воздух).
+            if (isLinked() && getController() == player.stringUUID &&
+                tag.getBoolean(WingDroneMonitorItem.LINKED) &&
+                tag.getString(WingDroneMonitorItem.LINKED_LAUNCHER) == this.stringUUID
+            ) {
+                return toggleCamera(player, tag)
             }
             if (message != null) {
                 player.displayClientMessage(Component.translatable(message).withStyle(ChatFormatting.RED), true)
@@ -242,19 +266,26 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
                 Component.translatable("tips.superbwarfare.monitor.linked").withStyle(ChatFormatting.GREEN), true
             )
         } else {
-            if (!isLinked() || tag.getString(WingDroneMonitorItem.LINKED_LAUNCHER) != this.stringUUID) {
-                return InteractionResult.PASS
-            }
-            unlinkMonitor()
-            WingDroneMonitorItem.disLink(stack)
-            player.displayClientMessage(
-                Component.translatable("tips.superbwarfare.monitor.unlinked").withStyle(ChatFormatting.RED), true
-            )
+            // Монитор не отключается вручную: только при потере связи с аппаратом или его уничтожении
+            return InteractionResult.PASS
         }
         level.playSound(
             null, this.x, this.y, this.z,
             SoundEvents.ARROW_HIT_PLAYER, SoundSource.PLAYERS, 0.5f, 1f
         )
+        return InteractionResult.CONSUME
+    }
+
+    /** Включает или выключает камеру на аппарате, стоящем на направляющей (нужен работающий двигатель). */
+    private fun toggleCamera(player: Player, tag: net.minecraft.nbt.CompoundTag): InteractionResult {
+        if (tag.getBoolean(WingDroneMonitorItem.USING)) {
+            tag.putBoolean(WingDroneMonitorItem.USING, false)
+        } else {
+            tag.putBoolean(WingDroneMonitorItem.USING, true)
+            player.displayClientMessage(
+                Component.translatable("tips.superbwarfare.wing_drone_monitor.control_on").withStyle(ChatFormatting.GREEN), true
+            )
+        }
         return InteractionResult.CONSUME
     }
 
@@ -350,11 +381,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     private fun startEngine() {
+        // Звук запуска играет клиент (WingDroneLauncherClient): он привязан к пусковой, нарастает вместе с винтом
+        // и не зависит от того, дошёл ли до игрока серверный звуковой пакет.
         this.entityData.set(ENGINE_TICKS, 1)
-        this.level().playSound(
-            null, this.x, this.y, this.z,
-            ModSounds.WING_DRONE_ENGINE_START.get(), SoundSource.NEUTRAL, 2f, 1f
-        )
     }
 
 
@@ -398,7 +427,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (controller != null) {
             (controller.inventory.items + controller.inventory.offhand).filter { it.item === ModItems.WING_DRONE_MONITOR.get() }.forEach { stack ->
                 if (stack.getOrCreateTag().getString(WingDroneMonitorItem.LINKED_LAUNCHER) == this.stringUUID) {
-                    WingDroneMonitorItem.linkToWingDrone(stack, wingDrone, controller)
+                    WingDroneMonitorItem.linkToWingDrone(stack, wingDrone, controller, keepUsing = true)
                 }
             }
         }
@@ -413,7 +442,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * направляющая поднимается вокруг той же точки, а центр аппарата лежит на рельсе
      * на [DRONE_REL_F] пикселей впереди оси и на [DRONE_REL_Y] пикселей выше неё.
      */
-    private fun railStartPosition(aimYaw: Float, elevation: Float): net.minecraft.world.phys.Vec3 {
+    fun railStartPosition(aimYaw: Float, elevation: Float): net.minecraft.world.phys.Vec3 {
         val rad = Math.toRadians(elevation.toDouble())
         val sin = kotlin.math.sin(rad)
         val cos = kotlin.math.cos(rad)
@@ -603,6 +632,31 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         return InteractionResult.PASS
     }
 
+    /**
+     * Лом ломает установку: удар (ЛКМ) ломом по пусковой разбирает её так же, как Shift + ПКМ ломом
+     * (предмет установки возвращается игроку, аппарат на направляющей выпадает предметом).
+     * Остальной урон установку не трогает.
+     */
+    override fun hurt(source: DamageSource, amount: Float): Boolean {
+        if (this.level().isClientSide || this.isRemoved) return false
+        val attacker = source.directEntity as? Player ?: return false
+        val stack = attacker.mainHandItem
+        if (!stack.`is`(ModTags.Items.TOOLS_CROWBAR)) return false
+        if (isLinked()) unlinkMonitor()
+        if (isEngineRunning()) stopEngine(false)
+        this.level().playSound(
+            null, this.x, this.y, this.z,
+            ModSounds.WING_DRONE_LAUNCHER_FOLD.get(), SoundSource.NEUTRAL, 1f, 1f
+        )
+        ItemHandlerHelper.giveItemToPlayer(attacker, ItemStack(ModItems.WING_DRONE_LAUNCHER_DEPLOYER.get()))
+        if (!attacker.abilities.instabuild) {
+            stack.hurtAndBreak(1, attacker) { it.broadcastBreakEvent(InteractionHand.MAIN_HAND) }
+        }
+        // Аппарат на направляющей выпадает предметом в remove()
+        this.discard()
+        return true
+    }
+
     override fun getPickResult(): ItemStack? {
         return ItemStack(ModItems.WING_DRONE_LAUNCHER_DEPLOYER.get())
     }
@@ -610,10 +664,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     companion object {
         /**
          * Положение центра аппарата на рельсе относительно оси направляющей, пиксели модели (до наклона):
-         * вперёд 15.5 (z = 0.5 при оси z = 16), по высоте -1.04 (DRONE_Y -3 плюс сдвиг масштаба 0.42 вокруг y = 12, минус ось y = 5).
+         * вперёд 15.5 (z = 0.5 при оси z = 16), по высоте -1.4 (DRONE_Y -2.4 плюс сдвиг масштаба 0.5 вокруг y = 12, минус ось y = 5).
          */
         private const val DRONE_REL_F = 15.5
-        private const val DRONE_REL_Y = -1.04
+        private const val DRONE_REL_Y = -1.4
         private const val PIVOT_BACK_PX = 16.0
         private const val PIVOT_HEIGHT_PX = 5.0
 
