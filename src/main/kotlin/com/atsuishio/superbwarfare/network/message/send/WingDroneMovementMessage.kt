@@ -1,0 +1,29 @@
+package com.atsuishio.superbwarfare.network.message.send
+
+import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
+import com.atsuishio.superbwarfare.init.ModItems
+import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
+import com.atsuishio.superbwarfare.network.PayloadContext
+import com.atsuishio.superbwarfare.network.ServerPacketPayload
+import kotlinx.serialization.Serializable
+import com.atsuishio.superbwarfare.tools.EntityFindUtil
+
+@Serializable
+data class WingDroneMovementMessage(val keys: Short) : ServerPacketPayload() {
+    override fun PayloadContext.handler() {
+        val player = sender()
+        val stack = player.mainHandItem
+        val monitorStacks = player.inventory.items.filter { it.item === ModItems.WING_DRONE_MONITOR.get() }
+        val activeStack = if (stack.item === ModItems.WING_DRONE_MONITOR.get()) stack else null
+        val candidate = activeStack ?: monitorStacks.firstOrNull {
+            it.getOrCreateTag().getString(WingDroneMonitorItem.LINKED_WING_DRONE).isNotBlank()
+        } ?: return
+        val tag = candidate.tag ?: return
+        if (!tag.getBoolean(WingDroneMonitorItem.LINKED)) return
+        if (keys != 0.toShort() && (candidate !== stack || !tag.getBoolean(WingDroneMonitorItem.USING))) return
+        val id = tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE)
+        if (id.isBlank() || id == "none") return
+        val wingDrone = EntityFindUtil.findEntity(player.level(), id) as? WingDroneEntity ?: return
+        wingDrone.acceptInput(player.stringUUID, keys)
+    }
+}
