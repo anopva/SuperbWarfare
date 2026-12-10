@@ -81,6 +81,7 @@ private fun registerPayloads() {
     playToServer<AdjustWingDroneLauncherAngleMessage>()
     playToServer<WingDroneMovementMessage>()
     playToServer<WingDroneCameraMessage>()
+    playToServer<WingDroneLaunchMessage>()
     playToServer<AdjustZoomFovMessage>()
     playToServer<AimVillagerMessage>()
     playToServer<AssembleVehicleMessage>()
