@@ -68,7 +68,14 @@ object WingDroneConfig {
 
         comment("Wing Drone health (FPV drone has 5). The drone detonates when it reaches 0")
         comment("Здоровье Wing Drone (у FPV 5). При нуле аппарат взрывается")
-        defineInRange("max_health", 10.0, 1.0, 1000.0).also { pop() }
+        defineInRange("max_health", 10.0, 1.0, 1000.0)
+    }
+
+    @JvmField
+    val LAUNCHER_MAX_HEALTH = buildServerConfig {
+        comment("Wing Drone Launcher health. Any damage except the crowbar (which dismantles it) reduces it")
+        comment("Здоровье пусковой «Wing Drone». Любой урон, кроме лома (он её разбирает), отнимает здоровье")
+        defineInRange("launcher_max_health", 40.0, 1.0, 1000.0).also { pop() }
     }
 
     @JvmField
