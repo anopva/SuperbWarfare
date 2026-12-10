@@ -78,6 +78,9 @@ private fun registerPayloads() {
     playToClient<OpenTacticalMapScreenMessage>()
 
     playToServer<AdjustMortarAngleMessage>()
+    playToServer<AdjustWingDroneLauncherAngleMessage>()
+    playToServer<WingDroneMovementMessage>()
+    playToServer<WingDroneCameraMessage>()
     playToServer<AdjustZoomFovMessage>()
     playToServer<AimVillagerMessage>()
     playToServer<AssembleVehicleMessage>()
