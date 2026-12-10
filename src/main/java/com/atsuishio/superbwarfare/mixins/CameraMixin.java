@@ -2,6 +2,7 @@ package com.atsuishio.superbwarfare.mixins;
 
 import com.atsuishio.superbwarfare.entity.vehicle.DroneEntity;
 import com.atsuishio.superbwarfare.client.WingDroneCameraClient;
+import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity;
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity;
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem;
 import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity;
@@ -87,6 +88,19 @@ public abstract class CameraMixin {
                         setPosition(x - look.x * 4.0, y + 1.1 - look.y * 4.0, z - look.z * 4.0);
                         info.cancel();
                     }
+                } else if (EntityFindUtil.findEntity(player.level(),
+                        stack.getOrCreateTag().getString(WingDroneMonitorItem.LINKED_LAUNCHER)) instanceof WingDroneLauncherEntity launcher
+                        && launcher.hasDrone()) {
+                    // Аппарат ещё на направляющей: камера смотрит вдоль рельсы из точки, где он стоит
+                    float aimYaw = launcher.getAimYaw(partialTicks);
+                    float elevation = launcher.getElevation(partialTicks);
+                    Vec3 start = launcher.railStartPosition(aimYaw, elevation);
+                    // Мышь двигает камеру относительно рельсы так же, как у летящего аппарата
+                    WingDroneCameraClient.applyMouse(player);
+                    float[] railView = WingDroneCameraClient.composeView(aimYaw, -elevation);
+                    setRotation(railView[0], railView[1]);
+                    setPosition(start.x, start.y + 0.45, start.z);
+                    info.cancel();
                 }
                 return;
             }
