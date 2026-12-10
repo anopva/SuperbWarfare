@@ -1,0 +1,82 @@
+package com.atsuishio.superbwarfare.client
+
+import com.atsuishio.superbwarfare.init.ModKeyMappings
+import com.mojang.blaze3d.platform.InputConstants
+import net.minecraft.client.KeyMapping
+import net.minecraft.client.Minecraft
+import net.minecraftforge.api.distmarker.Dist
+import net.minecraftforge.client.event.RegisterKeyMappingsEvent
+import net.minecraftforge.client.settings.IKeyConflictContext
+import net.minecraftforge.client.settings.KeyModifier
+import net.minecraftforge.eventbus.api.SubscribeEvent
+import net.minecraftforge.fml.common.Mod
+import org.lwjgl.glfw.GLFW
+
+/**
+ * Свои клавиши «Wing Drone»: тангаж и мощность (Настройки - Управление - Superb Warfare).
+ * По умолчанию W/S и Ctrl/Shift, но со своим контекстом: работают только при включённом мониторе
+ * и не подсвечиваются красным как конфликт с бегом и приседанием.
+ */
+@Mod.EventBusSubscriber(bus = Mod.EventBusSubscriber.Bus.MOD, value = [Dist.CLIENT])
+object WingDroneKeyMappings {
+    /** Активен только при включённом мониторе Wing Drone и без открытых экранов. */
+    private object MonitorContext : IKeyConflictContext {
+        override fun isActive(): Boolean {
+            val mc = Minecraft.getInstance()
+            return mc.screen == null && WingDroneInputLockClient.isMonitorActive(mc.player)
+        }
+
+        override fun conflicts(other: IKeyConflictContext): Boolean = other === this
+    }
+
+    /** Тангаж: нос вверх (по умолчанию W). */
+    @JvmField
+    val PITCH_UP = KeyMapping(
+        "key.superbwarfare.wing_drone_pitch_up", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_W, ModKeyMappings.CATEGORY
+    )
+
+    /** Тангаж: нос вниз (по умолчанию S). */
+    @JvmField
+    val PITCH_DOWN = KeyMapping(
+        "key.superbwarfare.wing_drone_pitch_down", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_S, ModKeyMappings.CATEGORY
+    )
+
+    @JvmField
+    val THROTTLE_UP = KeyMapping(
+        "key.superbwarfare.wing_drone_throttle_up", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_CONTROL, ModKeyMappings.CATEGORY
+    )
+
+    @JvmField
+    val THROTTLE_DOWN = KeyMapping(
+        "key.superbwarfare.wing_drone_throttle_down", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, ModKeyMappings.CATEGORY
+    )
+
+    @SubscribeEvent
+    fun register(event: RegisterKeyMappingsEvent) {
+        event.register(PITCH_UP)
+        event.register(PITCH_DOWN)
+        event.register(THROTTLE_UP)
+        event.register(THROTTLE_DOWN)
+    }
+
+    /**
+     * Зажата ли клавиша. Состояние читается напрямую из окна, а не через isDown: у Forge клавиша-модификатор
+     * (Ctrl, Shift) с собственным контекстом иначе считается неактивной, пока сама же зажата.
+     */
+    @JvmStatic
+    fun isHeld(mapping: KeyMapping): Boolean {
+        if (!MonitorContext.isActive()) return false
+        val key = mapping.key
+        if (key == InputConstants.UNKNOWN) return false
+        val window = Minecraft.getInstance().window.window
+        return when (key.type) {
+            InputConstants.Type.KEYSYM -> InputConstants.isKeyDown(window, key.value)
+            InputConstants.Type.MOUSE -> GLFW.glfwGetMouseButton(window, key.value) == GLFW.GLFW_PRESS
+            else -> false
+        }
+    }
+}

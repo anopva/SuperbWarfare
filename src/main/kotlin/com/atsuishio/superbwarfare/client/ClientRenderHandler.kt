@@ -105,6 +105,8 @@ object ClientRenderHandler {
         event.registerBelowAll(SpyglassRangeOverlay.ID, SpyglassRangeOverlay)
         event.registerBelowAll(TowOverlay.ID, TowOverlay)
         event.registerBelowAll(MortarInfoOverlay.ID, MortarInfoOverlay)
+        event.registerBelowAll(WingDroneLauncherInfoOverlay.ID, WingDroneLauncherInfoOverlay)
+        event.registerBelowAll(WingDroneHudOverlay.ID, WingDroneHudOverlay)
         event.registerBelowAll(Type63InfoOverlay.ID, Type63InfoOverlay)
         event.registerBelowAll(SodayoRocketInfoOverlay.ID, SodayoRocketInfoOverlay)
     }
