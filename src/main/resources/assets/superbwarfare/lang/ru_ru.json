@@ -1,6 +1,6 @@
 {
   "item.superbwarfare.wing_drone_monitor": "Монитор «Wing Drone»",
-  "des.superbwarfare.wing_drone_monitor": "ПКМ по пусковой с установленной «Wing Drone» подключает монитор. Shift + ПКМ отключает. ПКМ в воздухе включает управление, когда двигатель запущен. С FPV-дроном не работает",
+  "des.superbwarfare.wing_drone_monitor": "ПКМ по пусковой с установленной «Wing Drone» подключает монитор. ПКМ в воздухе включает управление, когда двигатель запущен. С FPV-дроном не работает",
   "des.superbwarfare.wing_drone_monitor.distance": "Расстояние до пусковой: %1$s",
   "tips.superbwarfare.wing_drone_monitor.not_linked": "Монитор не подключён к пусковой",
   "tips.superbwarfare.wing_drone_monitor.need_drone": "Сначала положите «Wing Drone» на направляющую",
@@ -1416,6 +1416,9 @@
   "hud.superbwarfare.wing_drone.speed": "СКОР: %s м/с",
   "hud.superbwarfare.wing_drone.from_launch": "ОТ СТАРТА: %s м",
   "hud.superbwarfare.wing_drone.range": "ДАЛЬН: %s м",
+  "hud.superbwarfare.wing_drone.on_rail": "СТАТУС: НА НАПРАВЛЯЮЩЕЙ",
+  "hud.superbwarfare.wing_drone.rail_engine_on": "ДВИГАТЕЛЬ: РАБОТАЕТ",
+  "hud.superbwarfare.wing_drone.rail_engine_off": "ДВИГАТЕЛЬ: ВЫКЛЮЧЕН",
   "hud.superbwarfare.wing_drone.zoom": "ЗУМ: %sx  [1x-6x]",
   "hud.superbwarfare.wing_drone.link_connected": "СВЯЗЬ: ЕСТЬ",
   "hud.superbwarfare.wing_drone.link_weak": "СВЯЗЬ: СЛАБАЯ",

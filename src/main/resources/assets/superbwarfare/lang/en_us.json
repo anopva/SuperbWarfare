@@ -1,6 +1,6 @@
 {
   "item.superbwarfare.wing_drone_monitor": "Wing Drone Monitor",
-  "des.superbwarfare.wing_drone_monitor": "Right-click a Wing Drone Launcher with a loaded drone to link. Sneak + right-click to unlink. Right-click in the air to take control once the engine is running. Does not work with the FPV drone",
+  "des.superbwarfare.wing_drone_monitor": "Right-click a Wing Drone Launcher with a loaded drone to link. Right-click in the air to take control once the engine is running. Does not work with the FPV drone",
   "des.superbwarfare.wing_drone_monitor.distance": "Launcher Distance: %1$s",
   "tips.superbwarfare.wing_drone_monitor.not_linked": "This monitor is not linked to a launcher",
   "tips.superbwarfare.wing_drone_monitor.need_drone": "Load the Wing Drone onto the launcher first",
@@ -1464,6 +1464,9 @@
   "hud.superbwarfare.wing_drone.speed": "SPD: %s m/s",
   "hud.superbwarfare.wing_drone.from_launch": "FROM LAUNCH: %s m",
   "hud.superbwarfare.wing_drone.range": "RANGE: %s m",
+  "hud.superbwarfare.wing_drone.on_rail": "STATUS: ON LAUNCHER",
+  "hud.superbwarfare.wing_drone.rail_engine_on": "ENGINE: RUNNING",
+  "hud.superbwarfare.wing_drone.rail_engine_off": "ENGINE: OFF",
   "hud.superbwarfare.wing_drone.zoom": "ZOOM: %sx  [1x-6x]",
   "hud.superbwarfare.wing_drone.link_connected": "LINK: CONNECTED",
   "hud.superbwarfare.wing_drone.link_weak": "LINK: WEAK",
