@@ -563,6 +563,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     /** Другие сущности (игроки, мобы, другой аппарат) упираются в корпус, а не проходят сквозь него. */
     override fun canBeCollidedWith(): Boolean = !isRemoved
 
+    /** Сам аппарат проходит сквозь пусковые (они стали твёрдыми для остальных), иначе он застревал бы на собственной установке при взлёте. */
+    override fun canCollideWith(other: Entity): Boolean =
+        other !is WingDroneLauncherEntity && super.canCollideWith(other)
+
     /** Пули мода находят цель только среди сущностей с isPickable, поэтому аппарат должен быть «твёрдым» для них. */
     override fun isPickable(): Boolean = !isRemoved
 
