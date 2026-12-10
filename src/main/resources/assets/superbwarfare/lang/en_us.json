@@ -1482,5 +1482,8 @@
   "key.superbwarfare.wing_drone_throttle_up": "Wing Drone: Throttle Up",
   "key.superbwarfare.wing_drone_throttle_down": "Wing Drone: Throttle Down",
   "key.superbwarfare.wing_drone_pitch_up": "Wing Drone: Pitch Up",
-  "key.superbwarfare.wing_drone_pitch_down": "Wing Drone: Pitch Down"
+  "key.superbwarfare.wing_drone_pitch_down": "Wing Drone: Pitch Down",
+  "hud.superbwarfare.wing_drone.launch_hint": "[%s] — LAUNCH",
+  "key.superbwarfare.wing_drone_launch": "Wing Drone: Launch",
+  "config.jade.plugin_superbwarfare.wing_drone_info": "Wing Drone Info"
 }
