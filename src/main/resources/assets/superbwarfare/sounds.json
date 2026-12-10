@@ -1,4 +1,68 @@
 {
+  "wing_drone_launcher_deploy": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_launcher_deploy",
+        "stream": false
+      }
+    ]
+  },
+  "wing_drone_launcher_fold": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_launcher_fold",
+        "stream": false
+      }
+    ]
+  },
+  "wing_drone_launcher_rotate": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_launcher_rotate",
+        "stream": false
+      }
+    ]
+  },
+  "wing_drone_launcher_elevate": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_launcher_elevate",
+        "stream": false
+      }
+    ]
+  },
+  "wing_drone_launcher_stop": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_launcher_stop",
+        "stream": false
+      }
+    ]
+  },
+  "wing_drone_launcher_place": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_launcher_place",
+        "stream": false
+      }
+    ]
+  },
+  "wing_drone_launcher_release": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_launcher_release",
+        "stream": false
+      }
+    ]
+  },
+  "wing_drone_launcher_launch": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_launcher_launch",
+        "stream": false
+      }
+    ]
+  },
   "taser_fire_1p": {
     "sounds": [
       {
@@ -4667,6 +4731,60 @@
       {
         "stream": false,
         "name": "superbwarfare:vehicle/fh_77bw/fh_77bw_fire_3p"
+      }
+    ]
+  },
+  "wing_drone_engine_start": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_engine_start",
+        "stream": false,
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "wing_drone_engine_loop": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_engine_loop",
+        "stream": false,
+        "attenuation_distance": 192
+      }
+    ]
+  },
+  "wing_drone_engine_loop_far": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_engine_loop_far",
+        "stream": false,
+        "attenuation_distance": 256
+      }
+    ]
+  },
+  "wing_drone_engine_stop": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_engine_stop",
+        "stream": false,
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "wing_drone_flyby": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_flyby",
+        "stream": false,
+        "attenuation_distance": 160
+      }
+    ]
+  },
+  "wing_drone_explosion": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_explosion",
+        "stream": false,
+        "attenuation_distance": 256
       }
     ]
   }
