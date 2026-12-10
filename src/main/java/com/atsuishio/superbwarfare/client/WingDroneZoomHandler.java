@@ -24,11 +24,9 @@ public final class WingDroneZoomHandler {
         var stack = player.getMainHandItem();
         if (!stack.is(ModItems.WING_DRONE_MONITOR.get())) return false;
         var tag = stack.getOrCreateTag();
-        // Зум только когда монитор подключён к летящему аппарату, а не к пусковой на земле
-        String droneId = tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE);
+        // Зум и на летящем аппарате, и на лежащем на пусковой
         return tag.getBoolean(WingDroneMonitorItem.USING)
-                && tag.getBoolean(WingDroneMonitorItem.LINKED)
-                && !droneId.isEmpty() && !droneId.equals("none");
+                && tag.getBoolean(WingDroneMonitorItem.LINKED);
     }
 
     @SubscribeEvent
