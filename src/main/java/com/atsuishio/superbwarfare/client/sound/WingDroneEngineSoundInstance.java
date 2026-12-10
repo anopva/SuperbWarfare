@@ -40,8 +40,10 @@ public class WingDroneEngineSoundInstance extends AbstractTickableSoundInstance 
         this.y = launcher.getY();
         this.z = launcher.getZ();
 
-        // Нарастание вместе со звуком запуска: громкий цикл начинается к концу раскрутки
-        float spin = Mth.clamp((launcher.getEngineTicks() - WingDroneLauncherEntity.ENGINE_LOOP_FADE_START) / 20f, 0f, 1f);
+        // Громкость и тон нарастают вместе с оборотами винта (та же кривая smootherstep, что у угла винта):
+        // двигатель заводится с низкого тона и тихо, без резкого включения «свирепого» звука.
+        float rpm = launcher.getEngineSpin(0f);
+        float rise = Mth.clamp((rpm - 0.03f) / 0.97f, 0f, 1f);
         double dist = player.distanceTo(launcher);
         float distFactor;
         if (far) {
@@ -49,8 +51,9 @@ public class WingDroneEngineSoundInstance extends AbstractTickableSoundInstance 
         } else {
             distFactor = (float) Mth.clamp(1.0 - (dist - 60.0) / 100.0, 0.0, 1.0);
         }
-        this.volume = Math.max(0.0001f, spin * distFactor);
-        // Лёгкий подъём тона по мере выхода на обороты
-        this.pitch = 0.9f + 0.1f * spin;
+        // Плавное приближение к целевому значению (раз в тик), чтобы не было ступенек
+        float targetVolume = Math.max(0.0001f, rise * distFactor);
+        this.volume += (targetVolume - this.volume) * 0.25f;
+        this.pitch = 0.55f + 0.45f * rpm;
     }
 }

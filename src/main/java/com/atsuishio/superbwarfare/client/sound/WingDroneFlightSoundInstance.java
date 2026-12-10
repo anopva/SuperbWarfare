@@ -13,6 +13,8 @@ public final class WingDroneFlightSoundInstance extends AbstractTickableSoundIns
     private final boolean distant;
     /** 1 = двигатель работает, 0 = заглох. Падает за секунду после потери связи. */
     private float engineFade = 1.0F;
+    /** Плавное включение звука при появлении аппарата (около полсекунды), без щелчка при смене с пусковой. */
+    private float intro = 0.0F;
 
     public WingDroneFlightSoundInstance(WingDroneEntity wingDrone, SoundEvent event, boolean distant) {
         super(event, SoundSource.NEUTRAL, wingDrone.level().getRandom());
@@ -55,7 +57,8 @@ public final class WingDroneFlightSoundInstance extends AbstractTickableSoundIns
         } else {
             engineFade = Math.min(1.0F, engineFade + 0.15F);
         }
-        this.volume = (distant ? farIn * farOut : near) * altitudeFactor * engineFade;
+        intro = Math.min(1.0F, intro + 0.1F);
+        this.volume = (distant ? farIn * farOut : near) * altitudeFactor * engineFade * intro;
         float basePitch = Mth.clamp(0.82F + (float) wingDrone.getDeltaMovement().length() * 0.28F, 0.8F, 1.15F);
         this.pitch = Mth.clamp(basePitch - (1.0F - engineFade) * 0.3F, 0.5F, 2.0F);
     }
