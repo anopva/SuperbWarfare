@@ -79,7 +79,7 @@ object ModEntities {
     @JvmField
     val WING_DRONE = register(
         "wing_drone",
-        misc(::WingDroneEntity).setTrackingRange(96).setUpdateInterval(1).sized(1.65f, 0.55f)
+        misc(::WingDroneEntity).setTrackingRange(96).setUpdateInterval(1).sized(1.95f, 0.65f)
     )
 
     @JvmField
