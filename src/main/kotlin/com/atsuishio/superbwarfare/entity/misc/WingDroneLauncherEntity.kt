@@ -2,11 +2,13 @@ package com.atsuishio.superbwarfare.entity.misc
 
 import com.atsuishio.superbwarfare.client.WingDroneExhaustClient
 import com.atsuishio.superbwarfare.client.WingDroneLauncherClient
+import com.atsuishio.superbwarfare.config.server.WingDroneConfig
 import com.atsuishio.superbwarfare.init.ModEntities
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
 import com.atsuishio.superbwarfare.init.ModItems
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.init.ModTags
+import net.minecraft.core.particles.ParticleTypes
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.network.chat.Component
 import net.minecraft.network.protocol.Packet
@@ -26,6 +28,7 @@ import net.minecraft.world.entity.MoverType
 import net.minecraft.world.entity.player.Player
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
 import com.atsuishio.superbwarfare.tools.EntityFindUtil
+import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundEvents
 import net.minecraft.ChatFormatting
@@ -70,6 +73,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     private var aimYaw = 0f
     private var aimPitch = 0f
     private var anglesInitialized = false
+
+    // Здоровье (только сервер). Хранится как «полученный урон», чтобы смена max_health в конфиге не лечила и не убивала установку.
+    private var damageTaken = 0f
 
     // Клиент: запущены ли циклические звуки приводов
     @JvmField
@@ -127,6 +133,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (compound.contains("AimYaw")) this.entityData.set(AIM_YAW, compound.getFloat("AimYaw"))
         if (compound.contains("AimPitch")) this.entityData.set(AIM_PITCH, compound.getFloat("AimPitch"))
         if (compound.contains("Controller")) this.entityData.set(CONTROLLER, compound.getString("Controller"))
+        if (compound.contains("DamageTaken")) damageTaken = compound.getFloat("DamageTaken").coerceAtLeast(0f)
         if (compound.getBoolean("HasDrone")) {
             this.entityData.set(HAS_DRONE, true)
             // Уже установленный аппарат после загрузки лежит на месте, без анимации опускания
@@ -145,6 +152,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         compound.putBoolean("HasDrone", this.entityData.get(HAS_DRONE))
         compound.putBoolean("EngineRunning", isEngineRunning())
         compound.putString("Controller", this.entityData.get(CONTROLLER))
+        compound.putFloat("DamageTaken", damageTaken)
     }
 
     override fun getAddEntityPacket(): Packet<ClientGamePacketListener> {
@@ -152,6 +160,14 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     override fun isPickable(): Boolean {
+        return !this.isRemoved
+    }
+
+    /**
+     * Твёрдая, как блок: игроки, мобы и техника не проходят сквозь установку (так же, как у миномёта).
+     * Сам аппарат на направляющей коллизий не создаёт, он лишь часть этой сущности.
+     */
+    override fun canBeCollidedWith(): Boolean {
         return !this.isRemoved
     }
 
@@ -299,6 +315,20 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Дополнительный (сверх базового наклона модели) угол подъёма направляющей с интерполяцией. */
     fun getAimPitch(partialTick: Float): Float = Mth.lerp(partialTick, aimPitchO, aimPitch)
 
+    /**
+     * Смещение угла направляющей (градусы, <= 0) во время раскладывания, только для отрисовки. Как у миномёта, установка
+     * появляется с почти горизонтальной направляющей, и она поднимается до рабочего угла синхронно с раскладыванием ножек
+     * (ножки в анимации deploy начинают движение в 0,15 с и ложатся к 0,8 с). После раскладывания смещение равно нулю.
+     */
+    fun getDeployPitchOffset(partialTick: Float): Float {
+        val ticks = this.entityData.get(DEPLOY_TICKS)
+        if (ticks >= DEPLOY_DURATION) return 0f
+        val seconds = (ticks + partialTick) / 20f
+        val t = ((seconds - DEPLOY_RISE_START) / (DEPLOY_RISE_END - DEPLOY_RISE_START)).coerceIn(0f, 1f)
+        val smooth = t * t * (3f - 2f * t)
+        return -BASE_ELEVATION * (1f - smooth)
+    }
+
     /** Полный угол возвышения направляющей относительно земли, для HUD. */
     fun getElevation(partialTick: Float): Float = BASE_ELEVATION + getAimPitch(partialTick)
 
@@ -391,6 +421,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * Отделяет аппарат от направляющей и создаёт отдельную летающую сущность.
      * Shift + ПКМ ключом запуска выполняет игровую процедуру старта после раскрутки двигателя.
      */
+    /** Запуск из режима монитора (пакет WingDroneLaunchMessage): те же условия, что и у запуска ключом. */
+    fun launchFromMonitor(player: Player) {
+        launchWingDrone(player)
+    }
+
     private fun launchWingDrone(player: Player) {
         if (!hasDrone() || !isEngineRunning()) return
         if (getEngineTicks() < ENGINE_SPINUP_TICKS) {
@@ -462,13 +497,13 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         )
     }
 
-    /** Свободен ли путь: вдоль рельсы и ещё [LAUNCH_CLEARANCE] блоков после неё нет препятствий для корпуса аппарата. */
+    /** Свободен ли путь (сама установка не мешает, иначе её твёрдый корпус блокировал бы собственный запуск): вдоль рельсы и ещё [LAUNCH_CLEARANCE] блоков после неё нет препятствий для корпуса аппарата. */
     private fun isLaunchPathClear(start: net.minecraft.world.phys.Vec3, direction: net.minecraft.world.phys.Vec3): Boolean {
         val dims = ModEntities.WING_DRONE.get().dimensions
         val steps = kotlin.math.ceil(WingDroneEntity.RAIL_DISTANCE + LAUNCH_CLEARANCE).toInt()
         for (i in 0..steps) {
             val p = start.add(direction.scale(i.toDouble()))
-            if (!this.level().noCollision(dims.makeBoundingBox(p.x, p.y, p.z))) return false
+            if (!this.level().noCollision(this, dims.makeBoundingBox(p.x, p.y, p.z))) return false
         }
         return true
     }
@@ -488,10 +523,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (!player.abilities.instabuild) stack.shrink(1)
         this.entityData.set(DRONE_TICKS, 0)
         this.entityData.set(HAS_DRONE, true)
-        level.playSound(
-            null, this.x, this.y, this.z,
-            ModSounds.WING_DRONE_LAUNCHER_PLACE.get(), SoundSource.NEUTRAL, 1f, 1f
-        )
         this.triggerAnim("drone", "place_drone")
     }
 
@@ -521,25 +552,17 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     private fun tickDeploy() {
         val ticks = this.entityData.get(DEPLOY_TICKS)
         if (ticks >= DEPLOY_DURATION) return
-        if (ticks == 0) {
-            this.level().playSound(
-                null, this.x, this.y, this.z,
-                ModSounds.WING_DRONE_LAUNCHER_DEPLOY.get(), SoundSource.NEUTRAL, 1f, 1f
-            )
-        }
         this.entityData.set(DEPLOY_TICKS, ticks + 1)
     }
 
     /** Плавно приближает текущие углы к целевым; флаги движения нужны клиенту для звука приводов. */
     private fun tickAim() {
-        val wasMoving = isMovingYaw() || isMovingPitch()
-
         // Поворот платформы
         var yaw = this.entityData.get(AIM_YAW)
         val diffYaw = Mth.wrapDegrees(this.entityData.get(TARGET_YAW) - yaw)
         val movingYaw = abs(diffYaw) > ANGLE_EPSILON
         yaw = if (movingYaw) {
-            yaw + (0.2f * diffYaw).coerceIn(-MAX_YAW_SPEED, MAX_YAW_SPEED)
+            yaw + (AIM_APPROACH * diffYaw).coerceIn(-MAX_YAW_SPEED, MAX_YAW_SPEED)
         } else {
             yaw + diffYaw
         }
@@ -551,20 +574,13 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val diffPitch = this.entityData.get(TARGET_PITCH) - pitch
         val movingPitch = abs(diffPitch) > ANGLE_EPSILON
         pitch = if (movingPitch) {
-            pitch + (0.2f * diffPitch).coerceIn(-MAX_PITCH_SPEED, MAX_PITCH_SPEED)
+            pitch + (AIM_APPROACH * diffPitch).coerceIn(-MAX_PITCH_SPEED, MAX_PITCH_SPEED)
         } else {
             pitch + diffPitch
         }
         if (pitch != this.entityData.get(AIM_PITCH)) this.entityData.set(AIM_PITCH, pitch)
         if (movingPitch != isMovingPitch()) this.entityData.set(MOVING_PITCH, movingPitch)
 
-        // Один раз проигрываем звук остановки, когда оба привода встали
-        if (wasMoving && !movingYaw && !movingPitch) {
-            this.level().playSound(
-                null, this.x, this.y, this.z,
-                ModSounds.WING_DRONE_LAUNCHER_STOP.get(), SoundSource.NEUTRAL, 1f, 1f
-            )
-        }
     }
 
     override fun interact(player: Player, hand: InteractionHand): InteractionResult {
@@ -632,29 +648,55 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         return InteractionResult.PASS
     }
 
+    /** Максимальное и текущее здоровье (текущее считает сервер; Jade получает его серверными данными). */
+    fun getMaxHealth(): Float = WingDroneConfig.LAUNCHER_MAX_HEALTH.get().toFloat()
+
+    fun getHealth(): Float = (getMaxHealth() - damageTaken).coerceAtLeast(0f)
+
     /**
-     * Лом ломает установку: удар (ЛКМ) ломом по пусковой разбирает её так же, как Shift + ПКМ ломом
+     * Удар (ЛКМ) ломом по пусковой разбирает её так же, как Shift + ПКМ ломом
      * (предмет установки возвращается игроку, аппарат на направляющей выпадает предметом).
-     * Остальной урон установку не трогает.
+     * Любой другой урон отнимает здоровье [WingDroneConfig.LAUNCHER_MAX_HEALTH]; когда оно кончается,
+     * установка разрушается (предмет установки не возвращается, аппарат на направляющей выпадает предметом).
      */
     override fun hurt(source: DamageSource, amount: Float): Boolean {
         if (this.level().isClientSide || this.isRemoved) return false
-        val attacker = source.directEntity as? Player ?: return false
-        val stack = attacker.mainHandItem
-        if (!stack.`is`(ModTags.Items.TOOLS_CROWBAR)) return false
+        val attacker = source.directEntity as? Player
+        val stack = attacker?.mainHandItem
+        if (attacker != null && stack != null && stack.`is`(ModTags.Items.TOOLS_CROWBAR)) {
+            if (isLinked()) unlinkMonitor()
+            if (isEngineRunning()) stopEngine(false)
+            this.level().playSound(
+                null, this.x, this.y, this.z,
+                ModSounds.WING_DRONE_LAUNCHER_FOLD.get(), SoundSource.NEUTRAL, 1f, 1f
+            )
+            ItemHandlerHelper.giveItemToPlayer(attacker, ItemStack(ModItems.WING_DRONE_LAUNCHER_DEPLOYER.get()))
+            if (!attacker.abilities.instabuild) {
+                stack.hurtAndBreak(1, attacker) { it.broadcastBreakEvent(InteractionHand.MAIN_HAND) }
+            }
+            // Аппарат на направляющей выпадает предметом в remove()
+            this.discard()
+            return true
+        }
+        if (isInvulnerableTo(source) || source.`is`(ModTags.DamageTypes.VEHICLE_IMMUNE)) return false
+        if (amount <= 0f) return false
+        damageTaken += amount
+        if (damageTaken >= getMaxHealth()) {
+            destroyLauncher()
+        } else {
+            this.level().playSound(null, this.x, this.y, this.z, SoundEvents.ANVIL_LAND, SoundSource.NEUTRAL, 0.4f, 1.8f)
+            (this.level() as? ServerLevel)?.sendParticles(ParticleTypes.CRIT, this.x, this.y + 0.5, this.z, 6, 0.4, 0.2, 0.4, 0.15)
+        }
+        return true
+    }
+
+    /** Здоровье кончилось: установка разрушена. Аппарат на направляющей выпадает предметом в remove(). */
+    private fun destroyLauncher() {
         if (isLinked()) unlinkMonitor()
         if (isEngineRunning()) stopEngine(false)
-        this.level().playSound(
-            null, this.x, this.y, this.z,
-            ModSounds.WING_DRONE_LAUNCHER_FOLD.get(), SoundSource.NEUTRAL, 1f, 1f
-        )
-        ItemHandlerHelper.giveItemToPlayer(attacker, ItemStack(ModItems.WING_DRONE_LAUNCHER_DEPLOYER.get()))
-        if (!attacker.abilities.instabuild) {
-            stack.hurtAndBreak(1, attacker) { it.broadcastBreakEvent(InteractionHand.MAIN_HAND) }
-        }
-        // Аппарат на направляющей выпадает предметом в remove()
+        this.level().playSound(null, this.x, this.y, this.z, SoundEvents.ANVIL_BREAK, SoundSource.NEUTRAL, 1f, 0.8f)
+        (this.level() as? ServerLevel)?.sendParticles(ParticleTypes.LARGE_SMOKE, this.x, this.y + 0.5, this.z, 20, 0.5, 0.3, 0.5, 0.05)
         this.discard()
-        return true
     }
 
     override fun getPickResult(): ItemStack? {
@@ -667,7 +709,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
          * вперёд 15.5 (z = 0.5 при оси z = 16), по высоте -1.4 (DRONE_Y -2.4 плюс сдвиг масштаба 0.5 вокруг y = 12, минус ось y = 5).
          */
         private const val DRONE_REL_F = 15.5
-        private const val DRONE_REL_Y = -1.4
+        private const val DRONE_REL_Y = -1.75
         private const val PIVOT_BACK_PX = 16.0
         private const val PIVOT_HEIGHT_PX = 5.0
 
@@ -677,6 +719,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         /** 1,6 с анимации deploy плюс запас, чтобы не обрезать последние кадры. */
         const val DEPLOY_DURATION = 36
 
+        /** Секунды анимации раскладывания, между которыми направляющая поднимается из горизонтали в рабочий угол. */
+        private const val DEPLOY_RISE_START = 0.15f
+        private const val DEPLOY_RISE_END = 0.85f
+
         /** Наклон направляющей, зашитый в модель (кость rail повёрнута на 16 градусов). */
         const val BASE_ELEVATION = 16f
 
@@ -685,8 +731,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         const val MAX_EXTRA_PITCH = 24f
 
         /** Скорость приводов, градусов в тик. */
-        const val MAX_YAW_SPEED = 3f
-        const val MAX_PITCH_SPEED = 1.5f
+        // Закон наведения как у миномёта (MortarEntity.travel): за тик проходится половина оставшегося угла,
+        // но не больше 20 градусов за тик, и по курсу, и по возвышению.
+        private const val AIM_APPROACH = 0.5f
+        const val MAX_YAW_SPEED = 20f
+        const val MAX_PITCH_SPEED = 20f
         private const val ANGLE_EPSILON = 0.05f
 
         /** Сколько тиков аппарат опускается на направляющую после установки (визуально). */
