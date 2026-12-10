@@ -107,6 +107,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     private var noSignalTicks = 0
     private var everConnected = false
     private var signalLost = false
+    private var signalLostTicks = 0
 
     // Здоровье (только сервер): у FPV 5, у этого аппарата по умолчанию 10, см. WingDroneConfig.MAX_HEALTH.
     // Значение хранится как «полученный урон», чтобы смена max_health в конфиге не лечила и не убивала аппарат.
@@ -449,7 +450,11 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
      * сбрасывает его. Предупреждение рисует HUD монитора (см. WingDroneHudOverlay), сообщений над хотбаром нет.
      */
     private fun updateSignal() {
-        if (signalLost) return
+        if (signalLost) {
+            // Несколько секунд оператор видит шум и «связь потеряна», затем монитор отключается (см. isMonitorShutdown)
+            if (signalLostTicks < SIGNAL_LOST_SHUTDOWN_TICKS) signalLostTicks++
+            return
+        }
         val link = checkLink()
         if (link == Link.OK) {
             everConnected = true
@@ -473,6 +478,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
 
     /** Потеряна ли связь с оператором (аппарат снижается). Только сервер: на клиенте используйте [isCrashing]. */
     fun isSignalLost(): Boolean = signalLost
+
+    /** Связь потеряна достаточно давно: монитор оператора должен выключиться и отключиться (читает WingDroneMonitorItem). */
+    fun isMonitorShutdown(): Boolean = signalLost && signalLostTicks >= SIGNAL_LOST_SHUTDOWN_TICKS
 
     /** Падает ли аппарат без связи. Работает и на клиенте (берётся из синхронизируемого SIGNAL_STATE). */
     fun isCrashing(): Boolean = entityData.get(SIGNAL_STATE) < 0
@@ -572,7 +580,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         if (level().isClientSide || isRemoved || detonated) return false
         if (isInvulnerableTo(source) || source.`is`(ModTags.DamageTypes.VEHICLE_IMMUNE)) return false
         if (amount <= 0f) return false
-        damageTaken += amount
+        // Лом (удар в ближнем бою) ломает аппарат вдвое сильнее обычного урона
+        val melee = source.directEntity as? net.minecraft.world.entity.player.Player
+        val crowbar = melee != null && melee.mainHandItem.`is`(ModTags.Items.TOOLS_CROWBAR)
+        damageTaken += if (crowbar) amount * CROWBAR_DAMAGE_MULTIPLIER else amount
         if (damageTaken >= getMaxHealth()) {
             shotDown()
         } else {
@@ -632,6 +643,44 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         )
     }
 
+    /**
+     * ПКМ монитором «Wing Drone» по самому аппарату подключает монитор к нему (иконка монитора меняется).
+     * Отключить вручную нельзя. Чужой аппарат подключить нельзя.
+     */
+    override fun interact(player: net.minecraft.world.entity.player.Player, hand: net.minecraft.world.InteractionHand): net.minecraft.world.InteractionResult {
+        val stack = player.getItemInHand(hand)
+        if (stack.item !== ModItems.WING_DRONE_MONITOR.get()) return net.minecraft.world.InteractionResult.PASS
+        if (level().isClientSide) return net.minecraft.world.InteractionResult.SUCCESS
+        val tag = stack.getOrCreateTag()
+        val linkedHere = tag.getBoolean(WingDroneMonitorItem.LINKED) &&
+                tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE) == stringUUID
+        if (player.isShiftKeyDown) {
+            // Монитор не отключается вручную: только при потере связи или уничтожении аппарата
+            return net.minecraft.world.InteractionResult.PASS
+        } else {
+            if (linkedHere) return net.minecraft.world.InteractionResult.CONSUME
+            // Монитор уже привязан к другому аппарату (или пусковой): подключить его ещё и к этому нельзя
+            if (tag.getBoolean(WingDroneMonitorItem.LINKED)) {
+                player.displayClientMessage(
+                    net.minecraft.network.chat.Component.translatable("tips.superbwarfare.monitor.already_linked")
+                        .withStyle(net.minecraft.ChatFormatting.RED), true
+                )
+                return net.minecraft.world.InteractionResult.CONSUME
+            }
+            if (controllerId != "none" && controllerId != player.stringUUID) {
+                player.displayClientMessage(
+                    net.minecraft.network.chat.Component.translatable("tips.superbwarfare.wing_drone_monitor.launcher_busy")
+                        .withStyle(net.minecraft.ChatFormatting.RED), true
+                )
+                return net.minecraft.world.InteractionResult.CONSUME
+            }
+            WingDroneMonitorItem.linkToWingDrone(stack, this, player)
+        }
+        level().playSound(null, x, y, z, net.minecraft.sounds.SoundEvents.ARROW_HIT_PLAYER,
+            net.minecraft.sounds.SoundSource.PLAYERS, 0.5f, 1f)
+        return net.minecraft.world.InteractionResult.CONSUME
+    }
+
     fun setController(playerId: String) {
         controllerId = playerId
     }
@@ -674,12 +723,18 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         NetworkHooks.getEntitySpawningPacket(this)
 
     companion object {
+        /** Сколько тиков после потери связи показывается шум, прежде чем монитор отключится (3 с). */
+        const val SIGNAL_LOST_SHUTDOWN_TICKS = 60
+
         // Скорость, взрыв, связь и дальность настраиваются в серверном конфиге, см. WingDroneConfig.
 
         /** Скорость поворота курса и изменения тангажа, градусов в тик (подобрано под большую скорость). */
         private const val YAW_RATE = 2.2f
         private const val PITCH_RATE = 1.0f
         private const val PROPELLER_STEP = 120f
+
+        /** Во сколько раз удар ломом сильнее по аппарату, чем обычный урон. */
+        private const val CROWBAR_DAMAGE_MULTIPLIER = 2f
 
         /** Скорость, с которой рули догоняют команду (доля за тик): серво не двигается мгновенно. */
         private const val SURFACE_SMOOTHING = 0.22f
