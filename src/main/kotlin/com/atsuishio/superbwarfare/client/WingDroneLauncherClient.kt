@@ -3,6 +3,7 @@ package com.atsuishio.superbwarfare.client
 import com.atsuishio.superbwarfare.client.overlay.OverlayTraceHandler
 import com.atsuishio.superbwarfare.client.sound.WingDroneEngineSoundInstance
 import com.atsuishio.superbwarfare.client.sound.WingDroneEngineStartSoundInstance
+import com.atsuishio.superbwarfare.client.sound.WingDroneLauncherDriveSound
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.network.message.send.AdjustWingDroneLauncherAngleMessage
@@ -21,6 +22,13 @@ object WingDroneLauncherClient {
     /** Вызывается из тика сущности на клиенте: запускает петлю звука, когда привод начал движение. */
     @JvmStatic
     fun tickDriveSounds(launcher: WingDroneLauncherEntity) {
+        // Звук изменения наклона направляющей: цикл стартует, когда привод начал движение, и сам гаснет, когда он встал
+        val pitchMoving = launcher.isMovingPitch()
+        if (pitchMoving && !launcher.pitchSoundPlaying) {
+            mc.soundManager.play(WingDroneLauncherDriveSound(launcher, ModSounds.WING_DRONE_LAUNCHER_ELEVATE.get(), false))
+        }
+        launcher.pitchSoundPlaying = pitchMoving
+
         // Звук работающего двигателя: ближний и дальний циклы стартуют один раз и сами гаснут
         val engine = launcher.isEngineRunning()
         if (engine && !launcher.engineSoundPlaying) {

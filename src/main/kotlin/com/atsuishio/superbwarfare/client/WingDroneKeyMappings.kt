@@ -29,6 +29,20 @@ object WingDroneKeyMappings {
         override fun conflicts(other: IKeyConflictContext): Boolean = other === this
     }
 
+    /** Поворот курса влево (по умолчанию A); отдельная привязка не зависит от блокировки ходьбы игрока. */
+    @JvmField
+    val YAW_LEFT = KeyMapping(
+        "key.superbwarfare.wing_drone_yaw_left", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_A, ModKeyMappings.CATEGORY
+    )
+
+    /** Поворот курса вправо (по умолчанию D). */
+    @JvmField
+    val YAW_RIGHT = KeyMapping(
+        "key.superbwarfare.wing_drone_yaw_right", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_D, ModKeyMappings.CATEGORY
+    )
+
     /** Тангаж: нос вверх (по умолчанию W). */
     @JvmField
     val PITCH_UP = KeyMapping(
@@ -55,20 +69,14 @@ object WingDroneKeyMappings {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, ModKeyMappings.CATEGORY
     )
 
-    /** Запуск аппарата с пусковой из режима монитора (по умолчанию пробел). */
-    @JvmField
-    val LAUNCH = KeyMapping(
-        "key.superbwarfare.wing_drone_launch", MonitorContext, KeyModifier.NONE,
-        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_SPACE, ModKeyMappings.CATEGORY
-    )
-
     @SubscribeEvent
     fun register(event: RegisterKeyMappingsEvent) {
+        event.register(YAW_LEFT)
+        event.register(YAW_RIGHT)
         event.register(PITCH_UP)
         event.register(PITCH_DOWN)
         event.register(THROTTLE_UP)
         event.register(THROTTLE_DOWN)
-        event.register(LAUNCH)
     }
 
     /**

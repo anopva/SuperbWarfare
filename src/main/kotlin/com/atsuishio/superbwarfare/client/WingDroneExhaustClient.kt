@@ -32,7 +32,7 @@ object WingDroneExhaustClient {
      * @param back направление «назад» вдоль корпуса (единичный вектор)
      */
     @JvmStatic
-    fun emit(level: Level, muzzle: Vec3, back: Vec3, strong: Boolean, tickCount: Int) {
+    fun emit(level: Level, muzzle: Vec3, back: Vec3, inheritedVelocity: Vec3, strong: Boolean, tickCount: Int) {
         val random = level.random
         val count: Int
         if (strong) {
@@ -45,16 +45,18 @@ object WingDroneExhaustClient {
             level.addParticle(
                 ParticleTypes.SMOKE,
                 muzzle.x, muzzle.y, muzzle.z,
-                back.x * SPEED + (random.nextDouble() - 0.5) * 0.015,
-                back.y * SPEED + 0.004 + (random.nextDouble() - 0.5) * 0.015,
-                back.z * SPEED + (random.nextDouble() - 0.5) * 0.015
+                inheritedVelocity.x + back.x * SPEED + (random.nextDouble() - 0.5) * 0.015,
+                inheritedVelocity.y + back.y * SPEED + (random.nextDouble() - 0.5) * 0.015,
+                inheritedVelocity.z + back.z * SPEED + (random.nextDouble() - 0.5) * 0.015
             )
         }
         if (strong && tickCount % LARGE_INTERVAL == 0) {
             level.addParticle(
                 ParticleTypes.LARGE_SMOKE,
                 muzzle.x, muzzle.y, muzzle.z,
-                back.x * SPEED * 0.8, back.y * SPEED * 0.8 + 0.006, back.z * SPEED * 0.8
+                inheritedVelocity.x + back.x * SPEED * 0.8,
+                inheritedVelocity.y + back.y * SPEED * 0.8,
+                inheritedVelocity.z + back.z * SPEED * 0.8
             )
         }
     }

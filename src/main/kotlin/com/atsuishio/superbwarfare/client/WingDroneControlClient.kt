@@ -22,18 +22,20 @@ object WingDroneControlClient {
         val player = mc.player ?: run { lastKeys = -1; return }
         val stack = player.mainHandItem
         val tag = stack.tag
-        // Запуск с пусковой: клавиша работает, пока включён монитор и аппарат ещё на направляющей
-        while (WingDroneKeyMappings.LAUNCH.consumeClick()) {
-            if (stack.item === ModItems.WING_DRONE_MONITOR.get() && tag != null &&
-                tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED) &&
-                tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE).let { it.isBlank() || it == "none" }
-            ) {
-                sendPacketToServer(com.atsuishio.superbwarfare.network.message.send.WingDroneLaunchMessage)
-            }
-        }
         if (stack.item !== ModItems.WING_DRONE_MONITOR.get() || tag == null ||
             !tag.getBoolean(WingDroneMonitorItem.USING) ||
             tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE).let { it.isBlank() || it == "none" }) {
+            // Аппарат на пусковой: пока монитор включён, отправляем только клавиши мощности (Ctrl добавляет, Shift убавляет)
+            if (stack.item === ModItems.WING_DRONE_MONITOR.get() && tag != null &&
+                tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED)
+            ) {
+                var railKeys: Short = 0
+                if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) railKeys = (railKeys.toInt() or 16).toShort()
+                if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) railKeys = (railKeys.toInt() or 32).toShort()
+                sendPacketToServer(WingDroneMovementMessage(railKeys))
+                lastKeys = railKeys
+                return
+            }
             if (lastKeys != 0.toShort()) {
                 sendPacketToServer(WingDroneMovementMessage(0))
                 lastKeys = 0
@@ -41,17 +43,19 @@ object WingDroneControlClient {
             return
         }
         var keys: Short = 0
-        if (mc.options.keyLeft.isDown) keys = (keys.toInt() or 1).toShort()
-        if (mc.options.keyRight.isDown) keys = (keys.toInt() or 2).toShort()
+        // Собственные контекстные клавиши читаются напрямую и не конфликтуют с блокировкой ходьбы игрока.
+        if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.YAW_LEFT)) keys = (keys.toInt() or 1).toShort()
+        if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.YAW_RIGHT)) keys = (keys.toInt() or 2).toShort()
         // Тангаж: свои клавиши (по умолчанию W - нос вверх, S - нос вниз), см. WingDroneKeyMappings
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.PITCH_UP)) keys = (keys.toInt() or 4).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.PITCH_DOWN)) keys = (keys.toInt() or 8).toShort()
         // Мощность двигателя: свои клавиши (по умолчанию Ctrl добавляет, Shift убавляет), см. WingDroneKeyMappings
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) keys = (keys.toInt() or 16).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) keys = (keys.toInt() or 32).toShort()
-        if (keys != lastKeys || tickCounter++ % 5 == 0) {
-            sendPacketToServer(WingDroneMovementMessage(keys))
-            lastKeys = keys
-        }
+        // Отправляем состояние ввода каждый клиентский тик (20 Гц):
+        // редкая отправка раз в 5 тиков давала задержку реакции до 250 мс.
+        tickCounter++
+        sendPacketToServer(WingDroneMovementMessage(keys))
+        lastKeys = keys
     }
 }
