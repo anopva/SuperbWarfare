@@ -49,7 +49,8 @@
     "OverlayTextureMixin",
     "PlayerItemInHandLayerMixin",
     "PlayerRendererMixin",
-    "PostPassMixin"
+    "PostPassMixin",
+    "WingDroneOperatorRenderMixin"
   ],
   "minVersion": "0.8",
   "injectors": {
