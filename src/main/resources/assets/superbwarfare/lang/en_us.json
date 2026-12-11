@@ -1455,11 +1455,11 @@
   "superbwarfare.ponder.charging_station_intro.text_3": "Insert fuel or food into the Charging Station to generate power",
   "superbwarfare.ponder.charging_station_intro.text_4": "Energy from other mods can also be imported into the Charging Station",
   "tips.superbwarfare.wing_drone_launcher.engine_spooling": "The engine is still spooling up. Wait until it reaches full speed.",
-  "tips.superbwarfare.wing_drone_launcher.launch_hint": "Sneak + right-click with the start key to launch after the engine reaches full speed.",
+  "tips.superbwarfare.wing_drone_launcher.launch_hint": "Right-click with the start key to start the engine (power rises from 0 to 30%). Takeoff only from the monitor: raise the power (Ctrl) to 60%.",
   "tips.superbwarfare.wing_drone_launcher.launch_blocked": "Launch path is blocked",
   "entity.superbwarfare.wing_drone": "Wing Drone",
   "entity.superbwarfare.wing_drone_launcher": "Wing Drone Launcher",
-  "hud.superbwarfare.wing_drone.title": "WING DRONE-2  //  FLIGHT MONITOR",
+  "hud.superbwarfare.wing_drone.title": "WING DRONE  //  FLIGHT MONITOR",
   "hud.superbwarfare.wing_drone.alt": "ALT: %s m",
   "hud.superbwarfare.wing_drone.speed": "SPD: %s m/s",
   "hud.superbwarfare.wing_drone.from_launch": "FROM LAUNCH: %s m",
@@ -1473,6 +1473,8 @@
   "hud.superbwarfare.wing_drone.link_lost_in": "LINK: LOST IN %s s",
   "hud.superbwarfare.wing_drone.link_lost": "LINK: LOST",
   "hud.superbwarfare.wing_drone.power": "POWER: %s%%",
+  "hud.superbwarfare.wing_drone.takeoff_power": "TAKEOFF AT POWER: %s%%",
+  "tips.superbwarfare.wing_drone_launcher.need_power": "Takeoff needs at least %s%% power: raise it in the monitor (Ctrl)",
   "hud.superbwarfare.wing_drone.engine_stalled": "ENGINE: STALLED",
   "hud.superbwarfare.wing_drone.signal_lost_big": "SIGNAL LOST",
   "hud.superbwarfare.wing_drone.above_ground": "AGL: %s m",
@@ -1483,7 +1485,7 @@
   "key.superbwarfare.wing_drone_throttle_down": "Wing Drone: Throttle Down",
   "key.superbwarfare.wing_drone_pitch_up": "Wing Drone: Pitch Up",
   "key.superbwarfare.wing_drone_pitch_down": "Wing Drone: Pitch Down",
-  "hud.superbwarfare.wing_drone.launch_hint": "[%s] — LAUNCH",
-  "key.superbwarfare.wing_drone_launch": "Wing Drone: Launch",
-  "config.jade.plugin_superbwarfare.wing_drone_info": "Wing Drone Info"
+  "config.jade.plugin_superbwarfare.wing_drone_info": "Wing Drone Info",
+  "key.superbwarfare.wing_drone_yaw_left": "Wing Drone: Turn Left",
+  "key.superbwarfare.wing_drone_yaw_right": "Wing Drone: Turn Right"
 }
