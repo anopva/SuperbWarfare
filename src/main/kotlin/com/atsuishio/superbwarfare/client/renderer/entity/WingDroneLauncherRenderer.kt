@@ -36,7 +36,7 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         alpha: Float
     ) {
         var launcherBuffer = buffer
-        if (bone.name == RAIL_BONE && animatable.hasDrone() && !com.atsuishio.superbwarfare.client.WingDroneCameraClient.isOperatorView(animatable)) {
+        if (bone.name == RAIL_BONE && animatable.hasDrone()) {
             renderDrone(poseStack, animatable, bone, bufferSource, partialTick, packedLight, packedOverlay)
             // Рисуя аппарат, мы запросили у bufferSource другой RenderType (текстура дрона). Все такие типы делят
             // один BufferBuilder, поэтому прежний `buffer` теперь записывал бы вершины рельсы с текстурой дрона
@@ -68,17 +68,26 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
             )
         }
 
-        // Сразу после установки аппарат опускается на направляющую (в пикселях модели)
+        // Анимация насаживания в стиле миномёта (animation.main.fire у mortar: снаряд появляется маленьким,
+        // плавно растёт с лёгкой «пульсацией» и затем плавно уходит внутрь). Здесь то же самое:
+        // 1) аппарат над рельсой плавно вырастает из нуля, 2) слегка «оседает» и возвращается к полному размеру,
+        // 3) плавно опускается на упоры рельсы.
         val settle = launcher.getDroneSettle(partialTick)
-        val lift = (1f - settle) * (1f - settle) * DROP_HEIGHT
+        val grow = growScale(settle)
+        if (grow <= MIN_GROW) return
+        val lift = (1f - smootherStep((settle - DESCENT_START) / (1f - DESCENT_START))) * DROP_HEIGHT
 
         poseStack.pushPose()
         RenderUtils.prepMatrixForBone(poseStack, railBone)
         poseStack.translate(DRONE_X / 16.0, (DRONE_Y + lift) / 16.0, DRONE_Z / 16.0)
-        // Масштаб 0.5 вокруг центра аппарата (так же, как в его анимациях)
+        // Масштаб 0.6 вокруг центра аппарата: модель увеличена на 20% вместе с БПЛА
         poseStack.translate(0.0, DRONE_PIVOT_Y / 16.0, 0.0)
         poseStack.scale(DRONE_SCALE, DRONE_SCALE, DRONE_SCALE)
         poseStack.translate(0.0, -DRONE_PIVOT_Y / 16.0, 0.0)
+        // Рост при появлении идёт вокруг точки крюков (там аппарат садится на упоры); при grow = 1 это ничего не меняет
+        poseStack.translate(0.0, GROW_PIVOT_Y / 16.0, GROW_PIVOT_Z / 16.0)
+        poseStack.scale(grow, grow, grow)
+        poseStack.translate(0.0, -GROW_PIVOT_Y / 16.0, -GROW_PIVOT_Z / 16.0)
 
         val type = RenderType.entityCutoutNoCull(DRONE_TEXTURE)
         val consumer = bufferSource.getBuffer(type)
@@ -89,6 +98,23 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
             )
         }
         poseStack.popPose()
+    }
+
+    /**
+     * Масштаб появления по прогрессу посадки (0..1), как у снаряда миномёта, но с плавными переходами:
+     * 0 -> 1 за первые 30%, затем лёгкий «вдох» до 0.92 и возврат к 1 к 54%, дальше аппарат только опускается.
+     */
+    private fun growScale(t: Float): Float = when {
+        t < GROW_END -> smootherStep(t / GROW_END)
+        t < PULSE_MID -> 1f - PULSE_DEPTH * smootherStep((t - GROW_END) / (PULSE_MID - GROW_END))
+        t < PULSE_END -> (1f - PULSE_DEPTH) + PULSE_DEPTH * smootherStep((t - PULSE_MID) / (PULSE_END - PULSE_MID))
+        else -> 1f
+    }
+
+    /** Плавная ступенька 0..1 с нулевой скоростью и ускорением на концах (smootherstep). */
+    private fun smootherStep(x: Float): Float {
+        val v = x.coerceIn(0f, 1f)
+        return v * v * v * (v * (v * 6f - 15f) + 10f)
     }
 
     private fun findBone(bones: List<GeoBone>, name: String): GeoBone? {
@@ -124,17 +150,35 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
 
         /**
          * Положение аппарата в системе кости rail, в пикселях модели пусковой (1 блок = 16 пикселей).
-         * Подогнано по размерам: палуба направляющей на высоте 5.6, нижняя точка аппарата после масштаба
-         * 0.42 на высоте 8.64, поэтому сдвиг по Y равен -3.0. По Z аппарат сдвинут на 0.5, чтобы передний
-         * узел крепления лёг на зацеп направляющей, а винт не упирался в задний упор.
+         * Пересчитано под масштаб 0.6 (Stage 40 увеличил его с 0.5, а позицию тогда не пересчитали, и аппарат
+         * «повисал»: задняя часть с винтом уходила за упор рельсы, крюки не попадали на упоры).
+         * По Y: нижние штифты крюков (y 7.7 в модели аппарата) садятся на площадку упоров рельсы (верх на 6.1):
+         * DRONE_Y = 6.1 - (12 + 0.6 * (7.7 - 12)) = -3.32.
+         * По Z: винт (задний край модели z 38.4) останавливается перед задним упором рельсы (z 16.8):
+         * DRONE_Z = 16.6 - 0.6 * 38.4 = -6.44; крюки (z -4..0 и 10..14) ложатся на упоры, смещённые в геометрии рельсы
+         * (кость drone_mount: z -8.7 и -0.2). Нос аппарата чуть выступает за переднюю кромку рельсы.
          * Если аппарат висит над рельсой или врезается в неё, меняйте DRONE_Y; если съехал вдоль рельсы, DRONE_Z.
+         * При смене этих чисел меняйте вместе с ними DRONE_REL_Y и DRONE_REL_F в WingDroneLauncherEntity.
          */
         private const val DRONE_X = 0.0
-        private const val DRONE_Y = -2.75
-        private const val DRONE_Z = 0.5
+        private const val DRONE_Y = -3.3
+        private const val DRONE_Z = -6.4
 
         private const val DRONE_PIVOT_Y = 12.0
-        private const val DRONE_SCALE = 0.5f
-        private const val DROP_HEIGHT = 6.0f
+        private const val DRONE_SCALE = 0.6f
+        /** Высота (в пикселях модели пусковой), с которой аппарат плавно опускается на упоры рельсы. */
+        private const val DROP_HEIGHT = 8.0f
+
+        // Фазы анимации насаживания (доли DRONE_SETTLE_TICKS); пропорции взяты у animation.main.fire миномёта.
+        private const val GROW_END = 0.30f
+        private const val PULSE_MID = 0.42f
+        private const val PULSE_END = 0.54f
+        private const val PULSE_DEPTH = 0.08f
+        private const val DESCENT_START = 0.45f
+        /** Точка роста при появлении: крюки аппарата (в пикселях модели аппарата). */
+        private const val GROW_PIVOT_Y = 7.7
+        private const val GROW_PIVOT_Z = 5.0
+        /** Ниже этого масштаба аппарат не рисуется (нулевой масштаб ломает матрицу нормалей). */
+        private const val MIN_GROW = 0.01f
     }
 }
