@@ -1,7 +1,6 @@
 package com.atsuishio.superbwarfare.client.overlay
 
 import com.atsuishio.superbwarfare.Mod.Companion.loc
-import com.atsuishio.superbwarfare.client.WingDroneKeyMappings
 import com.atsuishio.superbwarfare.client.WingDroneWarningClient
 import com.atsuishio.superbwarfare.client.WingDroneZoomHandler
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
@@ -38,7 +37,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         return WingDroneMonitorItem.findWingDrone(player.level(), stack)
     }
 
-    private val TV_FRAME = loc("textures/overlay/vehicle/land/tv_frame.png")
+    private val TV_FRAME = loc("textures/overlay/wing_drone/tv_frame_clean.png")
     private val CROSSHAIR = loc("textures/overlay/vehicle/crosshair/third_camera.png")
     private val DRONE_FOV = loc("textures/overlay/drone/drone_fov.png")
     private val DRONE_FOV_MOVE = loc("textures/overlay/drone/drone_fov_move.png")
@@ -91,13 +90,19 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val zoom = WingDroneZoomHandler.getZoom()
         guiGraphics.blit(CROSSHAIR, screenWidth / 2 - 16, screenHeight / 2 - 16, 0f, 0f, 32, 32, 32, 32)
         guiGraphics.blit(DRONE_FOV, screenWidth / 2 + 100, screenHeight / 2 - 64, 0f, 0f, 64, 129, 64, 129)
+        // Порядок как в DroneHudOverlay: ЭЛТ-полосы лежат поверх прицела и шкалы, но под бегунком и подписью зума
+        renderTvScreen()
+        RenderSystem.disableDepthTest()
+        RenderSystem.depthMask(false)
+        RenderSystem.enableBlend()
+        RenderSystem.setShader { GameRenderer.getPositionTexShader() }
+        RenderSystem.blendFuncSeparate(
+            GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+            GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO
+        )
+        RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
         val addW = (screenWidth / screenHeight) * 48
         val addH = (screenWidth / screenHeight) * 27
-        RenderHelper.preciseBlit(
-            guiGraphics, TV_FRAME, -addW.toFloat() / 2, -addH.toFloat() / 2, 10f, 0f, 0f,
-            (screenWidth + addW).toFloat(), (screenHeight + addH).toFloat(),
-            (screenWidth + addW).toFloat(), (screenHeight + addH).toFloat()
-        )
         RenderHelper.preciseBlit(
             guiGraphics, DRONE_FOV_MOVE, screenWidth.toFloat() / 2 + 100,
             (screenHeight / 2f - 64 - ((zoom - 1) * 23.8)).toFloat(), 0f, 0f, 64f, 129f, 64f, 129f
@@ -108,6 +113,34 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         )
         RenderSystem.depthMask(true)
         RenderSystem.defaultBlendFunc()
+        RenderSystem.enableDepthTest()
+        RenderSystem.disableBlend()
+        RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
+    }
+
+    /** Текстура ЭЛТ-экрана — та же самая, которую использует оригинальный FPV Drone HUD.
+     * В центре у неё прозрачность, поэтому виньетка/затемнение картинки не накладывается;
+     * остаются только характерные горизонтальные телевизионные полосы и чёрная внешняя рамка.
+     */
+    private fun RenderContext.renderTvScreen() {
+        val camType = mc.options.cameraType
+        if (camType != CameraType.FIRST_PERSON && camType != CameraType.THIRD_PERSON_BACK) return
+        val addW = (screenWidth.toFloat() / screenHeight.coerceAtLeast(1)) * 48f
+        val addH = (screenWidth.toFloat() / screenHeight.coerceAtLeast(1)) * 27f
+        RenderSystem.disableDepthTest()
+        RenderSystem.depthMask(false)
+        RenderSystem.enableBlend()
+        RenderSystem.setShader { GameRenderer.getPositionTexShader() }
+        RenderSystem.defaultBlendFunc()
+        RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
+        RenderHelper.preciseBlit(
+            guiGraphics, TV_FRAME,
+            -addW / 2f, -addH / 2f, 10f,
+            0f, 0f,
+            screenWidth + addW, screenHeight + addH,
+            screenWidth + addW, screenHeight + addH
+        )
+        RenderSystem.depthMask(true)
         RenderSystem.enableDepthTest()
         RenderSystem.disableBlend()
         RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
@@ -180,6 +213,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
     }
 
     private fun RenderContext.renderOnRail(launcher: com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity) {
+        renderFpvFrame()
         val font = mc.font
         val white = 0xFFE8F0F2.toInt()
         val cyan = 0xFF72D7E8.toInt()
@@ -187,15 +221,21 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.on_rail"), 12, 26, white, false)
         val engine = if (launcher.isEngineRunning()) "hud.superbwarfare.wing_drone.rail_engine_on" else "hud.superbwarfare.wing_drone.rail_engine_off"
         guiGraphics.drawString(font, Component.translatable(engine), 12, 38, white, false)
-        val ready = launcher.isEngineRunning() && launcher.getEngineTicks() >= com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.ENGINE_SPINUP_TICKS
-        val hint = Component.translatable(
-            "hud.superbwarfare.wing_drone.launch_hint", WingDroneKeyMappings.LAUNCH.translatedKeyMessage
+        // Мощность двигателя: то же место, что и в полёте (место «ПТР» у FPV). Взлёт автоматический, когда мощность
+        // дойдёт до порога (Ctrl добавляет, Shift убавляет), поэтому подсказки про клавишу запуска нет.
+        val power = launcher.getRailPower()
+        guiGraphics.drawString(
+            font, Component.translatable("hud.superbwarfare.wing_drone.power", power),
+            screenWidth / 2 + 12, screenHeight / 2 - 37, -1, false
         )
         guiGraphics.drawString(
-            font, hint, screenWidth / 2 - font.width(hint) / 2, screenHeight / 2 + 33,
-            if (ready) 0xFF55FF55.toInt() else 0xFF909090.toInt(), false
+            font,
+            Component.translatable(
+                "hud.superbwarfare.wing_drone.takeoff_power",
+                com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER
+            ),
+            screenWidth / 2 + 12, screenHeight / 2 - 28, 0xFF909090.toInt(), false
         )
-        renderFpvFrame()
     }
 
     override fun shouldRender(): Boolean = super.shouldRender() && (currentWingDrone() != null || currentLauncher() != null)
@@ -210,11 +250,14 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             renderSignalLost()
             return
         }
+        renderFpvFrame()
         val graphics = guiGraphics
         val font = mc.font
-        val x = 12
-        val y = 12
-        val white = 0xFFE8F0F2.toInt()
+        // Раскладка как у FPV Drone (DroneHudOverlay): левая колонка начинается там же, где у FPV «ЗДР» (центр - 77, центр + 33),
+        // строки идут вниз с шагом 9 px; МОЩНОСТЬ стоит там же, где у FPV «ПТР» (центр + 12, центр - 37).
+        val x = screenWidth / 2 - 77
+        val y = screenHeight / 2 + 33
+        val white = -1
         val cyan = 0xFF72D7E8.toInt()
         val warning = 0xFFFF5555.toInt()
 
@@ -244,15 +287,14 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             else -> Component.translatable("hud.superbwarfare.wing_drone.link_connected")
         }
 
-        graphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.title"), x, y, cyan, false)
         graphics.drawString(
             font, Component.translatable("hud.superbwarfare.wing_drone.alt", format1D(wingDrone.y)),
-            x, y + 14, white, false
+            x, y, white, false
         )
         graphics.drawString(
             font,
             Component.translatable("hud.superbwarfare.wing_drone.speed", format1D(wingDrone.deltaMovement.length() * 20.0)),
-            x, y + 26, white, false
+            x, y + 9, white, false
         )
         val engineStalled = wingDrone.getEngineState() != WingDroneEntity.ENGINE_RUNNING
         val powerText = if (engineStalled) {
@@ -260,10 +302,10 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         } else {
             Component.translatable("hud.superbwarfare.wing_drone.power", wingDrone.entityData.get(WingDroneEntity.ENGINE_POWER))
         }
-        graphics.drawString(font, powerText, x, y + 62, if (engineStalled) warning else white, false)
+        graphics.drawString(font, powerText, screenWidth / 2 + 12, screenHeight / 2 - 37, if (engineStalled) warning else white, false)
         graphics.drawString(
             font, Component.translatable("hud.superbwarfare.wing_drone.from_launch", format1D(wingDrone.getFlightDistance())),
-            x, y + 38, white, false
+            x, y + 27, white, false
         )
         val rangeText = Component.translatable(
             "hud.superbwarfare.wing_drone.range",
@@ -272,7 +314,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         lookingEntity?.let { rangeText.append("  ").append(it.displayName) }
         // Дальность и расстояние до оператора стоят там же, где у FPV-дрона: вокруг прицела
         graphics.drawString(font, rangeText, screenWidth / 2 + 12, screenHeight / 2 - 28, infoColor, false)
-        graphics.drawString(font, linkText, x, y + 50, if (linkWarning) warning else cyan, false)
+        graphics.drawString(font, linkText, x, y + 36, if (linkWarning) warning else cyan, false)
         graphics.drawString(
             font,
             Component.translatable("tips.superbwarfare.drone.distance").append(Component.literal(format1D(operatorDistance, "m"))),
@@ -283,11 +325,11 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         graphics.drawString(
             font,
             Component.translatable("hud.superbwarfare.wing_drone.above_ground", if (ground < 0.0) "---" else format1D(ground)),
-            x, y + 74, if (WingDroneWarningClient.lowAltitude) warning else white, false
+            x, y + 18, if (WingDroneWarningClient.lowAltitude) warning else white, false
         )
         graphics.drawString(
             font, Component.translatable("hud.superbwarfare.wing_drone.signal", WingDroneWarningClient.signalPercent),
-            x, y + 86, if (farFromOperator) warning else white, false
+            x, y + 45, if (farFromOperator) warning else white, false
         )
 
         // Game HUD markers for visible hostile living entities around the aircraft.
@@ -314,7 +356,6 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
 
         val centerX = screenWidth / 2
         val centerY = screenHeight / 2
-        renderFpvFrame()
         // Мигающие предупреждения над прицелом
         if (WingDroneWarningClient.blinkOn()) {
             if (WingDroneWarningClient.lowAltitude) {
