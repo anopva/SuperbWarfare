@@ -25,9 +25,17 @@ import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.Entity.RemovalReason
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.MoverType
+import net.minecraft.world.entity.projectile.Projectile
 import net.minecraft.world.entity.player.Player
+import net.minecraft.world.level.entity.EntityTypeTest
+import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.Vec3
+import org.joml.Quaterniond
+import org.joml.Vector3d
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
 import com.atsuishio.superbwarfare.tools.EntityFindUtil
+import com.atsuishio.superbwarfare.tools.OBB
+import com.atsuishio.superbwarfare.entity.OBBEntity
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundEvents
@@ -44,6 +52,7 @@ import software.bernie.geckolib.core.animation.RawAnimation
 import software.bernie.geckolib.core.`object`.PlayState
 import software.bernie.geckolib.util.GeckoLibUtil
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Пусковая установка «Wing Drone» (этапы 1-5).
@@ -56,14 +65,20 @@ import kotlin.math.abs
  *  - Shift + колесо мыши, глядя на установку: изменить угол подъёма направляющей;
  *  - ПКМ предметом «Wing Drone» по развёрнутой установке: положить аппарат на направляющую;
  *  - ПКМ монитором «Wing Drone»: подключить монитор (Shift + ПКМ: отключить);
- *  - ПКМ ключом запуска по установке с аппаратом: включить двигатель (повторно: выключить);
+ *  - ПКМ ключом запуска по установке с аппаратом: включить двигатель, мощность растёт с 0 до 30% (повторно: выключить);
+ *  - Взлёт только из монитора: Ctrl добавляет мощность, при 60% аппарат взлетает сам;
  *  - Shift + ПКМ ломом: снять аппарат, а если его нет, забрать саму установку.
  *
  * Аппарат на направляющей хранится как состояние установки (HAS_DRONE) и рисуется её рендерером
  * на кости rail, поэтому всегда точно следует за наведением. Отдельной сущностью он станет при запуске.
  */
 open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>, level: Level) : Entity(type, level),
-    GeoEntity {
+    GeoEntity, OBBEntity {
+
+    // Two oriented collision volumes: the square fixed base and the long rotating rail/bipod assembly.
+    private val baseCollisionObb = OBB(Vector3d(), Vector3d(0.52, 0.12, 0.52), Quaterniond(), OBB.Part.BODY)
+    private val railCollisionObb = OBB(Vector3d(), Vector3d(0.55, 0.58, 1.40), Quaterniond(), OBB.Part.BODY)
+    private val launcherCollisionObbs = mutableListOf(baseCollisionObb, railCollisionObb)
 
     private val cache: AnimatableInstanceCache = GeckoLibUtil.createInstanceCache(this)
 
@@ -123,6 +138,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.define(HAS_DRONE, false)
         this.entityData.define(DRONE_TICKS, 0)
         this.entityData.define(ENGINE_TICKS, 0)
+        this.entityData.define(RAIL_POWER, 0)
         this.entityData.define(CONTROLLER, NO_CONTROLLER)
     }
 
@@ -139,7 +155,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             // Уже установленный аппарат после загрузки лежит на месте, без анимации опускания
             this.entityData.set(DRONE_TICKS, DRONE_SETTLE_TICKS)
             // Двигатель после загрузки продолжает работать на полных оборотах, без повторной раскрутки
-            if (compound.getBoolean("EngineRunning")) this.entityData.set(ENGINE_TICKS, ENGINE_SPINUP_TICKS + 1)
+            if (compound.getBoolean("EngineRunning")) {
+                this.entityData.set(ENGINE_TICKS, ENGINE_SPINUP_TICKS + 1)
+                // Мощность восстанавливается, иначе после перезагрузки чанка двигатель работал бы на 0%
+                setRailPower(if (compound.contains("RailPower")) compound.getDouble("RailPower") else RAIL_POWER_START.toDouble())
+            }
         }
     }
 
@@ -151,6 +171,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         compound.putFloat("AimPitch", this.entityData.get(AIM_PITCH))
         compound.putBoolean("HasDrone", this.entityData.get(HAS_DRONE))
         compound.putBoolean("EngineRunning", isEngineRunning())
+        compound.putDouble("RailPower", railPowerExact)
         compound.putString("Controller", this.entityData.get(CONTROLLER))
         compound.putFloat("DamageTaken", damageTaken)
     }
@@ -171,10 +192,43 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         return !this.isRemoved
     }
 
+    /** Игроки и мобы должны физически упираться в установку, а не только попадать по ней при наведении. */
+    override fun isPushable(): Boolean = !this.isRemoved
+
+    override fun canCollideWith(other: Entity): Boolean =
+        !this.isRemoved && other.isPushable
+
     fun isDeployed(): Boolean = this.entityData.get(DEPLOY_TICKS) >= DEPLOY_DURATION
 
     /** Лежит ли «Wing Drone» на направляющей. */
     fun hasDrone(): Boolean = this.entityData.get(HAS_DRONE)
+
+    /** Мощность двигателя на направляющей в процентах: 30 при входе в монитор, взлёт с [TAKEOFF_POWER]. */
+    fun getRailPower(): Int = this.entityData.get(RAIL_POWER)
+
+    /** Сервер: точное значение мощности (синхронизируется целым числом). */
+    private var railPowerExact = 0.0
+    private var railThrottleInput: Int = 0
+    private var railInputTime = 0L
+
+    /** Сервер: не пытаться взлететь повторно до этого игрового тика (после отказа «путь закрыт» сообщение не должно повторяться при зажатом Ctrl). */
+    private var launchRetryTick = 0L
+
+    private fun setRailPower(value: Double) {
+        railPowerExact = value.coerceIn(0.0, 100.0)
+        val shown = railPowerExact.toInt()
+        if (shown != this.entityData.get(RAIL_POWER)) this.entityData.set(RAIL_POWER, shown)
+    }
+
+    /**
+     * Ввод оператора с монитора, пока аппарат лежит на направляющей (пакет WingDroneMovementMessage):
+     * бит 16 (Ctrl) добавляет мощность, бит 32 (Shift) убавляет, как в полёте.
+     */
+    fun acceptRailInput(player: Player, keys: Short) {
+        if (!canBeControlledBy(player)) return
+        railThrottleInput = keys.toInt() and (16 or 32)
+        railInputTime = this.level().gameTime
+    }
 
     /** Прогресс посадки аппарата на направляющую: 0 сразу после установки, 1 когда он лёг на место. */
     fun getDroneSettle(partialTick: Float): Float {
@@ -189,27 +243,34 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Сколько тиков работает двигатель (0, если выключен). Первые [ENGINE_SPINUP_TICKS] идёт раскрутка винта. */
     fun getEngineTicks(): Int = this.entityData.get(ENGINE_TICKS)
 
+    /** Клиент: накопленный угол винта и его множитель скорости от мощности (сглаженный). */
+    private var propAngle = 0f
+    private var propAngleO = 0f
+    private var propPowerFactor = propellerSpeedFactor(RAIL_POWER_START)
+
     /**
-     * Угол поворота винта в градусах. Повторяет анимацию engine_start: за 3 секунды винт раскручивается
-     * до 2400 °/с (120 °/тик), как в propeller_idle, и дальше вращается с постоянной скоростью.
+     * Угол поворота винта в градусах (с интерполяцией кадров). Раскрутка повторяет анимацию engine_start:
+     * за 3 секунды винт разгоняется по кривой smootherstep до 2400 °/с (120 °/тик). Когда оператор в мониторе,
+     * скорость вращения дополнительно зависит от мощности: чем она меньше, тем медленнее винт.
      */
     fun getPropellerAngle(partialTick: Float): Float {
-        val ticks = this.entityData.get(ENGINE_TICKS)
-        if (ticks <= 0) return 0f
-        val t = (ticks + partialTick).toDouble()
-        val spin = ENGINE_SPINUP_TICKS.toDouble()
-        // Скорость винта растёт по кривой smootherstep v(u) = MAX * (6u^5 - 15u^4 + 10u^3), u = t / spin:
-        // старт совсем медленный (лопасти видно), ускорение и его изменение плавно нарастают и так же плавно
-        // сходят на нет у полных оборотов. Угол - интеграл скорости: MAX * spin * (u^6 - 3u^5 + 2.5u^4).
-        val deg = if (t < spin) {
-            val u = t / spin
-            val u2 = u * u
-            val u4 = u2 * u2
-            PROPELLER_MAX_SPEED * spin * (u4 * u2 - 3.0 * u4 * u + 2.5 * u4)
-        } else {
-            PROPELLER_MAX_SPEED * spin * 0.5 + PROPELLER_MAX_SPEED * (t - spin)
+        if (this.entityData.get(ENGINE_TICKS) <= 0) return 0f
+        return Mth.rotLerp(partialTick, propAngleO, propAngle)
+    }
+
+    /** Клиент, раз в тик: интегрирует скорость винта (раскрутка x множитель мощности). */
+    private fun tickPropeller() {
+        if (this.entityData.get(ENGINE_TICKS) <= 0) {
+            propAngle = 0f
+            propAngleO = 0f
+            propPowerFactor = propellerSpeedFactor(RAIL_POWER_START)
+            return
         }
-        return (deg % 360.0).toFloat()
+        propAngleO = propAngle
+        // На холостом ходу (30%) винт вертится на 40% оборотов; во время раскрутки мощность растёт с 0, а обороты - по кривой раскрутки
+        val target = propellerSpeedFactor(getRailPower().coerceAtLeast(RAIL_POWER_START))
+        propPowerFactor += (target - propPowerFactor) * PROPELLER_POWER_SMOOTHING
+        propAngle = (propAngle + (PROPELLER_MAX_SPEED * getEngineSpin(0f) * propPowerFactor).toFloat()) % 360f
     }
 
     /** Доля оборотов винта от 0 до 1 (та же кривая smootherstep, что и у угла): по ней звук нарастает вместе с винтом. */
@@ -298,6 +359,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             tag.putBoolean(WingDroneMonitorItem.USING, false)
         } else {
             tag.putBoolean(WingDroneMonitorItem.USING, true)
+            // Мощность не сбрасывается: у запущенного двигателя она уже на холостых 30%, для взлёта её нужно поднять до TAKEOFF_POWER
+            railThrottleInput = 0
             player.displayClientMessage(
                 Component.translatable("tips.superbwarfare.wing_drone_monitor.control_on").withStyle(ChatFormatting.GREEN), true
             )
@@ -343,7 +406,93 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.set(TARGET_PITCH, pitch)
     }
 
+    /**
+     * Collision OBBs follow the actual geometry: the fixed square base follows entity yaw,
+     * while the rail and deployed bipod follow the independently aimed platform yaw.
+     * The dimensions are derived from wing_drone_launcher.geo.json (pixel units / 16).
+     */
+    override fun getOBBs(): MutableList<OBB> {
+        baseCollisionObb.setCenter(Vector3d(x, y + 0.08, z))
+        baseCollisionObb.updateRotation(Quaterniond().rotateY(Math.toRadians(-yRot.toDouble())))
+        railCollisionObb.setCenter(Vector3d(x, y + 0.06, z))
+        railCollisionObb.updateRotation(Quaterniond().rotateY(Math.toRadians(-getAimYaw(1f).toDouble())))
+        return launcherCollisionObbs
+    }
+
+    /** Broad-phase entity AABB is the union of the two OBBs; narrow-phase uses SAT below. */
+    private fun refreshLauncherCollisionBox() {
+        val boxes = getOBBs().map { OBB.getWorldAABB(it) }
+        this.boundingBox = AABB(
+            minOf(boxes[0].minX, boxes[1].minX), minOf(boxes[0].minY, boxes[1].minY), minOf(boxes[0].minZ, boxes[1].minZ),
+            maxOf(boxes[0].maxX, boxes[1].maxX), maxOf(boxes[0].maxY, boxes[1].maxY), maxOf(boxes[0].maxZ, boxes[1].maxZ)
+        )
+    }
+
+    /**
+     * Static-launcher equivalent of Superb Warfare's VehicleMotionUtils.supportEntities:
+     * SAT/MTV resolves players and mobs against the same OBB geometry used by mortar vehicles.
+     * Player collisions run on both logical sides; non-player entities are resolved server-side.
+     */
+    private fun resolveNearbyEntityCollisions() {
+        val obbs = getOBBs()
+        val broad = boundingBox.inflate(0.35)
+        val candidates = level().getEntities(
+            EntityTypeTest.forClass(Entity::class.java), broad
+        ) { other ->
+            other !== this && other.isAlive && !other.noPhysics && other.vehicle == null && other !is Projectile
+        }
+
+        for (other in candidates) {
+            if (other is Player && other.isSpectator) continue
+            if (level().isClientSide && other !is Player) continue
+
+            repeat(4) {
+                var bestMtv: Vector3d? = null
+                var bestLengthSqr = 0.0
+                for (obb in obbs) {
+                    val mtv = OBB.computeObbAabbMtv(obb, other.boundingBox) ?: continue
+                    val lengthSqr = mtv.x * mtv.x + mtv.y * mtv.y + mtv.z * mtv.z
+                    if (lengthSqr > bestLengthSqr) {
+                        bestLengthSqr = lengthSqr
+                        bestMtv = mtv
+                    }
+                }
+                val mtv = bestMtv ?: return@repeat
+                if (bestLengthSqr < 0.0001) return@repeat
+
+                val length = sqrt(bestLengthSqr)
+                val nx = -mtv.x / length
+                val ny = -mtv.y / length
+                val nz = -mtv.z / length
+                val extra = 0.02
+                val pushX = -mtv.x + nx * extra
+                var pushY = -mtv.y + ny * extra
+                val pushZ = -mtv.z + nz * extra
+                if (pushY < 0.0 && other.onGround()) pushY = 0.0
+
+                other.setPos(other.x + pushX, other.y + pushY, other.z + pushZ)
+                if (ny > 0.5) {
+                    val velocity = other.deltaMovement
+                    if (velocity.y < 0.0) other.deltaMovement = Vec3(velocity.x, 0.0, velocity.z)
+                    other.setOnGround(true)
+                    other.fallDistance = 0f
+                } else {
+                    val velocity = other.deltaMovement
+                    val into = velocity.x * nx + velocity.y * ny + velocity.z * nz
+                    if (into > 0.0) {
+                        other.deltaMovement = Vec3(
+                            velocity.x - nx * into,
+                            velocity.y - ny * into,
+                            velocity.z - nz * into
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     override fun tick() {
+        refreshLauncherCollisionBox()
         super.tick()
 
         // Простая физика: падает на землю и не скользит
@@ -351,6 +500,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             this.deltaMovement = this.deltaMovement.add(0.0, -0.04, 0.0)
         }
         this.move(MoverType.SELF, this.deltaMovement)
+        refreshLauncherCollisionBox()
         val friction = if (this.onGround()) 0.6 else 0.98
         this.deltaMovement = this.deltaMovement.multiply(friction, 0.98, friction)
 
@@ -371,11 +521,14 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             tickDrone()
         } else {
             WingDroneLauncherClient.tickDriveSounds(this)
+            tickPropeller()
             tickExhaust()
         }
 
         this.aimYaw = this.entityData.get(AIM_YAW)
         this.aimPitch = this.entityData.get(AIM_PITCH)
+        refreshLauncherCollisionBox()
+        resolveNearbyEntityCollisions()
     }
 
     /**
@@ -394,13 +547,14 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             .subtract(forward.scale(WingDroneExhaustClient.BACK))
             .add(up.scale(WingDroneExhaustClient.UP))
         val strong = getEngineTicks() <= ENGINE_SPINUP_TICKS + EXHAUST_STRONG_EXTRA_TICKS
-        WingDroneExhaustClient.emit(this.level(), muzzle, forward.scale(-1.0), strong, tickCount)
+        WingDroneExhaustClient.emit(this.level(), muzzle, forward.scale(-1.0), Vec3.ZERO, strong, tickCount)
     }
 
     private fun tickDrone() {
         if (!hasDrone()) {
             // Аппарата нет, двигатель работать не может
             if (isEngineRunning()) stopEngine(false)
+            setRailPower(0.0)
             return
         }
         val ticks = this.entityData.get(DRONE_TICKS)
@@ -408,6 +562,53 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         val engine = this.entityData.get(ENGINE_TICKS)
         if (engine > 0 && engine < ENGINE_TICKS_CAP) this.entityData.set(ENGINE_TICKS, engine + 1)
+
+        tickRailPower()
+    }
+
+    /** Мощность холостого хода при работающем двигателе: за время раскрутки винта растёт с 0 до [RAIL_POWER_START]. */
+    private fun idlePower(): Double =
+        if (isEngineRunning()) RAIL_POWER_START * getEngineSpin(0f).toDouble() else 0.0
+
+    /**
+     * Мощность аппарата на направляющей. Ключ запуска заводит двигатель, и за время раскрутки винта мощность растёт
+     * с 0 до 30%. Пока оператор в мониторе, Ctrl добавляет её, Shift убавляет; достигнув [TAKEOFF_POWER] (после раскрутки),
+     * аппарат начинает разбег по направляющей и взлетает с этой мощностью. Выход из монитора мощность не меняет.
+     * Без монитора аппарат взлететь не может.
+     */
+    private fun tickRailPower() {
+        val level = this.level()
+        if (!hasDrone() || !isEngineRunning()) {
+            railThrottleInput = 0
+            setRailPower(0.0)
+            return
+        }
+        // Пока винт раскручивается, мощность не ниже достигнутой раскруткой (растёт с 0 до 30%)
+        if (getEngineTicks() < ENGINE_SPINUP_TICKS) setRailPower(railPowerExact.coerceAtLeast(idlePower()))
+
+        val controller = EntityFindUtil.findPlayer(level, getController())
+        val active = controller != null && canBeControlledBy(controller)
+        if (!active) {
+            // Оператор не в мониторе: мощность остаётся как есть, ввод не принимается
+            railThrottleInput = 0
+            return
+        }
+        if (level.gameTime - railInputTime > 5L) railThrottleInput = 0
+        val up = (railThrottleInput and 16) != 0
+        val down = (railThrottleInput and 32) != 0
+        if (up != down) setRailPower(railPowerExact + if (up) RAIL_POWER_STEP else -RAIL_POWER_STEP)
+        if (getEngineTicks() < ENGINE_SPINUP_TICKS) setRailPower(railPowerExact.coerceAtLeast(idlePower()))
+
+        if (railPowerExact >= TAKEOFF_POWER && getEngineTicks() >= ENGINE_SPINUP_TICKS && getDroneSettle(1f) >= 1f &&
+            level.gameTime >= launchRetryTick
+        ) {
+            launchWingDrone(controller!!)
+            // Если взлёт не состоялся (путь закрыт), мощность падает ниже порога и следующая попытка не раньше чем через 2 с
+            if (hasDrone()) {
+                setRailPower(TAKEOFF_POWER - 1.0)
+                launchRetryTick = level.gameTime + 40L
+            }
+        }
     }
 
     private fun startEngine() {
@@ -419,18 +620,20 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     /**
      * Отделяет аппарат от направляющей и создаёт отдельную летающую сущность.
-     * Shift + ПКМ ключом запуска выполняет игровую процедуру старта после раскрутки двигателя.
+     * Вызывается автоматически, когда мощность дошла до [TAKEOFF_POWER] (см. tickRailPower).
      */
-    /** Запуск из режима монитора (пакет WingDroneLaunchMessage): те же условия, что и у запуска ключом. */
-    fun launchFromMonitor(player: Player) {
-        launchWingDrone(player)
-    }
-
     private fun launchWingDrone(player: Player) {
         if (!hasDrone() || !isEngineRunning()) return
         if (getEngineTicks() < ENGINE_SPINUP_TICKS) {
             player.displayClientMessage(
                 Component.translatable("tips.superbwarfare.wing_drone_launcher.engine_spooling")
+                    .withStyle(ChatFormatting.YELLOW), true
+            )
+            return
+        }
+        if (getRailPower() < TAKEOFF_POWER) {
+            player.displayClientMessage(
+                Component.translatable("tips.superbwarfare.wing_drone_launcher.need_power", TAKEOFF_POWER)
                     .withStyle(ChatFormatting.YELLOW), true
             )
             return
@@ -442,7 +645,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val direction = net.minecraft.world.phys.Vec3.directionFromRotation(-elevation, yaw).normalize()
         // Аппарат появляется ровно там, где его рисует рендерер на направляющей, и дальше разгоняется по рельсе
         val startPos = railStartPosition(yaw, elevation)
-        if (!isLaunchPathClear(startPos, direction)) {
+        if (!isLaunchPathClear(startPos, direction, WingDroneEntity.runDistance(getRailPower()))) {
             player.displayClientMessage(
                 Component.translatable("tips.superbwarfare.wing_drone_launcher.launch_blocked")
                     .withStyle(ChatFormatting.RED), true
@@ -452,7 +655,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val wingDrone = ModEntities.WING_DRONE.get().create(level) ?: return
         wingDrone.moveTo(startPos.x, startPos.y, startPos.z, yaw, -elevation)
         wingDrone.setLaunchPosition(position())
-        wingDrone.prepareForLaunch(yaw, elevation)
+        wingDrone.prepareForLaunch(yaw, elevation, getRailPower())
         if (!level.addFreshEntity(wingDrone)) return
 
         this.entityData.set(HAS_DRONE, false)
@@ -467,6 +670,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             }
         }
         this.entityData.set(CONTROLLER, NO_CONTROLLER)
+        setRailPower(0.0)
         stopEngine(false)
         level.playSound(null, x, y, z, ModSounds.WING_DRONE_LAUNCHER_LAUNCH.get(), SoundSource.NEUTRAL, 1.4f, 1f)
     }
@@ -498,12 +702,12 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     /** Свободен ли путь (сама установка не мешает, иначе её твёрдый корпус блокировал бы собственный запуск): вдоль рельсы и ещё [LAUNCH_CLEARANCE] блоков после неё нет препятствий для корпуса аппарата. */
-    private fun isLaunchPathClear(start: net.minecraft.world.phys.Vec3, direction: net.minecraft.world.phys.Vec3): Boolean {
+    private fun isLaunchPathClear(start: net.minecraft.world.phys.Vec3, direction: net.minecraft.world.phys.Vec3, runDistance: Double): Boolean {
         val dims = ModEntities.WING_DRONE.get().dimensions
-        val steps = kotlin.math.ceil(WingDroneEntity.RAIL_DISTANCE + LAUNCH_CLEARANCE).toInt()
+        val steps = kotlin.math.ceil(runDistance + LAUNCH_CLEARANCE).toInt()
         for (i in 0..steps) {
             val p = start.add(direction.scale(i.toDouble()))
-            if (!this.level().noCollision(this, dims.makeBoundingBox(p.x, p.y, p.z))) return false
+            if (!WingDroneEntity.isVolumeFree(this.level(), this, dims.makeBoundingBox(p.x, p.y, p.z))) return false
         }
         return true
     }
@@ -608,8 +812,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
                     player.displayClientMessage(
                         Component.translatable("tips.superbwarfare.wing_drone_launcher.need_drone"), true
                     )
-                } else if (isEngineRunning() && player.isShiftKeyDown) {
-                    launchWingDrone(player)
                 } else if (isEngineRunning()) {
                     stopEngine(true)
                 } else {
@@ -705,11 +907,12 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     companion object {
         /**
-         * Положение центра аппарата на рельсе относительно оси направляющей, пиксели модели (до наклона):
-         * вперёд 15.5 (z = 0.5 при оси z = 16), по высоте -1.4 (DRONE_Y -2.4 плюс сдвиг масштаба 0.5 вокруг y = 12, минус ось y = 5).
+         * Положение начала координат модели аппарата на рельсе относительно оси направляющей, пиксели модели (до наклона):
+         * вперёд 22.4 (DRONE_Z -6.4 при оси z = 16), по высоте -3.5 (DRONE_Y -3.3 плюс сдвиг масштаба 0.6 вокруг y = 12, минус ось y = 5).
+         * Формулы: DRONE_REL_F = 16 - DRONE_Z, DRONE_REL_Y = DRONE_Y + 12 * (1 - 0.6) - 5 (см. WingDroneLauncherRenderer).
          */
-        private const val DRONE_REL_F = 15.5
-        private const val DRONE_REL_Y = -1.75
+        private const val DRONE_REL_F = 22.4
+        private const val DRONE_REL_Y = -3.5
         private const val PIVOT_BACK_PX = 16.0
         private const val PIVOT_HEIGHT_PX = 5.0
 
@@ -738,8 +941,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         const val MAX_PITCH_SPEED = 20f
         private const val ANGLE_EPSILON = 0.05f
 
-        /** Сколько тиков аппарат опускается на направляющую после установки (визуально). */
-        const val DRONE_SETTLE_TICKS = 10
+        /**
+         * Сколько тиков длится анимация насаживания аппарата на направляющую (появление, рост, опускание на упоры).
+         * 40 тиков = 2 с; пока она идёт, двигатель запустить нельзя (см. getDroneSettle).
+         */
+        const val DRONE_SETTLE_TICKS = 40
 
         @JvmField
         val DEPLOY_TICKS: EntityDataAccessor<Int> =
@@ -783,6 +989,28 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         const val NO_CONTROLLER = "none"
 
+        /** Мощность двигателя аппарата на направляющей, проценты 0..100 (синхронизируется для HUD монитора). */
+        @JvmField
+        val RAIL_POWER: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneLauncherEntity::class.java, EntityDataSerializers.INT)
+
+        /** Доля оборотов винта при нулевой мощности: на 30% винт крутится заметно медленнее, на 100% на полных оборотах. */
+        private const val PROPELLER_MIN_FACTOR = 0.15f
+
+        /** Множитель скорости вращения винта (0..1) для мощности в процентах; общий для пусковой и летящего аппарата. */
+        @JvmStatic
+        fun propellerSpeedFactor(powerPercent: Int): Float =
+            PROPELLER_MIN_FACTOR + (1f - PROPELLER_MIN_FACTOR) * powerPercent.coerceIn(0, 100) / 100f
+
+        /** Мощность в момент входа в монитор. */
+        const val RAIL_POWER_START = 30
+
+        /** Мощность, с которой аппарат отрывается от направляющей и взлетает. */
+        const val TAKEOFF_POWER = 60
+
+        /** Изменение мощности за тик при зажатой клавише (30 -> 60 за 2,5 секунды). */
+        private const val RAIL_POWER_STEP = 0.6
+
         @JvmField
         val CONTROLLER: EntityDataAccessor<String> =
             SynchedEntityData.defineId(WingDroneLauncherEntity::class.java, EntityDataSerializers.STRING)
@@ -798,6 +1026,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         /** Скорость винта на полных оборотах, градусов в тик (2400 °/с). */
         const val PROPELLER_MAX_SPEED = 120.0
+
+        /** Как быстро (доля разницы за тик) винт выходит на обороты новой мощности. */
+        private const val PROPELLER_POWER_SMOOTHING = 0.08f
 
         /** Верхняя граница счётчика, чтобы он не рос бесконечно. */
         private const val ENGINE_TICKS_CAP = 1_000_000
