@@ -22,7 +22,13 @@ data class WingDroneMovementMessage(val keys: Short) : ServerPacketPayload() {
         if (!tag.getBoolean(WingDroneMonitorItem.LINKED)) return
         if (keys != 0.toShort() && (candidate !== stack || !tag.getBoolean(WingDroneMonitorItem.USING))) return
         val id = tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE)
-        if (id.isBlank() || id == "none") return
+        if (id.isBlank() || id == "none") {
+            // Аппарат ещё на направляющей: Ctrl/Shift меняют мощность двигателя пусковой
+            if (candidate === stack && tag.getBoolean(WingDroneMonitorItem.USING)) {
+                WingDroneMonitorItem.findLauncher(player.level(), stack)?.acceptRailInput(player, keys)
+            }
+            return
+        }
         val wingDrone = EntityFindUtil.findEntity(player.level(), id) as? WingDroneEntity ?: return
         wingDrone.acceptInput(player.stringUUID, keys)
     }
