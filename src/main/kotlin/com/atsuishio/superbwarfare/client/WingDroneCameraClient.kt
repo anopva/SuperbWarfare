@@ -318,7 +318,7 @@ object WingDroneCameraClient {
         val steps = kotlin.math.ceil(elapsed / (1.0 / 120.0)).toInt().coerceIn(1, 6)
         val dt = elapsed / steps
         val omega = 28.0
-        var position = current
+        var position: Vec3 = current
         var velocity = cameraSmoothingVelocity
         repeat(steps) {
             val displacement = target.subtract(position)
