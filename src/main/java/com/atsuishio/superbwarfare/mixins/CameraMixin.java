@@ -68,6 +68,11 @@ public abstract class CameraMixin {
                         y = Mth.lerp((double) partialTicks, wingDrone.yo, y);
                         z = Mth.lerp((double) partialTicks, wingDrone.zo, z);
                     }
+                    // Дополнительно сглаживаем только позицию операторской камеры: физика и хитбокс не меняются.
+                    Vec3 smoothed = WingDroneCameraClient.smoothCameraPosition(wingDrone, new Vec3(x, y, z));
+                    x = smoothed.x;
+                    y = smoothed.y;
+                    z = smoothed.z;
                     // Мышь двигает камеру относительно корпуса, а не игрока
                     WingDroneCameraClient.applyMouse(player);
                     float[] view = WingDroneCameraClient.composeView(
@@ -76,18 +81,28 @@ public abstract class CameraMixin {
                     float yaw = view[0];
                     float pitch = view[1];
 
-                    boolean firstPerson = mc.options.getCameraType() == CameraType.FIRST_PERSON
-                            || mc.options.getCameraType() == CameraType.THIRD_PERSON_BACK;
-                    if (firstPerson) {
+                    CameraType cameraType = mc.options.getCameraType();
+                    Vec3 forward = Vec3.directionFromRotation(pitch, yaw);
+                    if (cameraType == CameraType.FIRST_PERSON) {
+                        // Бортовая камера стоит в объективе подвеса под носом модели и поворачивается вместе с ним.
+                        // Прежняя точка FPV (0, 0.075, 0.18) для этой модели оказывалась примерно на 0.7 блока
+                        // ниже фюзеляжа и на 0.7 блока позади объектива, поэтому картинка шла не с камеры на модели.
+                        Vec3 eye = WingDroneCameraClient.onboardCameraPosition(x, y, z,
+                                Mth.rotLerp(partialTicks, wingDrone.yRotO, wingDrone.getYRot()),
+                                Mth.lerp(partialTicks, wingDrone.xRotO, wingDrone.getXRot()),
+                                wingDrone.getBank(partialTicks), yaw, pitch);
                         setRotation(yaw, pitch);
-                        setPosition(x, y + 0.45, z);
-                        info.cancel();
+                        setPosition(eye.x, eye.y, eye.z);
+                    } else if (cameraType == CameraType.THIRD_PERSON_FRONT) {
+                        // Передний внешний ракурс: камера перед носом и смотрит назад на модель.
+                        setRotation(yaw + 180.0F, -pitch);
+                        setPosition(x + forward.x * 4.0, y + 1.1 + forward.y * 4.0, z + forward.z * 4.0);
                     } else {
-                        Vec3 look = Vec3.directionFromRotation(pitch, yaw);
+                        // Задний внешний ракурс: камера следует позади самолёта; сама модель остаётся видимой.
                         setRotation(yaw, pitch);
-                        setPosition(x - look.x * 4.0, y + 1.1 - look.y * 4.0, z - look.z * 4.0);
-                        info.cancel();
+                        setPosition(x - forward.x * 4.0, y + 1.1 - forward.y * 4.0, z - forward.z * 4.0);
                     }
+                    info.cancel();
                 } else if (EntityFindUtil.findEntity(player.level(),
                         stack.getOrCreateTag().getString(WingDroneMonitorItem.LINKED_LAUNCHER)) instanceof WingDroneLauncherEntity launcher
                         && launcher.hasDrone()) {
@@ -98,13 +113,26 @@ public abstract class CameraMixin {
                     // Мышь двигает камеру относительно рельсы так же, как у летящего аппарата
                     WingDroneCameraClient.applyMouse(player);
                     float[] railView = WingDroneCameraClient.composeView(aimYaw, -elevation);
-                    setRotation(railView[0], railView[1]);
-                    // Камера у носа аппарата и чуть выше рельсы (сам аппарат для оператора не рисуется), чтобы не упираться в корпус
                     Vec3 railForward = Vec3.directionFromRotation(-elevation, aimYaw);
                     Vec3 railUp = Vec3.directionFromRotation(-elevation - 90f, aimYaw);
-                    setPosition(start.x + railForward.x * 0.9 + railUp.x * 0.35,
-                            start.y + railForward.y * 0.9 + railUp.y * 0.35,
-                            start.z + railForward.z * 0.9 + railUp.z * 0.35);
+                    CameraType cameraType = mc.options.getCameraType();
+                    if (cameraType == CameraType.FIRST_PERSON) {
+                        // Бортовая точка на оси направляющей — без глобального смещения по X/Z.
+                        setRotation(railView[0], railView[1]);
+                        setPosition(start.x + railForward.x * 0.9 + railUp.x * 0.35,
+                                start.y + railForward.y * 0.9 + railUp.y * 0.35,
+                                start.z + railForward.z * 0.9 + railUp.z * 0.35);
+                    } else if (cameraType == CameraType.THIRD_PERSON_FRONT) {
+                        setRotation(railView[0] + 180.0F, -railView[1]);
+                        setPosition(start.x + railForward.x * 4.0 + railUp.x * 1.1,
+                                start.y + railForward.y * 4.0 + railUp.y * 1.1,
+                                start.z + railForward.z * 4.0 + railUp.z * 1.1);
+                    } else {
+                        setRotation(railView[0], railView[1]);
+                        setPosition(start.x - railForward.x * 4.0 + railUp.x * 1.1,
+                                start.y - railForward.y * 4.0 + railUp.y * 1.1,
+                                start.z - railForward.z * 4.0 + railUp.z * 1.1);
+                    }
                     info.cancel();
                 }
                 return;
