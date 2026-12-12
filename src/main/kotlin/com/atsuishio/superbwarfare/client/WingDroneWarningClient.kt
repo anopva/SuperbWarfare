@@ -13,11 +13,10 @@ import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.event.TickEvent
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod
-import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Предупреждения оператору «Wing Drone»: низкая высота над землёй и слабый сигнал.
+ * Предупреждение оператору «Wing Drone»: низкая высота над землёй.
  * Считается раз в тик на клиенте, HUD только читает поля. Пока звучит предупреждение, пищит зуммер.
  * Пороги и звук берутся из клиентского конфига (WingDroneClientConfig, superbwarfare-client.toml).
  */
@@ -28,10 +27,7 @@ object WingDroneWarningClient {
 
     /** Высота над землёй, м; < 0 - земли в пределах [GROUND_PROBE] нет. */
     @JvmStatic var heightAboveGround = -1.0; private set
-    /** Сила сигнала 0..100 % (линейно от оператора до предела дальности). */
-    @JvmStatic var signalPercent = 100; private set
     @JvmStatic var lowAltitude = false; private set
-    @JvmStatic var weakSignal = false; private set
 
     private var ticks = 0
 
@@ -41,9 +37,7 @@ object WingDroneWarningClient {
 
     private fun reset() {
         heightAboveGround = -1.0
-        signalPercent = 100
         lowAltitude = false
-        weakSignal = false
     }
 
     @SubscribeEvent
@@ -61,7 +55,6 @@ object WingDroneWarningClient {
         ticks++
 
         val lowAltitudeLimit = WingDroneClientConfig.LOW_ALTITUDE_WARNING.get()
-        val weakSignalFraction = WingDroneClientConfig.WEAK_SIGNAL_RANGE_PERCENT.get() / 100.0
 
         // Высота над землёй: луч вниз, вода тоже считается поверхностью
         val start = drone.position()
@@ -71,28 +64,13 @@ object WingDroneWarningClient {
         )
         heightAboveGround = if (hit.type == HitResult.Type.MISS) -1.0 else start.y - hit.location.y
 
-        // Сила сигнала: та же метрика, что на сервере (WingDroneEntity, max по X и Z)
-        val range = drone.entityData.get(WingDroneEntity.CONTROL_RANGE).toDouble()
-        val distance = max(abs(player.x - drone.x), abs(player.z - drone.z))
-        val signalState = drone.entityData.get(WingDroneEntity.SIGNAL_STATE)
-        signalPercent = when {
-            signalState != 0 -> 0
-            range <= 0.0 -> 100
-            else -> ((1.0 - distance / range) * 100.0).toInt().coerceIn(0, 100)
-        }
-
-        val crashing = signalState < 0
+        val crashing = drone.entityData.get(WingDroneEntity.SIGNAL_STATE) < 0
         lowAltitude = !crashing && lowAltitudeLimit > 0.0 && heightAboveGround in 0.0..lowAltitudeLimit
-        weakSignal = !crashing && (signalState > 0 ||
-                (weakSignalFraction < 1.0 && range > 0.0 && distance >= range * weakSignalFraction))
         if (!WingDroneClientConfig.WARNING_SOUND.get()) return
 
-        // Зуммер: низкая высота - частый высокий писк, слабый сигнал - редкий низкий
-        when {
-            lowAltitude && ticks % 6 == 0 ->
-                mc.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BIT.value(), 1.8f, 0.5f))
-            !lowAltitude && weakSignal && ticks % 20 == 0 ->
-                mc.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BIT.value(), 0.9f, 0.5f))
+        // Зуммер только на низкой высоте; у потери сигнала, как у FPV Drone, звука нет
+        if (lowAltitude && ticks % 6 == 0) {
+            mc.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BIT.value(), 1.8f, 0.5f))
         }
     }
 }

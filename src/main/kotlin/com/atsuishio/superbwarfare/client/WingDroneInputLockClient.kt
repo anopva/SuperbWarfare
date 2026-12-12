@@ -8,6 +8,7 @@ import net.minecraft.world.entity.player.Player
 import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.client.event.InputEvent
 import net.minecraftforge.client.event.MovementInputUpdateEvent
+import net.minecraftforge.client.event.RenderHandEvent
 import net.minecraftforge.client.event.RenderGuiOverlayEvent
 import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay
 import net.minecraftforge.event.TickEvent
@@ -110,6 +111,15 @@ object WingDroneInputLockClient {
             && overlay != VanillaGuiOverlay.ITEM_NAME.type()
             && overlay != VanillaGuiOverlay.CROSSHAIR.type()
         ) return
+        if (isMonitorActive(Minecraft.getInstance().player)) event.isCanceled = true
+    }
+
+    /**
+     * Пока монитор включён, игрок смотрит через камеру аппарата: его рука с монитором в кадре быть не должна
+     * (как у FPV-монитора, где руку тоже не видно).
+     */
+    @SubscribeEvent
+    fun onRenderHand(event: RenderHandEvent) {
         if (isMonitorActive(Minecraft.getInstance().player)) event.isCanceled = true
     }
 

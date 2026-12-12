@@ -43,13 +43,12 @@ object WingDroneControlClient {
             return
         }
         var keys: Short = 0
-        // Собственные контекстные клавиши читаются напрямую и не конфликтуют с блокировкой ходьбы игрока.
+        // Мышь двигает только камеру. Полёт клавишами: W/S - тангаж (нос вверх/вниз), A/D - крен и поворот,
+        // Ctrl/Shift - мощность больше/меньше. Клавиши читаются напрямую и не конфликтуют с блокировкой ходьбы игрока.
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.YAW_LEFT)) keys = (keys.toInt() or 1).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.YAW_RIGHT)) keys = (keys.toInt() or 2).toShort()
-        // Тангаж: свои клавиши (по умолчанию W - нос вверх, S - нос вниз), см. WingDroneKeyMappings
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.PITCH_UP)) keys = (keys.toInt() or 4).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.PITCH_DOWN)) keys = (keys.toInt() or 8).toShort()
-        // Мощность двигателя: свои клавиши (по умолчанию Ctrl добавляет, Shift убавляет), см. WingDroneKeyMappings
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) keys = (keys.toInt() or 16).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) keys = (keys.toInt() or 32).toShort()
         // Отправляем состояние ввода каждый клиентский тик (20 Гц):
