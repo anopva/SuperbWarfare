@@ -30,6 +30,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Camera.class)
 public abstract class CameraMixin {
@@ -219,6 +220,19 @@ public abstract class CameraMixin {
 
         var cameraPosition = vehicle.getThirdPersonCameraPosition();
         move(-getMaxZoom(cameraPosition.x()), cameraPosition.y(), cameraPosition.z());
+    }
+
+    /**
+     * Wing Drone: камера вынесена на аппарат, а настоящий игрок-оператор стоит у пусковой. В виде от первого лица
+     * Minecraft не рисует сущность камеры (если камера не "отдельная"), поэтому оператор был невидим. У FPV-дрона
+     * монитор переключает вид на третье лицо, и оператор виден. Здесь то же самое достигается без смены вида:
+     * пока включён подключённый монитор Wing Drone, камера считается отдельной, и игрок рисуется. Заодно прячется рука.
+     */
+    @Inject(method = "isDetached()Z", at = @At("HEAD"), cancellable = true)
+    private void superbWarfare$wingDroneDetached(CallbackInfoReturnable<Boolean> cir) {
+        if (WingDroneCameraClient.shouldRenderLocalOperator()) {
+            cir.setReturnValue(true);
+        }
     }
 
     @Shadow
