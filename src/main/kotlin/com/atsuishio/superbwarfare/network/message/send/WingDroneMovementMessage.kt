@@ -20,7 +20,8 @@ data class WingDroneMovementMessage(val keys: Short) : ServerPacketPayload() {
         } ?: return
         val tag = candidate.tag ?: return
         if (!tag.getBoolean(WingDroneMonitorItem.LINKED)) return
-        if (keys != 0.toShort() && (candidate !== stack || !tag.getBoolean(WingDroneMonitorItem.USING))) return
+        val hasInput = keys != 0.toShort()
+        if (hasInput && (candidate !== stack || !tag.getBoolean(WingDroneMonitorItem.USING))) return
         val id = tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE)
         if (id.isBlank() || id == "none") {
             // Аппарат ещё на направляющей: Ctrl/Shift меняют мощность двигателя пусковой

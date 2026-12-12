@@ -13,7 +13,7 @@ import kotlinx.serialization.Serializable
 data class AdjustWingDroneLauncherAngleMessage(val scroll: Double) : ServerPacketPayload() {
     override fun PayloadContext.handler() {
         val player = sender()
-        val launcher = TraceTool.findLookingEntity(player, 6.0) as? WingDroneLauncherEntity ?: return
+        val launcher = WingDroneLauncherEntity.fromTrace(TraceTool.findLookingEntity(player, 6.0)) ?: return
         if (!launcher.isDeployed()) return
 
         launcher.adjustPitch((0.5 * scroll).toFloat())
