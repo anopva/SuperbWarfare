@@ -2,6 +2,10 @@ package com.atsuishio.superbwarfare.item.misc
 
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 import net.minecraft.ChatFormatting
+import net.minecraft.core.Direction
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.InteractionResult
+import net.minecraft.world.item.context.UseOnContext
 import net.minecraft.network.chat.Component
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.player.Player
@@ -15,7 +19,45 @@ class WingDroneLauncherDeployerItem : AbstractDeployerItem(Properties().rarity(R
         level: Level,
         player: Player
     ): Entity {
-        return WingDroneLauncherEntity(level, player.yRot)
+        return WingDroneLauncherEntity(level, placementYaw(player))
+    }
+
+    /**
+     * Направление установки округляется до ближайшей стороны света. Под любым другим углом повёрнутая установка
+     * (длина 2,65, ширина 0,96 блока) задевает соседние клетки с обеих сторон и требует 3x3; ровно по оси ей хватает
+     * полосы 3x1, поэтому место 3x2 гарантированно подходит. Рельсу потом можно навести куда угодно (Shift + ПКМ).
+     */
+    private fun placementYaw(player: Player): Float =
+        net.minecraft.util.Mth.wrapDegrees(Math.round(player.yRot / 90f) * 90f)
+
+    /**
+     * Перед установкой проверяем место тем же расчётом позиции, что и AbstractDeployerItem: если основание или рельса
+     * (в сложенном или рабочем положении) войдут в блоки, установка не ставится и предмет остаётся в руке.
+     */
+    override fun useOn(context: UseOnContext): InteractionResult {
+        val level = context.level
+        val player = context.player
+        if (level is ServerLevel && player != null) {
+            val clickedPos = context.clickedPos
+            val face = context.clickedFace
+            val pos = if (level.getBlockState(clickedPos).getCollisionShape(level, clickedPos).isEmpty) {
+                clickedPos
+            } else {
+                clickedPos.relative(face)
+            }
+            val probe = WingDroneLauncherEntity(level, placementYaw(player))
+            probe.setPos(pos.x + 0.5, pos.y + 1.0, pos.z + 0.5)
+            val yOffset = getYOffset(level, pos, clickedPos != pos && face == Direction.UP, probe.boundingBox)
+            probe.moveTo(pos.x + 0.5, pos.y + yOffset, pos.z + 0.5)
+            if (!probe.isPlacementClear()) {
+                player.displayClientMessage(
+                    Component.translatable("tips.superbwarfare.wing_drone_launcher.no_space").withStyle(ChatFormatting.RED),
+                    true
+                )
+                return InteractionResult.FAIL
+            }
+        }
+        return super.useOn(context)
     }
 
     override fun appendHoverText(
