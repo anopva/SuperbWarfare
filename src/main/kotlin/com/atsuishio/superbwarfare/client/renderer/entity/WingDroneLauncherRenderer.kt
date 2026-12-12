@@ -1,6 +1,7 @@
 package com.atsuishio.superbwarfare.client.renderer.entity
 
 import com.atsuishio.superbwarfare.Mod.Companion.loc
+import com.atsuishio.superbwarfare.client.WingDroneExhaustClient
 import com.atsuishio.superbwarfare.client.model.entity.WingDroneLauncherModel
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 import com.mojang.blaze3d.vertex.PoseStack
@@ -8,12 +9,28 @@ import com.mojang.blaze3d.vertex.VertexConsumer
 import net.minecraft.client.renderer.MultiBufferSource
 import net.minecraft.client.renderer.RenderType
 import net.minecraft.client.renderer.entity.EntityRendererProvider
+import org.joml.Matrix4f
 import software.bernie.geckolib.cache.`object`.GeoBone
 import software.bernie.geckolib.renderer.GeoEntityRenderer
 import software.bernie.geckolib.util.RenderUtils
 
 class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
     GeoEntityRenderer<WingDroneLauncherEntity>(context, WingDroneLauncherModel()) {
+
+    /** Матрица начала координат пусковой в начале отрисовки: от неё снимаем положение трубы аппарата для дыма. */
+    private var baseMatrix = Matrix4f()
+
+    override fun render(
+        entity: WingDroneLauncherEntity,
+        entityYaw: Float,
+        partialTick: Float,
+        poseStack: PoseStack,
+        bufferSource: MultiBufferSource,
+        packedLight: Int
+    ) {
+        baseMatrix = Matrix4f(poseStack.last().pose())
+        super.render(entity, entityYaw, partialTick, poseStack, bufferSource, packedLight)
+    }
 
     /**
      * «Wing Drone» на направляющей рисуется внутри системы координат кости rail: она наклоняется и поворачивается
@@ -68,12 +85,12 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
             )
         }
 
-        // Анимация насаживания в стиле миномёта (animation.main.fire у mortar: снаряд появляется маленьким,
-        // плавно растёт с лёгкой «пульсацией» и затем плавно уходит внутрь). Здесь то же самое:
-        // 1) аппарат над рельсой плавно вырастает из нуля, 2) слегка «оседает» и возвращается к полному размеру,
-        // 3) плавно опускается на упоры рельсы.
+        // Анимация насаживания: без «пульсаций» и остановок, все фазы монотонные и плавные (smootherstep: нулевая
+        // скорость и ускорение на концах), а рост и спуск перекрываются, поэтому движение непрерывно:
+        // 1) аппарат над рельсой плавно вырастает из нуля (первая половина),
+        // 2) со второй четверти он так же плавно опускается на упоры рельсы, к концу всё замирает.
         val settle = launcher.getDroneSettle(partialTick)
-        val grow = growScale(settle)
+        val grow = smootherStep(settle / GROW_END)
         if (grow <= MIN_GROW) return
         val lift = (1f - smootherStep((settle - DESCENT_START) / (1f - DESCENT_START))) * DROP_HEIGHT
 
@@ -89,6 +106,13 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         poseStack.scale(grow, grow, grow)
         poseStack.translate(0.0, -GROW_PIVOT_Y / 16.0, -GROW_PIVOT_Z / 16.0)
 
+        // Положение трубы там, где она нарисована (с учётом поворота платформы, наклона рельсы и масштаба)
+        if (settle >= 1f) {
+            val (offset, back) = WingDroneExhaustClient.captureTube(baseMatrix, poseStack.last().pose())
+            launcher.setRenderedExhaust(offset, back)
+            launcher.emitExhaustFromRender(partialTick)
+        }
+
         val type = RenderType.entityCutoutNoCull(DRONE_TEXTURE)
         val consumer = bufferSource.getBuffer(type)
         for (root in baked.topLevelBones()) {
@@ -98,17 +122,6 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
             )
         }
         poseStack.popPose()
-    }
-
-    /**
-     * Масштаб появления по прогрессу посадки (0..1), как у снаряда миномёта, но с плавными переходами:
-     * 0 -> 1 за первые 30%, затем лёгкий «вдох» до 0.92 и возврат к 1 к 54%, дальше аппарат только опускается.
-     */
-    private fun growScale(t: Float): Float = when {
-        t < GROW_END -> smootherStep(t / GROW_END)
-        t < PULSE_MID -> 1f - PULSE_DEPTH * smootherStep((t - GROW_END) / (PULSE_MID - GROW_END))
-        t < PULSE_END -> (1f - PULSE_DEPTH) + PULSE_DEPTH * smootherStep((t - PULSE_MID) / (PULSE_END - PULSE_MID))
-        else -> 1f
     }
 
     /** Плавная ступенька 0..1 с нулевой скоростью и ускорением на концах (smootherstep). */
@@ -169,12 +182,9 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         /** Высота (в пикселях модели пусковой), с которой аппарат плавно опускается на упоры рельсы. */
         private const val DROP_HEIGHT = 8.0f
 
-        // Фазы анимации насаживания (доли DRONE_SETTLE_TICKS); пропорции взяты у animation.main.fire миномёта.
-        private const val GROW_END = 0.30f
-        private const val PULSE_MID = 0.42f
-        private const val PULSE_END = 0.54f
-        private const val PULSE_DEPTH = 0.08f
-        private const val DESCENT_START = 0.45f
+        // Фазы анимации насаживания (доли DRONE_SETTLE_TICKS): рост 0..GROW_END, спуск DESCENT_START..1 (перекрываются).
+        private const val GROW_END = 0.55f
+        private const val DESCENT_START = 0.2f
         /** Точка роста при появлении: крюки аппарата (в пикселях модели аппарата). */
         private const val GROW_PIVOT_Y = 7.7
         private const val GROW_PIVOT_Z = 5.0
