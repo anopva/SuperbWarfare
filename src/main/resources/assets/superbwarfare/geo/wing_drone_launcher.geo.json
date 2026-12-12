@@ -178,7 +178,18 @@
                   ]
                 }
               }
-            },
+            }
+          ]
+        },
+        {
+          "name": "rotating_platform",
+          "pivot": [
+            0,
+            5.0,
+            16
+          ],
+          "parent": "base",
+          "cubes": [
             {
               "origin": [
                 4.9,
@@ -328,15 +339,6 @@
               }
             }
           ]
-        },
-        {
-          "name": "rotating_platform",
-          "pivot": [
-            0,
-            5.0,
-            16
-          ],
-          "parent": "base"
         },
         {
           "name": "rail",
