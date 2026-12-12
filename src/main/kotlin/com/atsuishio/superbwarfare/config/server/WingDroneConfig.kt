@@ -9,209 +9,76 @@ import com.atsuishio.superbwarfare.config.buildServerConfig
  */
 object WingDroneConfig {
     @JvmField
-    val MAX_SPEED = buildServerConfig {
+    val SPEED_SCALE = buildServerConfig {
         push("wing_drone")
         push("flight")
 
-        comment("Max flight speed in blocks per tick (1.0 = 20 m/s, FPV drone is about 0.5)")
-        comment("Максимальная скорость полёта, блоков в тик (1.0 = 20 м/с, у FPV около 0.5)")
-        defineInRange("max_speed", 1.0, 0.1, 3.0)
+        comment("World speed as a fraction of A-10 flight speeds. The flight model is the A-10 one (same formulas), only the movement through the world is scaled: 1.0 = A-10 speed (about 2.9 blocks per tick), 0.2 = about 0.58")
+        comment("Скорость в мире как доля от скоростей A-10. Модель полёта та же, что у A-10 (те же формулы), масштабируется только перемещение в мире: 1.0 = скорость A-10 (около 2.9 блока в тик), 0.2 = около 0.58")
+        defineInRange("speed_scale", 0.2, 0.02, 1.0)
     }
 
     @JvmField
-    val BASE_SPEED = buildServerConfig {
-        comment("Speed right after leaving the rail, blocks per tick")
-        comment("Скорость сразу после схода с рельсы, блоков в тик")
-        defineInRange("base_speed", 0.4, 0.05, 3.0)
+    val INCREMENT = buildServerConfig {
+        comment("Throttle gain multiplier (A-10 EngineInfo.Increment)")
+        comment("Множитель набора тяги (EngineInfo.Increment у A-10)")
+        defineInRange("increment", 1.0, 0.1, 5.0)
     }
 
     @JvmField
-    val ENGINE_STALL_CHANCE = buildServerConfig {
-        comment("Chance per second that the engine of a flying drone stalls and restarts a few seconds later (0 = never)")
-        comment("Шанс в секунду, что двигатель летящего аппарата заглохнет и через несколько секунд заведётся снова (0 = никогда)")
-        defineInRange("engine_stall_chance_per_second", 0.02, 0.0, 1.0)
+    val DECREMENT = buildServerConfig {
+        comment("Throttle loss multiplier (A-10 EngineInfo.Decrement)")
+        comment("Множитель сброса тяги (EngineInfo.Decrement у A-10)")
+        defineInRange("decrement", 1.0, 0.1, 5.0)
     }
 
     @JvmField
-    val SPEED_RAMP_TICKS = buildServerConfig {
-        comment("Ticks needed to accelerate from base speed to max speed")
-        comment("За сколько тиков скорость вырастает от начальной до максимальной")
-        defineInRange("speed_ramp_ticks", 48, 1, 1200)
+    val PITCH_SPEED = buildServerConfig {
+        comment("Pitch rate multiplier (A-10 PitchSpeed)")
+        comment("Множитель скорости тангажа (PitchSpeed у A-10)")
+        defineInRange("pitch_speed", 1.0, 0.1, 5.0)
+    }
+
+    @JvmField
+    val YAW_SPEED = buildServerConfig {
+        comment("Yaw rate multiplier (A-10 YawSpeed)")
+        comment("Множитель скорости рыскания (YawSpeed у A-10)")
+        defineInRange("yaw_speed", 1.0, 0.1, 5.0)
+    }
+
+    @JvmField
+    val ROLL_SPEED = buildServerConfig {
+        comment("Roll rate multiplier (A-10 RollSpeed)")
+        comment("Множитель скорости крена (RollSpeed у A-10)")
+        defineInRange("roll_speed", 1.0, 0.1, 5.0)
+    }
+
+    @JvmField
+    val LIFT_SPEED = buildServerConfig {
+        comment("Lift multiplier (A-10 LiftSpeed)")
+        comment("Множитель подъёмной силы (LiftSpeed у A-10)")
+        defineInRange("lift_speed", 1.0, 0.1, 5.0)
+    }
+
+    @JvmField
+    val SPEED_RATE = buildServerConfig {
+        comment("Thrust multiplier (A-10 SpeedRate). Raises cruise speed together with the world speed")
+        comment("Множитель тяги (SpeedRate у A-10). Поднимает крейсерскую скорость вместе со скоростью в мире")
+        defineInRange("speed_rate", 1.0, 0.1, 5.0)
+    }
+
+    @JvmField
+    val RESISTANCE = buildServerConfig {
+        comment("Air resistance multiplier (A-10 Resistance)")
+        comment("Множитель сопротивления воздуха (Resistance у A-10)")
+        defineInRange("resistance", 1.0, 0.1, 5.0)
     }
 
     @JvmField
     val PASS_THROUGH_LEAVES = buildServerConfig {
         comment("Set true to let the flying drone pass through any leaves (tag minecraft:leaves) without exploding. Other blocks still destroy it")
         comment("true: летящий аппарат проходит сквозь любую листву (тег minecraft:leaves) без взрыва. Остальные блоки по-прежнему его уничтожают")
-        define("pass_through_leaves", true)
-    }
-
-    @JvmField
-    val MAX_LATERAL_ACCELERATION = buildServerConfig {
-        comment("Limit of sideways acceleration in turns, blocks per tick squared. The turn rate is capped at this value divided by speed, so a fast aircraft turns in a wider circle (about speed^2 / value blocks). 0 = only max_yaw_rate limits turns")
-        comment("Предел бокового ускорения в виражах, блоков за тик за тик. Скорость поворота ограничена этим значением, делённым на скорость, поэтому быстрый аппарат описывает более широкую дугу (около скорость^2 / значение блоков). 0 = поворот ограничивает только max_yaw_rate")
-        defineInRange("max_lateral_acceleration", 0.08, 0.0, 2.0)
-    }
-
-    @JvmField
-    val MAX_YAW_RATE = buildServerConfig {
-        comment("Max turn rate, degrees per tick")
-        comment("Максимальная скорость поворота, градусов за тик")
-        defineInRange("max_yaw_rate", 18.0, 1.0, 45.0)
-    }
-
-    @JvmField
-    val YAW_RATE_ACCEL = buildServerConfig {
-        comment("Turn rate acceleration, degrees per tick squared")
-        comment("Угловое ускорение поворота, градусов за тик за тик")
-        defineInRange("yaw_rate_accel", 3.6, 0.1, 20.0)
-    }
-
-    @JvmField
-    val YAW_RATE_BRAKE = buildServerConfig {
-        comment("Turn rate braking after the key is released")
-        comment("Торможение поворота после отпускания клавиши")
-        defineInRange("yaw_rate_brake", 4.8, 0.1, 20.0)
-    }
-
-    @JvmField
-    val MAX_BANK_ANGLE = buildServerConfig {
-        comment("Max bank angle in turns, degrees (also reduces vertical lift)")
-        comment("Максимальный крен в виражах, градусов (также уменьшает вертикальную подъёмную силу)")
-        defineInRange("max_bank_angle", 42.0, 0.0, 80.0)
-    }
-
-    @JvmField
-    val PITCH_RATE = buildServerConfig {
-        comment("How fast the target pitch changes while W/S is held, degrees per tick")
-        comment("Как быстро меняется заданный тангаж при удержании W/S, градусов за тик")
-        defineInRange("pitch_rate", 0.42, 0.05, 3.0)
-    }
-
-    @JvmField
-    val PITCH_RESPONSE = buildServerConfig {
-        comment("How quickly the body follows the target pitch (fraction per tick)")
-        comment("Как быстро корпус догоняет заданный тангаж (доля за тик)")
-        defineInRange("pitch_response", 0.16, 0.01, 1.0)
-    }
-
-    @JvmField
-    val LIFT_COEFFICIENT = buildServerConfig {
-        comment("Wing lift coefficient")
-        comment("Коэффициент подъёмной силы крыла")
-        defineInRange("lift_coefficient", 0.16, 0.01, 1.0)
-    }
-
-    @JvmField
-    val MAX_LIFT_ACCELERATION = buildServerConfig {
-        comment("Upper limit of lift acceleration, blocks per tick squared")
-        comment("Предел ускорения от подъёмной силы, блоков за тик за тик")
-        defineInRange("max_lift_acceleration", 0.035, 0.005, 0.2)
-    }
-
-    @JvmField
-    val AERO_GRAVITY = buildServerConfig {
-        comment("Gravity acting on the aircraft, blocks per tick squared (the wing cancels it at cruise speed)")
-        comment("Гравитация, действующая на аппарат, блоков за тик за тик (на крейсерской скорости крыло её компенсирует)")
-        defineInRange("gravity", 0.004, 0.0, 0.05)
-    }
-
-    @JvmField
-    val AERO_STALL_SPEED = buildServerConfig {
-        comment("Below this speed (blocks per tick) lift fades and the aircraft sinks")
-        comment("Ниже этой скорости (блоков в тик) подъёмная сила слабеет и аппарат проседает")
-        defineInRange("lift_stall_speed", 0.32, 0.05, 2.0)
-    }
-
-    @JvmField
-    val WING_INCIDENCE_DEGREES = buildServerConfig {
-        comment("Wing mounting angle, degrees")
-        comment("Угол установки крыла, градусов")
-        defineInRange("wing_incidence", 3.0, 0.0, 10.0)
-    }
-
-    @JvmField
-    val MAX_AOA_DEGREES = buildServerConfig {
-        comment("Max angle of attack used by lift, degrees")
-        comment("Максимальный угол атаки для подъёмной силы, градусов")
-        defineInRange("max_angle_of_attack", 18.0, 5.0, 45.0)
-    }
-
-    @JvmField
-    val SPEED_DRAG_COEFFICIENT = buildServerConfig {
-        comment("Parasitic drag coefficient (grows with speed squared)")
-        comment("Коэффициент паразитного сопротивления (растёт с квадратом скорости)")
-        defineInRange("speed_drag", 0.0018, 0.0, 0.05)
-    }
-
-    @JvmField
-    val MAX_SPEED_DRAG = buildServerConfig {
-        comment("Upper limit of parasitic drag, blocks per tick squared")
-        comment("Предел паразитного сопротивления, блоков за тик за тик")
-        defineInRange("max_speed_drag", 0.0035, 0.0, 0.05)
-    }
-
-    @JvmField
-    val INDUCED_DRAG_COEFFICIENT = buildServerConfig {
-        comment("Induced drag coefficient (loss of speed from lift)")
-        comment("Коэффициент индуктивного сопротивления (потеря скорости от подъёмной силы)")
-        defineInRange("induced_drag", 40.0, 0.0, 500.0)
-    }
-
-    @JvmField
-    val AOA_DRAG_COEFFICIENT = buildServerConfig {
-        comment("Extra drag at a high angle of attack")
-        comment("Дополнительное сопротивление при большом угле атаки")
-        defineInRange("angle_of_attack_drag", 0.0015, 0.0, 0.05)
-    }
-
-    @JvmField
-    val LATERAL_AIR_DAMPING = buildServerConfig {
-        comment("Sideslip retention per tick at reference speed (lower = sideslip fades faster)")
-        comment("Сохранение бокового сноса за тик на опорной скорости (меньше = снос гаснет быстрее)")
-        defineInRange("lateral_damping", 0.90, 0.5, 0.999)
-    }
-
-    @JvmField
-    val VERTICAL_AIR_DAMPING = buildServerConfig {
-        comment("Vertical inertia retention per tick at reference speed")
-        comment("Сохранение вертикальной инерции за тик на опорной скорости")
-        defineInRange("vertical_damping", 0.96, 0.5, 0.999)
-    }
-
-    @JvmField
-    val FLIGHT_RESPONSE = buildServerConfig {
-        comment("How quickly forward speed approaches the target speed (fraction per tick)")
-        comment("Как быстро продольная скорость догоняет целевую (доля за тик)")
-        defineInRange("thrust_response", 0.11, 0.01, 1.0)
-    }
-
-    @JvmField
-    val MAX_SPEED_CHANGE_PER_TICK = buildServerConfig {
-        comment("Max change of forward speed per tick (blocks per tick squared)")
-        comment("Максимальное изменение продольной скорости за тик (блоков за тик за тик)")
-        defineInRange("max_acceleration", 0.018, 0.001, 0.2)
-    }
-
-    @JvmField
-    val STALL_SPEED_FACTOR = buildServerConfig {
-        comment("Target speed multiplier while the engine is stalled or restarting")
-        comment("Множитель целевой скорости, пока двигатель заглох или перезапускается")
-        defineInRange("engine_stall_speed_factor", 0.62, 0.1, 1.0)
-    }
-
-    @JvmField
-    val LOST_SIGNAL_PITCH_RATE = buildServerConfig {
-        comment("Nose-down rate after the link is lost, degrees per tick")
-        comment("Скорость опускания носа после потери связи, градусов за тик")
-        defineInRange("lost_signal_pitch_rate", 2.2, 0.1, 10.0)
-    }
-
-    @JvmField
-    val LOST_SIGNAL_GRAVITY = buildServerConfig {
-        comment("Extra downward acceleration after the link is lost")
-        comment("Дополнительное ускорение вниз после потери связи")
-        defineInRange("lost_signal_gravity", 0.012, 0.0, 0.1).also { pop() }
+        define("pass_through_leaves", true).also { pop() }
     }
 
     @JvmField
@@ -248,8 +115,8 @@ object WingDroneConfig {
 
     @JvmField
     val LAUNCHER_MAX_HEALTH = buildServerConfig {
-        comment("Wing Drone Launcher health. Any damage except the crowbar (which dismantles it) reduces it")
-        comment("Здоровье пусковой «Wing Drone». Любой урон, кроме лома (он её разбирает), отнимает здоровье")
+        comment("Wing Drone Launcher health. Any damage, including bare hands, reduces it; at 0 it breaks like the mortar and drops its item, and a drone on the rail explodes. The crowbar dismantles it safely instead")
+        comment("Здоровье пусковой «Wing Drone». Любой урон, в том числе руками, отнимает здоровье; при нуле она ломается как миномёт и выпадает предметом, а аппарат на рельсе взрывается. Лом разбирает её безопасно")
         defineInRange("launcher_max_health", 40.0, 1.0, 1000.0).also { pop() }
     }
 
@@ -270,9 +137,16 @@ object WingDroneConfig {
     }
 
     @JvmField
+    val CONTROL_RANGE_MULTIPLIER = buildServerConfig {
+        comment("Automatic control range as a multiple of the FPV drone range ((view-distance - 1) chunks). 1.0 = same as FPV")
+        comment("Автоматическая дальность управления в долях от дальности FPV ((view-distance - 1) чанков). 1.0 = как у FPV")
+        defineInRange("control_range_multiplier", 2.5, 1.0, 50.0)
+    }
+
+    @JvmField
     val MAX_CONTROL_RANGE = buildServerConfig {
-        comment("Hard cap of the horizontal control range in blocks. 0 = automatic (from server view distance, min 48)")
-        comment("Жёсткий предел дальности управления по горизонтали, блоков. 0 = автоматически (по view-distance сервера, минимум 48)")
+        comment("Fixed horizontal control range in blocks. 0 = automatic (FPV range times control_range_multiplier, min 48)")
+        comment("Фиксированная дальность управления по горизонтали, блоков. 0 = автоматически (дальность FPV на control_range_multiplier, минимум 48)")
         defineInRange("max_control_range", 0, 0, 100000)
     }
 
