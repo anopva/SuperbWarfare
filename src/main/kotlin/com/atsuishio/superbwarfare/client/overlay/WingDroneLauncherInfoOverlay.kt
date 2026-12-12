@@ -24,11 +24,11 @@ object WingDroneLauncherInfoOverlay : CommonOverlay("wing_drone_launcher_info") 
     }
 
     override fun shouldRender(): Boolean {
-        return super.shouldRender() && OverlayTraceHandler.playerReachEntity is WingDroneLauncherEntity
+        return super.shouldRender() && WingDroneLauncherEntity.fromTrace(OverlayTraceHandler.playerReachEntity) != null
     }
 
     override fun RenderContext.preRender() {
-        val launcher = OverlayTraceHandler.playerReachEntity as? WingDroneLauncherEntity ?: return
+        val launcher = WingDroneLauncherEntity.fromTrace(OverlayTraceHandler.playerReachEntity) ?: return
 
         // Подписи берём у миномёта: «Наклон: » и «Угол: »
         PITCH.component =
