@@ -218,7 +218,6 @@ object ModItems {
     @JvmField val MONITOR = registerItem("monitor") { MonitorItem() }
     @JvmField val WING_DRONE = registerItem("wing_drone") { WingDroneItem() }
     @JvmField val WING_DRONE_MONITOR = registerItem("wing_drone_monitor") { WingDroneMonitorItem() }
-    @JvmField val WING_DRONE_START_KEY = registerItem("wing_drone_start_key") { WingDroneStartKeyItem() }
     @JvmField val WING_DRONE_LAUNCHER_DEPLOYER = registerItem("wing_drone_launcher_deployer") { WingDroneLauncherDeployerItem() }
     @JvmField val ARTILLERY_INDICATOR = registerItem("artillery_indicator") { ArtilleryIndicatorItem() }
 
