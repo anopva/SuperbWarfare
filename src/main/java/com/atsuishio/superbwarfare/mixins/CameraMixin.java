@@ -81,9 +81,11 @@ public abstract class CameraMixin {
                     if (cameraType == CameraType.FIRST_PERSON) {
                         // Бортовая точка на оси направляющей — без глобального смещения по X/Z.
                         setRotation(railView[0], railView[1]);
-                        setPosition(start.x + railForward.x * 0.9 + railUp.x * 0.35,
-                                start.y + railForward.y * 0.9 + railUp.y * 0.35,
-                                start.z + railForward.z * 0.9 + railUp.z * 0.35);
+                        // Та же точка, что и у летящей камеры в первый тик: при пуске кадр не прыгает
+                        Vec3 eye = WingDroneCameraClient.onboardCameraPosition(start.x, start.y, start.z,
+                                aimYaw, -elevation, 0.0F, railView[0], railView[1])
+                                .add(WingDroneCameraClient.launchOffset(0, partialTicks, aimYaw, -elevation));
+                        setPosition(eye.x, eye.y, eye.z);
                     } else if (cameraType == CameraType.THIRD_PERSON_FRONT) {
                         setRotation(railView[0] + 180.0F, -railView[1]);
                         double d = WingDroneCameraClient.thirdPersonDistance();
