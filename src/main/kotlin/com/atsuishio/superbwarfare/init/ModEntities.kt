@@ -79,15 +79,15 @@ object ModEntities {
     @JvmField
     val WING_DRONE = register(
         "wing_drone",
-        // Full horizontal collision footprint for the complete 6.0-scale model.
-        // The farthest geo-model vertex is about 2.91 blocks from the model origin after
-        // renderer scaling (1.2x), so a 5.9-block square AABB encloses the whole aircraft
-        // in X/Z at every yaw (including diagonal orientations), with a small safety margin.
+        // Horizontal collision footprint. The geo model is drawn at bone scale 0.5 * renderer 1.2 = 0.6, so the farthest
+        // vertex is about 1.45 blocks from the model origin (span 1.8, length 2.6). A 3.0-block square AABB encloses the
+        // whole aircraft in X/Z at every yaw (including diagonal orientations), with a small safety margin.
+        // (Before it was 6.0, sized for the unscaled model, which made the drone explode 1.5 blocks before any wall.)
         // Minecraft entity dimensions use one horizontal width for both X and Z and do not
         // rotate the AABB; this deliberately conservative footprint prevents walking through
         // the nose, tail, wings, or propeller. The vertical dimension remains the model's
         // level-flight envelope; see the stage notes for the limitation during steep pitch.
-        vehicle(::WingDroneEntity).sized(6.0f, 1.2f)
+        vehicle(::WingDroneEntity).sized(3.0f, 1.2f)
     )
 
     @JvmField
