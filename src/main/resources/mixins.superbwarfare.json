@@ -10,7 +10,6 @@
     "BlockStateMixin",
     "ChunkMapTrackedEntityMixin",
     "ClientboundSetPassengersPacketMixin",
-    "EntityIdCounterAccessor",
     "EntityMixin",
     "EntityOnGroundAccessor",
     "EntitySetPosRawMixin",
@@ -52,7 +51,8 @@
     "PlayerItemInHandLayerMixin",
     "PlayerRendererMixin",
     "PostPassMixin",
-    "WingDroneOperatorRenderMixin"
+    "WingDroneOperatorRenderMixin",
+    "WingDroneThermalMixin"
   ],
   "minVersion": "0.8",
   "injectors": {
