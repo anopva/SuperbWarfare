@@ -1462,6 +1462,8 @@
   "hud.superbwarfare.wing_drone.speed": "SPD: %s m/s",
   "hud.superbwarfare.wing_drone.from_launch": "FROM LAUNCH: %s m",
   "hud.superbwarfare.wing_drone.range": "RANGE: %s m",
+  "hud.superbwarfare.wing_drone.press_launch": "PRESS SPACE TO LAUNCH",
+  "key.superbwarfare.wing_drone_launch": "Wing Drone: launch",
   "hud.superbwarfare.wing_drone.on_rail": "STATUS: ON LAUNCHER",
   "hud.superbwarfare.wing_drone.rail_engine_on": "ENGINE: RUNNING",
   "hud.superbwarfare.wing_drone.rail_engine_off": "ENGINE: OFF",

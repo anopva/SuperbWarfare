@@ -1414,6 +1414,8 @@
   "hud.superbwarfare.wing_drone.speed": "СКОР: %s м/с",
   "hud.superbwarfare.wing_drone.from_launch": "ОТ СТАРТА: %s м",
   "hud.superbwarfare.wing_drone.range": "ДАЛЬН: %s м",
+  "hud.superbwarfare.wing_drone.press_launch": "НАЖМИТЕ ПРОБЕЛ ДЛЯ ВЗЛЁТА",
+  "key.superbwarfare.wing_drone_launch": "Крылатый дрон: взлёт",
   "hud.superbwarfare.wing_drone.on_rail": "СТАТУС: НА НАПРАВЛЯЮЩЕЙ",
   "hud.superbwarfare.wing_drone.rail_engine_on": "ДВИГАТЕЛЬ: РАБОТАЕТ",
   "hud.superbwarfare.wing_drone.rail_engine_off": "ДВИГАТЕЛЬ: ВЫКЛЮЧЕН",
