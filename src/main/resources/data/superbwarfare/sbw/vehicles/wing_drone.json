@@ -1,0 +1,12 @@
+{
+  "MaxHealth": 25,
+  "MaxEnergy": 460800,
+  "Mass": 0.05,
+  "Gravity": 0,
+  "Type": "Drone",
+  "VehicleContainerType": "Empty",
+  "KeepChunkLoaded": false,
+  "SendHitParticles": false,
+  "HasLowHealthWarning": false,
+  "SelfHurtPercent": 0
+}

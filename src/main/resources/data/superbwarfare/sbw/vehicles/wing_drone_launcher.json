@@ -1,0 +1,14 @@
+{
+  "MaxHealth": 40,
+  "MaxEnergy": 0,
+  "KeepChunkLoaded": false,
+  "TurretPitchRange": [10, 40],
+  "Mass": 0.05,
+  "EngineType": "Fixed",
+  "Type": "Artillery",
+  "VehicleContainerType": "Mini",
+  "RepairAmount": 0,
+  "SendHitParticles": false,
+  "HasLowHealthWarning": false,
+  "SelfHurtPercent": 0
+}
