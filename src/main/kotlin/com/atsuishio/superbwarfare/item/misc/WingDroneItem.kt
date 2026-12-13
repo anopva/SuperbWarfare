@@ -19,5 +19,11 @@ class WingDroneItem : Item(Properties().stacksTo(4).rarity(Rarity.RARE)) {
         pTooltipComponents.add(
             Component.translatable("des.superbwarfare.wing_drone").withStyle(ChatFormatting.GRAY)
         )
+        // Заряд, оставшийся в баке, когда аппарат сняли с рельсы (NBT Energy)
+        pStack.tag?.takeIf { it.contains("Energy") }?.let {
+            pTooltipComponents.add(
+                Component.translatable("des.superbwarfare.wing_drone.energy", it.getInt("Energy")).withStyle(ChatFormatting.GOLD)
+            )
+        }
     }
 }
