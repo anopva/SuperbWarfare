@@ -56,53 +56,14 @@ public abstract class CameraMixin {
                 String wingDroneId = stack.getOrCreateTag().getString(WingDroneMonitorItem.LINKED_WING_DRONE);
                 Entity found = EntityFindUtil.findEntity(player.level(), wingDroneId);
                 if (found instanceof WingDroneEntity wingDrone) {
-                    // Интерполяция по partialTicks: сущность двигается раз в тик, без неё камера дёргается.
-                    double x = wingDrone.getX();
-                    double y = wingDrone.getY();
-                    double z = wingDrone.getZ();
-                    double dx = x - wingDrone.xo;
-                    double dy = y - wingDrone.yo;
-                    double dz = z - wingDrone.zo;
-                    // Телепорт или первый кадр после появления: старая позиция недостоверна, не интерполируем.
-                    if (dx * dx + dy * dy + dz * dz < 64.0) {
-                        x = Mth.lerp((double) partialTicks, wingDrone.xo, x);
-                        y = Mth.lerp((double) partialTicks, wingDrone.yo, y);
-                        z = Mth.lerp((double) partialTicks, wingDrone.zo, z);
-                    }
-                    // Дополнительно сглаживаем только позицию операторской камеры: физика и хитбокс не меняются.
-                    Vec3 smoothed = WingDroneCameraClient.smoothCameraPosition(wingDrone, new Vec3(x, y, z));
-                    x = smoothed.x;
-                    y = smoothed.y;
-                    z = smoothed.z;
-                    // Мышь двигает камеру относительно корпуса, а не игрока
+                    // Как у FPV: расчёт камеры лежит в самой сущности (getCameraRotation / getCameraPosition).
+                    // Мышь переводится в углы камеры относительно корпуса, а не игрока.
                     WingDroneCameraClient.applyMouse(player);
-                    float[] view = WingDroneCameraClient.composeView(
-                            Mth.rotLerp(partialTicks, wingDrone.yRotO, wingDrone.getYRot()),
-                            Mth.lerp(partialTicks, wingDrone.xRotO, wingDrone.getXRot()));
-                    float yaw = view[0];
-                    float pitch = view[1];
-
-                    CameraType cameraType = mc.options.getCameraType();
-                    Vec3 forward = Vec3.directionFromRotation(pitch, yaw);
-                    if (cameraType == CameraType.FIRST_PERSON) {
-                        // Бортовая камера стоит в объективе подвеса под носом модели и поворачивается вместе с ним.
-                        // Прежняя точка FPV (0, 0.075, 0.18) для этой модели оказывалась примерно на 0.7 блока
-                        // ниже фюзеляжа и на 0.7 блока позади объектива, поэтому картинка шла не с камеры на модели.
-                        Vec3 eye = WingDroneCameraClient.onboardCameraPosition(x, y, z,
-                                Mth.rotLerp(partialTicks, wingDrone.yRotO, wingDrone.getYRot()),
-                                Mth.lerp(partialTicks, wingDrone.xRotO, wingDrone.getXRot()),
-                                wingDrone.getBank(partialTicks), yaw, pitch);
-                        setRotation(yaw, pitch);
-                        setPosition(eye.x, eye.y, eye.z);
-                    } else if (cameraType == CameraType.THIRD_PERSON_FRONT) {
-                        // Передний внешний ракурс: камера перед носом и смотрит назад на модель.
-                        setRotation(yaw + 180.0F, -pitch);
-                        setPosition(x + forward.x * 4.0, y + 1.1 + forward.y * 4.0, z + forward.z * 4.0);
-                    } else {
-                        // Задний внешний ракурс: камера следует позади самолёта; сама модель остаётся видимой.
-                        setRotation(yaw, pitch);
-                        setPosition(x - forward.x * 4.0, y + 1.1 - forward.y * 4.0, z - forward.z * 4.0);
-                    }
+                    boolean firstPerson = mc.options.getCameraType() == CameraType.FIRST_PERSON;
+                    var wingRotation = wingDrone.getCameraRotation(partialTicks, player, false, firstPerson);
+                    var wingPosition = wingDrone.getCameraPosition(partialTicks, player, false, firstPerson);
+                    if (wingRotation != null) setRotation(wingRotation.x, wingRotation.y);
+                    if (wingPosition != null) setPosition(wingPosition.x, wingPosition.y, wingPosition.z);
                     info.cancel();
                 } else if (EntityFindUtil.findEntity(player.level(),
                         stack.getOrCreateTag().getString(WingDroneMonitorItem.LINKED_LAUNCHER)) instanceof WingDroneLauncherEntity launcher
@@ -125,14 +86,20 @@ public abstract class CameraMixin {
                                 start.z + railForward.z * 0.9 + railUp.z * 0.35);
                     } else if (cameraType == CameraType.THIRD_PERSON_FRONT) {
                         setRotation(railView[0] + 180.0F, -railView[1]);
-                        setPosition(start.x + railForward.x * 4.0 + railUp.x * 1.1,
-                                start.y + railForward.y * 4.0 + railUp.y * 1.1,
-                                start.z + railForward.z * 4.0 + railUp.z * 1.1);
+                        double d = WingDroneCameraClient.thirdPersonDistance();
+                        Vec3 p = WingDroneCameraClient.clipCamera(start, new Vec3(
+                                start.x + railForward.x * d + railUp.x * 1.1,
+                                start.y + railForward.y * d + railUp.y * 1.1,
+                                start.z + railForward.z * d + railUp.z * 1.1));
+                        setPosition(p.x, p.y, p.z);
                     } else {
                         setRotation(railView[0], railView[1]);
-                        setPosition(start.x - railForward.x * 4.0 + railUp.x * 1.1,
-                                start.y - railForward.y * 4.0 + railUp.y * 1.1,
-                                start.z - railForward.z * 4.0 + railUp.z * 1.1);
+                        double d = WingDroneCameraClient.thirdPersonDistance();
+                        Vec3 p = WingDroneCameraClient.clipCamera(start, new Vec3(
+                                start.x - railForward.x * d + railUp.x * 1.1,
+                                start.y - railForward.y * d + railUp.y * 1.1,
+                                start.z - railForward.z * d + railUp.z * 1.1));
+                        setPosition(p.x, p.y, p.z);
                     }
                     info.cancel();
                 }
