@@ -13,6 +13,7 @@ import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.event.TickEvent
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -73,6 +74,14 @@ object WingDroneWarningClient {
         stalling = !crashing && drone.getStallPercent() > 0
         stallNear = !crashing && !stalling && drone.isStallNear()
         if (!WingDroneClientConfig.WARNING_SOUND.get()) return
+
+        // Предупреждение о дальности («ПОТЕРЯ СИГНАЛА», за 48 блоков до предела) без звука, как у FPV: пока оно показывается,
+        // никакие писки не играют (условие то же, что у красной надписи в WingDroneHudOverlay)
+        val controlRange = drone.entityData.get(WingDroneEntity.CONTROL_RANGE).toDouble()
+        val serverDistance = max(abs(player.x - drone.x), abs(player.z - drone.z))
+        val rangeWarning = drone.entityData.get(WingDroneEntity.SIGNAL_STATE) != 0 ||
+            (controlRange > 0.0 && serverDistance > controlRange - 48)
+        if (rangeWarning) return
 
         // Срыв потока: частый высокий писк (как стик-шейкер на самолёте), чаще и выше, чем у низкой высоты
         if (stalling && ticks % 4 == 0) {

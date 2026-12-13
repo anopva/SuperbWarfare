@@ -32,6 +32,7 @@ object WingDroneControlClient {
                 var railKeys: Short = 0
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) railKeys = (railKeys.toInt() or 16).toShort()
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) railKeys = (railKeys.toInt() or 32).toShort()
+                if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.LAUNCH)) railKeys = (railKeys.toInt() or 64).toShort()
                 sendPacketToServer(WingDroneMovementMessage(railKeys, 0f, 0f))
                 lastKeys = railKeys
                 return

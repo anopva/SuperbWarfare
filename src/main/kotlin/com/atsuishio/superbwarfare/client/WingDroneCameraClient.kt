@@ -75,6 +75,24 @@ object WingDroneCameraClient {
         return isCameraOnDrone(player)
     }
 
+    private var farViewTick = Int.MIN_VALUE
+    private var farViewCached = false
+
+    /**
+     * Нужно ли рисовать далёких мобов и игроков: камера стоит на аппарате. Ваниль не рисует существо дальше
+     * примерно 64 блоков от камеры (по размеру его хитбокса), а аппарат смотрит на сотни блоков.
+     * Результат пересчитывается раз в тик, потому что спрашивают его по разу на каждое существо за кадр.
+     */
+    @JvmStatic
+    fun farEntitiesVisible(): Boolean {
+        val player = Minecraft.getInstance().player ?: return false
+        if (farViewTick != player.tickCount) {
+            farViewTick = player.tickCount
+            farViewCached = isCameraOnDrone(player)
+        }
+        return farViewCached
+    }
+
     /**
      * Камера игрока сейчас действительно стоит на аппарате: монитор включён и подключён, а летящий аппарат или пусковая с аппаратом
      * на рельсе найдены (то же условие, по которому CameraMixin подменяет камеру). Если аппарат не прогружен, камера остаётся
@@ -111,6 +129,14 @@ object WingDroneCameraClient {
         return player.mainHandItem.tag?.getString(WingDroneMonitorItem.LINKED_WING_DRONE) == wingDrone.stringUUID
     }
 
+    /** Локальный игрок смотрит от первого лица через камеру аппарата, лежащего на рельсе именно этой пусковой. */
+    @JvmStatic
+    fun isOperatorViewOnRail(launcher: WingDroneLauncherEntity): Boolean {
+        val player = Minecraft.getInstance().player ?: return false
+        if (!isActive(player) || !firstPersonCamera()) return false
+        return player.mainHandItem.tag?.getString(WingDroneMonitorItem.LINKED_LAUNCHER) == launcher.stringUUID
+    }
+
     /**
      * Локальные углы подвеса для мгновенного отображения на клиенте оператора.
      * Серверная синхронизация остаётся источником углов для всех остальных игроков.
@@ -122,6 +148,11 @@ object WingDroneCameraClient {
         if (player.mainHandItem.tag?.getString(WingDroneMonitorItem.LINKED_WING_DRONE) != wingDrone.stringUUID) return null
 
         val now = System.nanoTime()
+        // Пауза: реальное время идёт, а игра стоит. Подвес не должен «доезжать» до цели на паузе, кадр остаётся замороженным
+        if (gimbalRenderInitialized && Minecraft.getInstance().isPaused) {
+            lastGimbalRenderNanos = now
+            return floatArrayOf(renderedGimbalYaw, renderedGimbalPitch)
+        }
         if (!gimbalRenderInitialized) {
             renderedGimbalYaw = camYaw
             renderedGimbalPitch = camPitch
@@ -177,6 +208,11 @@ object WingDroneCameraClient {
 
     private fun applyMouseNow(player: LocalPlayer) {
         if (!isActive(player)) return
+        // Пауза: возврат подвеса в центр идёт по реальному времени, на паузе его замораживаем
+        if (Minecraft.getInstance().isPaused) {
+            lastRecenterNanos = System.nanoTime()
+            return
+        }
         if (!anchorValid) {
             anchorValid = true
             anchorYaw = player.yRot
@@ -314,7 +350,30 @@ object WingDroneCameraClient {
             .add(upB.scale(CAMERA_PIVOT_UP - CAMERA_DROP))
             .add(forward.scale(CAMERA_PIVOT_FORWARD))
             .add(view.scale(CAMERA_LENS_OFFSET))
+            // Модель вращается вокруг своего центра, а не вокруг начала сущности: поправка к расчёту «вокруг начала»
+            .add(Vec3(0.0, MODEL_CENTER_Y, 0.0))
+            .subtract(upB.scale(MODEL_CENTER_Y))
     }
+
+    /** Высота центра модели над началом сущности, блоков (пивот geran 12 px * 1.2 / 16): вокруг неё модель поворачивается при рисовании. */
+    const val MODEL_CENTER_Y = 0.9
+
+    /**
+     * Визуальная поправка старта. На рельсе начало модели стоит в точке аппарата, а летящая модель рисуется вокруг центра
+     * (на 0,45 блока выше). Без поправки аппарат в момент пуска подпрыгивал. На разбеге поправка полная,
+     * после схода с рельсы плавно исчезает за [LAUNCH_BLEND_TICKS] тиков. Физика не меняется.
+     */
+    @JvmStatic
+    fun launchOffset(flightTicks: Int, partialTick: Float, yaw: Float, pitch: Float): Vec3 {
+        val t = if (flightTicks <= 0) 0f else flightTicks - 1 + partialTick
+        val u = (t / LAUNCH_BLEND_TICKS).coerceIn(0f, 1f)
+        val weight = 1.0 - (u * u * u * (u * (u * 6f - 15f) + 10f)).toDouble()
+        if (weight <= 0.0) return Vec3.ZERO
+        val up = Vec3.directionFromRotation(pitch - 90f, yaw)
+        return up.scale(MODEL_CENTER_Y / 2.0).subtract(0.0, MODEL_CENTER_Y, 0.0).scale(weight)
+    }
+
+    private const val LAUNCH_BLEND_TICKS = 30f
 
     /** Пивот camera_pitch в системе корпуса (блоки): 1.2 * (0.75 + 0.5 * (8.9/16 - 0.75)) и 1.2 * 0.5 * 24.1/16. */
     private const val CAMERA_PIVOT_UP = 0.78375
@@ -421,6 +480,11 @@ object WingDroneCameraClient {
         val cached = smoothedCameraPosition
         if (cached != null && smoothedEntityId == drone.id && !frame.isNaN() && frame == lastSmoothFrameKey) return cached
         lastSmoothFrameKey = frame
+        // Пауза: пружина камеры не продвигается, иначе камера уезжала бы к цели, пока мир стоит
+        if (Minecraft.getInstance().isPaused && cached != null && smoothedEntityId == drone.id) {
+            lastSmoothingNanos = System.nanoTime()
+            return cached
+        }
         val omega = WingDroneClientConfig.CAMERA_SMOOTHING.get()
         if (omega <= 0.0) {
             // Сглаживание выключено в конфиге: камера стоит ровно в позиции сущности, состояние сбрасывается без рывка при включении
@@ -508,6 +572,10 @@ object WingDroneCameraClient {
         if (frame == lastDistanceFrameKey) return thirdPersonDistanceLerp
         lastDistanceFrameKey = frame
         val now = System.nanoTime()
+        if (Minecraft.getInstance().isPaused) {
+            lastDistanceNanos = now
+            return thirdPersonDistanceLerp
+        }
         val dt = if (lastDistanceNanos == 0L) 0.0 else ((now - lastDistanceNanos) / 1_000_000_000.0).coerceIn(0.0, 0.1)
         lastDistanceNanos = now
         thirdPersonDistanceLerp = Mth.lerp(

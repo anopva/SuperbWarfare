@@ -63,6 +63,13 @@ object WingDroneKeyMappings {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_CONTROL, ModKeyMappings.CATEGORY
     )
 
+    /** Взлёт с пусковой (по умолчанию пробел). */
+    @JvmField
+    val LAUNCH = KeyMapping(
+        "key.superbwarfare.wing_drone_launch", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_SPACE, ModKeyMappings.CATEGORY
+    )
+
     @JvmField
     val THROTTLE_DOWN = KeyMapping(
         "key.superbwarfare.wing_drone_throttle_down", MonitorContext, KeyModifier.NONE,
@@ -91,6 +98,7 @@ object WingDroneKeyMappings {
         event.register(PITCH_DOWN)
         event.register(THROTTLE_UP)
         event.register(THROTTLE_DOWN)
+        event.register(LAUNCH)
         event.register(FREE_LOOK)
         event.register(THERMAL)
     }

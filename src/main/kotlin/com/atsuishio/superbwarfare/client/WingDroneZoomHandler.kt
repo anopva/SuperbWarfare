@@ -69,6 +69,11 @@ object WingDroneZoomHandler {
         }
         // Шаг по реальному времени кадра, а не по числу кадров; один вызов события = один кадр
         val now = System.nanoTime()
+        if (net.minecraft.client.Minecraft.getInstance().isPaused) {
+            lastFovNanos = now
+            event.fov = event.fov / zoomLerp
+            return
+        }
         val dt = if (lastFovNanos == 0L) 0.0 else ((now - lastFovNanos) / 1_000_000_000.0).coerceIn(0.0, 0.1)
         lastFovNanos = now
         zoomLerp = Mth.lerp(1.0 - kotlin.math.exp(-dt / ZOOM_TIME_CONSTANT), zoomLerp, zoom)
