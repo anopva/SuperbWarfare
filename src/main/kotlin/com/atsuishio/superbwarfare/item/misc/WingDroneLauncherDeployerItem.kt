@@ -1,6 +1,11 @@
 package com.atsuishio.superbwarfare.item.misc
 
+import com.atsuishio.superbwarfare.client.renderer.item.WingDroneLauncherItemRenderer
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
+import com.atsuishio.superbwarfare.tools.mc
+import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer
+import net.minecraftforge.client.extensions.common.IClientItemExtensions
+import java.util.function.Consumer
 import net.minecraft.ChatFormatting
 import net.minecraft.core.Direction
 import net.minecraft.server.level.ServerLevel
@@ -15,6 +20,21 @@ import net.minecraft.world.item.TooltipFlag
 import net.minecraft.world.level.Level
 
 class WingDroneLauncherDeployerItem : AbstractDeployerItem(Properties().rarity(Rarity.RARE)) {
+    /** 3D-модель предмета вместо плоской иконки (только клиент). */
+    override fun initializeClient(consumer: Consumer<IClientItemExtensions?>) {
+        super.initializeClient(consumer)
+        consumer.accept(object : IClientItemExtensions {
+            private var renderer: BlockEntityWithoutLevelRenderer? = null
+
+            override fun getCustomRenderer(): BlockEntityWithoutLevelRenderer {
+                if (renderer == null) {
+                    renderer = WingDroneLauncherItemRenderer(mc.blockEntityRenderDispatcher, mc.entityModels)
+                }
+                return renderer!!
+            }
+        })
+    }
+
     override fun spawnDeployedEntity(
         level: Level,
         player: Player
