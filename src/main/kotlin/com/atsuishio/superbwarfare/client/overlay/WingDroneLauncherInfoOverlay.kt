@@ -18,9 +18,10 @@ object WingDroneLauncherInfoOverlay : CommonOverlay("wing_drone_launcher_info") 
     val DRONE = StringComponent(BASE_POINT.offsetY(20F))
     val ENGINE = StringComponent(BASE_POINT.offsetY(30F))
     val MONITOR = StringComponent(BASE_POINT.offsetY(40F))
+    val FUEL = StringComponent(BASE_POINT.offsetY(50F))
 
     init {
-        registerComponents(PITCH, YAW, DRONE, ENGINE, MONITOR)
+        registerComponents(PITCH, YAW, DRONE, ENGINE, MONITOR, FUEL)
     }
 
     override fun shouldRender(): Boolean {
@@ -46,6 +47,10 @@ object WingDroneLauncherInfoOverlay : CommonOverlay("wing_drone_launcher_info") 
         val engineState = if (launcher.isEngineRunning()) "on" else "off"
         ENGINE.component = Component.translatable("tips.superbwarfare.wing_drone_launcher.engine")
             .append(Component.translatable("tips.superbwarfare.wing_drone_launcher.engine.$engineState"))
+
+        val fuel = launcher.getFuelFraction()
+        FUEL.component = if (fuel < 0f) Component.empty() else Component.translatable("tips.superbwarfare.wing_drone_launcher.fuel") +
+                    format1D(fuel * 100.0, "%")
 
         val monitorState = if (launcher.isLinked()) "linked" else "none"
         MONITOR.component = Component.translatable("tips.superbwarfare.wing_drone_launcher.monitor")

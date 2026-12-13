@@ -1,8 +1,10 @@
 package com.atsuishio.superbwarfare.client.overlay
 
 import com.atsuishio.superbwarfare.Mod.Companion.loc
+import com.atsuishio.superbwarfare.client.WingDroneThermalClient
 import com.atsuishio.superbwarfare.client.WingDroneWarningClient
 import com.atsuishio.superbwarfare.client.WingDroneZoomHandler
+import com.atsuishio.superbwarfare.config.client.WingDroneClientConfig
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
 import com.atsuishio.superbwarfare.init.ModItems
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
@@ -11,7 +13,13 @@ import com.atsuishio.superbwarfare.tools.SeekTool
 import com.atsuishio.superbwarfare.tools.worldToScreen
 import com.atsuishio.superbwarfare.tools.canBeSeen
 import com.atsuishio.superbwarfare.tools.VectorTool.lerpGetEntityBoundingBoxCenter
+import com.atsuishio.superbwarfare.client.overlay.IFFOverlay.FRIENDLY_ARTILLERY
 import com.atsuishio.superbwarfare.client.overlay.IFFOverlay.FRIENDLY_INDICATOR
+import com.atsuishio.superbwarfare.item.misc.ArtilleryIndicatorItem
+import com.atsuishio.superbwarfare.item.misc.firingParameters
+import com.atsuishio.superbwarfare.tools.EntityFindUtil
+import net.minecraft.nbt.Tag
+import net.minecraft.world.entity.Entity
 import net.minecraft.client.CameraType
 import net.minecraft.util.Mth
 import com.atsuishio.superbwarfare.client.RenderHelper
@@ -27,8 +35,8 @@ import kotlin.math.abs
 
 @OnlyIn(Dist.CLIENT)
 object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
-    /** Масштаб центрального блока (лестница тангажа и дуги крена, текстуры A-10 hud_line_3p / roll_hud_3p). */
-    private const val ATTITUDE_SCALE = 1.7f
+    /** Масштаб центрального блока: 1.0, как у A-10 в третьем лице (лестница тангажа 192x96 и дуги крена 96x96, текстуры hud_line_3p / roll_hud_3p). */
+    private const val ATTITUDE_SCALE = 1f
 
     /** Масштаб шкал мощности и зума. */
     private const val GAUGE_SCALE = 0.6f
@@ -56,6 +64,9 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
     private val DRONE_FOV = loc("textures/overlay/drone/drone_fov.png")
     private val DRONE_FOV_MOVE = loc("textures/overlay/drone/drone_fov_move.png")
     private val FRAME = loc("textures/overlay/frame/frame.png")
+    private val INDICATOR = loc("textures/overlay/spyglass/indicator.png")
+    private val COMPASS = loc("textures/overlay/vehicle/base/compass.png")
+    private val COMPASS_IND = loc("textures/overlay/vehicle/aircraft/compass_ind.png")
 
     /** Значок своего игрока при виде от третьего лица спереди (как в DroneHudOverlay). */
     private fun RenderContext.renderOperatorIndicator() {
@@ -176,65 +187,54 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
     }
 
     /**
-     * Шкала мощности слева от прицела (зеркально шкале зума справа): снизу красный, дальше оранжевый, жёлтый, зелёный и
-     * ярко-зелёный. Заполнена до текущей мощности, незаполненная часть притушена. Под шкалой стоит подпись «ТЯГА» и словесный
-     * уровень (без процентов).
+     * Шкала мощности слева от прицела: тонкая одноцветная линейка без цветных сегментов. Ось с рисками через каждые 10%
+     * (длиннее на 0/50/100), тонкая белая полоса заполнения до текущей мощности, треугольный указатель и мощность числом.
+     * Над линейкой подпись «ТЯГА». На направляющей белая метка показывает порог взлёта.
      */
     private fun RenderContext.renderPowerGauge(percent: Int, takeoffMark: Int? = null) {
         val g = guiGraphics
         val font = mc.font
         val level = percent.coerceIn(0, 100)
-        val colors = intArrayOf(0xE5323B, 0xFF8A1F, 0xF2D524, 0x4FD13A, 0x19F58B)
-        val names = arrayOf(
-            "hud.superbwarfare.wing_drone.power_level_1", "hud.superbwarfare.wing_drone.power_level_2",
-            "hud.superbwarfare.wing_drone.power_level_3", "hud.superbwarfare.wing_drone.power_level_4",
-            "hud.superbwarfare.wing_drone.power_level_5"
-        )
-        val barW = 5
-        val segH = 14
-        val barH = segH * colors.size
-        val tick = 2
-        // Внешний край рисок стоит на расстоянии GAUGE_GAP от лестницы - как видимый край шкалы зума справа
-        val left = (screenWidth / 2f - LADDER_HALF - GAUGE_GAP).toInt() - tick - barW
-        val bottom = screenHeight / 2 + barH / 2
-        val top = bottom - barH
-        val filled = (barH * level / 100)
-        g.fill(left - 1, top - 1, left + barW + 1, bottom + 1, 0x99000000.toInt())
-        for (i in colors.indices) {
-            val segBottom = bottom - i * segH
-            val segTop = segBottom - segH
-            g.fill(left, segTop, left + barW, segBottom, (0x55 shl 24) or colors[i])
-            val fillTop = maxOf(segTop, bottom - filled)
-            if (fillTop < segBottom) g.fill(left, fillTop, left + barW, segBottom, (0xFF shl 24) or colors[i])
+        val white = 0xFFFFFFFF.toInt()
+        val dim = 0x99FFFFFF.toInt()
+        val height = 100
+        val axisX = (screenWidth / 2f - LADDER_HALF - GAUGE_GAP).toInt()
+        val bottom = screenHeight / 2 + height / 2
+        val top = bottom - height
+        // Ось и риски
+        g.fill(axisX, top, axisX + 1, bottom + 1, dim)
+        for (i in 0..10) {
+            val ty = bottom - i * height / 10
+            val len = if (i % 5 == 0) 6 else 3
+            g.fill(axisX - len, ty, axisX, ty + 1, dim)
         }
-        for (i in 1 until colors.size) {
-            val ty = bottom - i * segH
-            g.fill(left - tick, ty, left, ty + 1, 0xCCFFFFFF.toInt())
-            g.fill(left + barW, ty, left + barW + tick, ty + 1, 0xCCFFFFFF.toInt())
-        }
-        val markerY = bottom - filled
-        g.fill(left - 3, markerY, left + barW + 3, markerY + 1, -1)
+        // Заполнение до текущей мощности и указатель
+        val levelY = bottom - height * level / 100
+        g.fill(axisX + 2, levelY, axisX + 4, bottom + 1, white)
+        for (k in 0..3) g.fill(axisX - 13 + k, levelY - 3 + k, axisX - 12 + k, levelY + 4 - k, white)
         if (takeoffMark != null) {
-            val my = bottom - barH * takeoffMark.coerceIn(0, 100) / 100
-            for (k in 0..2) g.fill(left + barW + 3 + k, my - 2 + k, left + barW + 4 + k, my + 3 - k, 0xFFFFFFFF.toInt())
+            val my = bottom - height * takeoffMark.coerceIn(0, 100) / 100
+            for (k in 0..2) g.fill(axisX + 6 + k, my - 2 + k, axisX + 7 + k, my + 3 - k, white)
         }
-        // подпись и словесный уровень под шкалой: мелким шрифтом, по центру шкалы
-        val cx = left + barW / 2f
+        // Мощность числом слева от указателя и подпись над линейкой (мелким шрифтом)
+        val value = Component.literal("$level%")
         val title = Component.translatable("hud.superbwarfare.wing_drone.power_label")
-        val idx = (level * colors.size / 100).coerceIn(0, colors.size - 1)
-        val levelName = Component.translatable(names[idx])
         g.pose().pushPose()
-        g.pose().translate(cx.toDouble(), (bottom + 4).toDouble(), 0.0)
+        g.pose().translate((axisX - 16).toDouble(), (levelY - 3).toDouble(), 0.0)
+        g.pose().scale(0.75f, 0.75f, 1f)
+        g.drawString(font, value, -font.width(value), 0, white, false)
+        g.pose().popPose()
+        g.pose().pushPose()
+        g.pose().translate(axisX.toDouble(), (top - 10).toDouble(), 0.0)
         g.pose().scale(0.6f, 0.6f, 1f)
-        g.drawString(font, title, -font.width(title) / 2, 0, -1, false)
-        g.drawString(font, levelName, -font.width(levelName) / 2, 10, (0xFF shl 24) or colors[idx], false)
+        g.drawString(font, title, -font.width(title) / 2, 0, white, false)
         g.pose().popPose()
     }
 
     /**
      * Центральный блок как у A-10 в третьем лице: лестница тангажа по бокам (hud_line_3p), дуги крена (roll_hud_3p),
      * прицельная планка, которая наклоняется вместе с креном аппарата, скорость и вертикальная скорость сверху,
-     * крен и высота слева от центра. Камера дрона стабилизирована по крену, поэтому крен виден только по планке.
+     * крен и высота слева от центра. По умолчанию картинка кренится вместе с аппаратом (config camera_roll = 1), планка тогда остаётся ровной относительно экрана; при camera_roll = 0 горизонт стабилизирован и крен виден только по планке.
      */
     private fun RenderContext.renderAttitude(wingDrone: WingDroneEntity) {
         val camType = mc.options.cameraType
@@ -245,6 +245,8 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val y = screenHeight / 2f
         val pitch = Mth.lerp(partialTick, wingDrone.xRotO, wingDrone.xRot)
         val roll = wingDrone.getBank(partialTick)
+        // Часть крена, которую уже несёт сама картинка камеры (config camera_roll): планку и ступени тангажа сводим к ней
+        val pictureRoll = com.atsuishio.superbwarfare.client.WingDroneCameraClient.operatorRoll(player, partialTick)
         RenderSystem.disableDepthTest()
         RenderSystem.depthMask(false)
         RenderSystem.enableBlend()
@@ -255,17 +257,29 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         )
         RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
         // pitch здесь - xRot (вниз положительный), как у A-10: v = 195 + 1.36 * pitch в текстуре 192x486
+        // Ступени тангажа лежат вдоль горизонта: если картинка кренится, они поворачиваются вместе с ним (против крена камеры)
+        pose.pushPose()
+        if (pictureRoll != 0f) pose.rotateAround(com.mojang.math.Axis.ZP.rotationDegrees(-pictureRoll), x, y, 0f)
         RenderHelper.blit(
             pose, HUD_LINE_3P, x - 96f * k, y - 48f * k, 0f, (195f + 1.36f * pitch) * k,
             192f * k, 96f * k, 192f * k, 486f * k, -1
         )
+        pose.popPose()
         RenderHelper.blit(pose, ROLL_HUD_3P, x - 48f * k, y - 48f * k, 0f, 0f, 96f * k, 96f * k, 96f * k, 96f * k, -1)
         pose.pushPose()
-        pose.rotateAround(com.mojang.math.Axis.ZP.rotationDegrees(roll), x, y, 0f)
+        pose.rotateAround(com.mojang.math.Axis.ZP.rotationDegrees(roll - pictureRoll), x, y, 0f)
         RenderHelper.preciseBlit(
             guiGraphics, CROSSHAIR_3P, x - 34f * k, y - 8.5f * k, 0f, 0f, 68f * k, 17f * k, 68f * k, 17f * k
         )
         pose.popPose()
+
+        // Компас как у A-10 (AircraftHud): полоса 256x16 из текстуры 512x16 сдвигается по курсу, сверху стоит указатель
+        if (WingDroneClientConfig.SHOW_COMPASS.get()) {
+            val yaw = wingDrone.getYaw(partialTick)
+            val stripY = (y - 122f).coerceAtLeast(14f)
+            RenderHelper.blit(pose, COMPASS, x - 128f, stripY, 128f + 64f / 45f * yaw, 0f, 256f, 16f, 512f, 16f, -1)
+            RenderHelper.blit(pose, COMPASS_IND, x - 4f, stripY - 8f, 0f, 0f, 8f, 8f, 8f, 8f, -1)
+        }
 
         val font = mc.font
         val speedKmh = wingDrone.deltaMovement.length() * 72.0
@@ -278,7 +292,22 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         guiGraphics.drawString(font, vText, 60 - font.width(vText), -52, -1, false)
         guiGraphics.drawString(font, Component.literal(format0DSafe(roll.toDouble()) + "°"), -42, -9, -1, false)
         guiGraphics.drawString(font, Component.literal(format0DSafe(wingDrone.y) + "m"), -42, 2, -1, false)
+        if (WingDroneClientConfig.SHOW_COMPASS.get()) {
+            // Тангаж числом (вверх положительный; xRot у A-10 растёт вниз) справа от центра, курс числом под полосой компаса
+            val pitchText = Component.literal(format0DSafe(-pitch.toDouble()) + "°")
+            guiGraphics.drawString(font, pitchText, 42 - font.width(pitchText), -9, -1, false)
+        }
         pose.popPose()
+        if (WingDroneClientConfig.SHOW_COMPASS.get()) {
+            val heading = (((wingDrone.getYaw(partialTick) + 180f) % 360f) + 360f) % 360f
+            val headingText = Component.literal(String.format("%03d°", Math.round(heading) % 360))
+            val stripY = (y - 122f).coerceAtLeast(14f)
+            pose.pushPose()
+            pose.translate(x.toDouble(), (stripY + 18f).toDouble(), 0.0)
+            pose.scale(0.75f, 0.75f, 1f)
+            guiGraphics.drawString(font, headingText, -font.width(headingText) / 2, 0, -1, false)
+            pose.popPose()
+        }
         RenderSystem.depthMask(true)
         RenderSystem.defaultBlendFunc()
         RenderSystem.enableDepthTest()
@@ -297,9 +326,120 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.on_rail"), 12, 26, white, false)
         val engine = if (launcher.isEngineRunning()) "hud.superbwarfare.wing_drone.rail_engine_on" else "hud.superbwarfare.wing_drone.rail_engine_off"
         guiGraphics.drawString(font, Component.translatable(engine), 12, 38, white, false)
+        val railFuel = launcher.getFuelFraction()
+        if (railFuel >= 0f) {
+            guiGraphics.drawString(
+                font, Component.translatable("hud.superbwarfare.wing_drone.fuel", Math.round(railFuel * 100f)),
+                12, 50, if (railFuel < 0.2f) 0xFFFF5555.toInt() else white, false
+            )
+        }
         // Мощность двигателя: то же место, что и в полёте (место «ПТР» у FPV). Взлёт автоматический, когда мощность
         // дойдёт до порога (Ctrl добавляет, Shift убавляет), поэтому подсказки про клавишу запуска нет.
         renderPowerGauge(launcher.getRailPower(), com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER)
+    }
+
+    // Цели для рамок считаются раз в тик: поиск с проверкой видимости (noClip) дорогой, а в кадре меняются только позиции.
+    private var targetsTick = Int.MIN_VALUE
+    private var targetsDroneId = -1
+    private var targetsCache: List<Entity> = emptyList()
+
+    /**
+     * Живые цели вокруг направления КАМЕРЫ (подвеса), а не носа корпуса. Раньше конус 30 градусов шёл от курса аппарата,
+     * поэтому при повёрнутом подвесе рамок на целях в кадре не было. Конус сужается вместе с оптическим зумом.
+     */
+    private fun visibleTargets(wingDrone: WingDroneEntity): List<Entity> {
+        if (targetsTick == wingDrone.tickCount && targetsDroneId == wingDrone.id) return targetsCache
+        val camera = mc.gameRenderer.mainCamera
+        val look = Vec3(camera.lookVector)
+        val cone = (65.0 / WingDroneZoomHandler.getZoom().coerceAtLeast(1.0)).coerceIn(12.0, 65.0)
+        targetsCache = SeekTool.seekQuery(wingDrone) {
+            withinRange(256.0)
+            withinAngle(camera.position, look, cone)
+            baseFilter()
+            smokeFilter()
+            noVehicle()
+            notFriendly()
+            noClip()
+        }.build()
+        targetsTick = wingDrone.tickCount
+        targetsDroneId = wingDrone.id
+        return targetsCache
+    }
+
+    /** Рамки на живых целях в кадре, как у FPV. Позиции интерполируются по partialTick, чтобы рамка не дёргалась раз в тик. */
+    private fun RenderContext.renderTargetMarkers(wingDrone: WingDroneEntity) {
+        val pt = partialTick.toDouble()
+        for (target in visibleTargets(wingDrone)) {
+            val targetPos = Vec3(
+                Mth.lerp(pt, target.xo, target.x),
+                Mth.lerp(pt, target.yo, target.y) + target.eyeHeight,
+                Mth.lerp(pt, target.zo, target.z)
+            )
+            val screenPos = targetPos.worldToScreen()
+            if (screenPos.z > 0.0 && screenPos.x in 4.0..(screenWidth - 4.0)
+                && screenPos.y in 4.0..(screenHeight - 4.0)
+            ) {
+                // Только рамка: расстояние до цели рядом с ней не пишется
+                RenderHelper.blit(
+                    guiGraphics.pose(), FRAME, screenPos.x.toFloat() - 12f, screenPos.y.toFloat() - 12f,
+                    0f, 0f, 24f, 24f, 24f, 24f, 1f
+                )
+            }
+        }
+    }
+
+    /**
+     * Метки как у FPV (DroneHudOverlay): цель из «Параметров стрельбы» или указателя артиллерии во второй руке и позиции
+     * своих орудий из указателя. Метки, ушедшие за край кадра, прижимаются к краю экрана. Только от первого лица и заднего третьего.
+     */
+    private fun RenderContext.renderFiringMarkers() {
+        val camType = mc.options.cameraType
+        if (camType != CameraType.FIRST_PERSON && camType != CameraType.THIRD_PERSON_BACK) return
+        val offStack = player.offhandItem
+        val isIndicator = offStack.item === ModItems.ARTILLERY_INDICATOR.get()
+        if (!isIndicator && offStack.item !== ModItems.FIRING_PARAMETERS.get()) return
+
+        RenderSystem.disableDepthTest()
+        RenderSystem.depthMask(false)
+        RenderSystem.enableBlend()
+        RenderSystem.setShader { GameRenderer.getPositionTexShader() }
+        RenderSystem.blendFuncSeparate(
+            GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+            GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO
+        )
+        RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
+
+        // Точка, заданная для стрельбы
+        val blockPos = offStack.firingParameters.pos
+        val target = Vec3(blockPos.x.toDouble(), blockPos.y.toDouble(), blockPos.z.toDouble())
+        if (target.canBeSeen()) drawEdgeClampedMarker(INDICATOR, target)
+
+        // Позиции своих орудий из указателя артиллерии
+        if (isIndicator) {
+            val tags = offStack.getOrCreateTag().getList(ArtilleryIndicatorItem.TAG_CANNON, Tag.TAG_COMPOUND.toInt())
+            for (m in tags.indices) {
+                val cannon = EntityFindUtil.findEntity(player.level(), tags.getCompound(m).getString("UUID")) ?: continue
+                if (cannon.position().canBeSeen()) {
+                    drawEdgeClampedMarker(FRIENDLY_ARTILLERY, lerpGetEntityBoundingBoxCenter(cannon, partialTick))
+                }
+            }
+        }
+
+        RenderSystem.depthMask(true)
+        RenderSystem.defaultBlendFunc()
+        RenderSystem.enableDepthTest()
+        RenderSystem.disableBlend()
+        RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
+    }
+
+    private fun RenderContext.drawEdgeClampedMarker(texture: net.minecraft.resources.ResourceLocation, worldPos: Vec3) {
+        val point = worldPos.worldToScreen()
+        RenderHelper.preciseBlit(
+            guiGraphics, texture,
+            Mth.clamp(point.x.toFloat() - 6f, 0f, (screenWidth - 12).toFloat()),
+            Mth.clamp(point.y.toFloat() - 6f, 0f, (screenHeight - 12).toFloat()),
+            0f, 0f, 12f, 12f, 12f, 12f
+        )
     }
 
     override fun shouldRender(): Boolean = super.shouldRender() && (currentWingDrone() != null || currentLauncher() != null)
@@ -321,7 +461,11 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val white = -1
         val warning = 0xFFFF5555.toInt()
 
-        val look = wingDrone.lookAngle.normalize()
+        // Дальность считается по направлению КАМЕРЫ (подвеса), как у FPV по взгляду его камеры. Раньше луч и конус шли по носу
+        // корпуса, и при повёрнутом подвесе строка показывала дальность не до той точки, на которую наведён прицел.
+        // Начало луча остаётся у аппарата, чтобы при внешнем виде в дальность не входили 4 блока от камеры до самолёта.
+        val camera = mc.gameRenderer.mainCamera
+        val look = Vec3(camera.lookVector).normalize()
         val start = wingDrone.position().add(0.0, 0.35, 0.0)
         val end = start.add(look.scale(512.0))
         val hit = wingDrone.level().clip(
@@ -330,7 +474,16 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val blockRange = if (hit.type == net.minecraft.world.phys.HitResult.Type.MISS) {
             512.0
         } else start.distanceTo(hit.location)
-        val lookingEntity = SeekTool.seekLivingEntity(wingDrone, 512.0, 2.0 / WingDroneZoomHandler.getZoom().coerceAtLeast(1.0))
+        val lookingEntity = SeekTool.seekQuery(wingDrone) {
+            withinRange(512.0)
+            withinAngle(camera.position, look, 2.0 / WingDroneZoomHandler.getZoom().coerceAtLeast(1.0))
+            baseFilter()
+            smokeFilter()
+            noVehicle()
+            notFriendly()
+            isNotOwner()
+            noClip()
+        }.buildWithClosest()
         val objectRange = lookingEntity?.let { wingDrone.distanceTo(it).toDouble() } ?: blockRange
 
         // Потеря сигнала как у FPV Drone (DroneHudOverlay): красная надпись «ПОТЕРЯ СИГНАЛА» над прицелом, когда до предела
@@ -383,6 +536,39 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             screenWidth / 2 + 10, screenHeight / 2 + 33, infoColor, false
         )
 
+        // Топливо: красным ниже 20%, мигает ниже 10%; при выключенном в конфиге топливе (-1) строка не рисуется
+        val fuelPercent = wingDrone.getEnergyPercent()
+        if (fuelPercent >= 0) {
+            val lowFuel = fuelPercent <= 20
+            if (!(fuelPercent <= 10 && !WingDroneWarningClient.blinkOn())) {
+                graphics.drawString(
+                    font, Component.translatable("hud.superbwarfare.wing_drone.fuel", fuelPercent),
+                    x, y + 36, if (lowFuel) warning else white, false
+                )
+            }
+        }
+
+        // Режим камеры: THERMAL при включённом тепловизоре, под строкой AGL / топлива
+        if (WingDroneThermalClient.isOn()) {
+            graphics.drawString(
+                font, Component.translatable("hud.superbwarfare.wing_drone.thermal"),
+                x, y + 45, white, false
+            )
+        }
+
+        // Скорость срыва при текущей перегрузке и сама перегрузка (только модель aero_lift, не при падении)
+        val stallSpeed = wingDrone.getStallSpeed()
+        if (stallSpeed > 0.0 && !wingDrone.isCrashing()) {
+            val stallColor = if (wingDrone.getStallPercent() > 0 || WingDroneWarningClient.stallNear) warning else white
+            graphics.drawString(
+                font,
+                Component.translatable(
+                    "hud.superbwarfare.wing_drone.stall_speed", format1D(stallSpeed), format1D(wingDrone.getLoadFactor())
+                ),
+                x, y + 54, stallColor, false
+            )
+        }
+
         val ground = WingDroneWarningClient.heightAboveGround
         graphics.drawString(
             font,
@@ -390,23 +576,8 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             x, y + 18, if (WingDroneWarningClient.lowAltitude) warning else white, false
         )
 
-        // Game HUD markers for visible hostile living entities around the aircraft.
-        for (target in SeekTool.seekLivingEntities(wingDrone, 256.0, 30.0)) {
-            val targetPos = Vec3(
-                target.x,
-                target.y + target.eyeHeight,
-                target.z
-            )
-            val screenPos = targetPos.worldToScreen()
-            if (screenPos.z > 0.0 && screenPos.x in 4.0..(screenWidth - 4.0).toDouble()
-                && screenPos.y in 4.0..(screenHeight - 4.0).toDouble()
-            ) {
-                val markerX = screenPos.x.toInt()
-                val markerY = screenPos.y.toInt()
-                // Только рамка: расстояние до цели рядом с ней не пишется
-                RenderHelper.blit(graphics.pose(), FRAME, markerX - 12f, markerY - 12f, 0f, 0f, 24f, 24f, 24f, 24f, 1f)
-            }
-        }
+        renderTargetMarkers(wingDrone)
+        renderFiringMarkers()
 
         val centerX = screenWidth / 2
         val centerY = screenHeight / 2
@@ -415,6 +586,37 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             if (WingDroneWarningClient.lowAltitude) {
                 val label = Component.translatable("hud.superbwarfare.wing_drone.low_altitude")
                 graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 59, warning, false)
+            }
+        }
+        // Повреждение: «ДВИГАТЕЛЬ ПОВРЕЖДЁН» оранжевым, «ПОДБИТ» красным (мигает); строка над предупреждением об энергии
+        if (wingDrone.isShotUp() || wingDrone.isEngineDamaged()) {
+            val shotUp = wingDrone.isShotUp()
+            if (!shotUp || WingDroneWarningClient.blinkOn()) {
+                val label = Component.translatable(if (shotUp) "hud.superbwarfare.wing_drone.shot_up" else "hud.superbwarfare.wing_drone.engine_damaged")
+                graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 79, if (shotUp) -65536 else 0xFF6B00, false)
+            }
+        }
+        // Срыв потока: «СРЫВ» мигает, оранжевый в начале срыва, красный при глубоком (от 50%); строка над предупреждением о повреждении
+        val stallPercent = wingDrone.getStallPercent()
+        if (stallPercent > 0 && !wingDrone.isCrashing() && WingDroneWarningClient.blinkOn()) {
+            val label = Component.translatable("hud.superbwarfare.wing_drone.stall")
+            graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 89, if (stallPercent >= 50) -65536 else 0xFF6B00, false)
+        }
+        // До срыва: «УГРОЗА СРЫВА» на той же строке, что и «СРЫВ»
+        if (WingDroneWarningClient.stallNear && WingDroneWarningClient.blinkOn()) {
+            val label = Component.translatable("hud.superbwarfare.wing_drone.stall_near")
+            graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 89, 0xFFAA00, false)
+        }
+        // Предупреждения по энергии с теми же порогами и цветами, что в HUD A-10 (LOW POWER ниже 20%, NO POWER! ниже 2%)
+        if (wingDrone.hasEnergyStorage()) {
+            val energy = wingDrone.energy
+            val maxEnergy = wingDrone.maxEnergy
+            if (energy < 0.02 * maxEnergy) {
+                val label = Component.translatable("hud.superbwarfare.wing_drone.no_fuel")
+                graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 69, -65536, false)
+            } else if (energy < 0.2 * maxEnergy) {
+                val label = Component.translatable("hud.superbwarfare.wing_drone.low_fuel")
+                graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 69, 0xFF6B00, false)
             }
         }
     }
