@@ -44,17 +44,17 @@ class WingDroneLauncherModel : GeoModel<WingDroneLauncherEntity>() {
         // (ошибка округления курса в пакете сущности давала постоянную ненулевую добавку).
         // Теперь значение всегда считается заново: исходная поза кости из модели плюс угол наведения.
         animationProcessor.getBone("rotating_platform")?.let {
-            val base = baseRotation(it.name, it.rotX, it.rotY, it.rotZ)
-            it.rotX = base[0]
-            it.rotY = base[1] + YAW_SIGN * relativeYaw * Mth.DEG_TO_RAD
-            it.rotZ = base[2]
+            val base = it.initialSnapshot
+            it.rotX = base.rotX
+            it.rotY = base.rotY + YAW_SIGN * relativeYaw * Mth.DEG_TO_RAD
+            it.rotZ = base.rotZ
         }
         var railRotX = 0f
         animationProcessor.getBone("rail")?.let {
-            val base = baseRotation(it.name, it.rotX, it.rotY, it.rotZ)
-            it.rotX = base[0] + PITCH_SIGN * extraPitch * Mth.DEG_TO_RAD
-            it.rotY = base[1]
-            it.rotZ = base[2]
+            val base = it.initialSnapshot
+            it.rotX = base.rotX + PITCH_SIGN * extraPitch * Mth.DEG_TO_RAD
+            it.rotY = base.rotY
+            it.rotZ = base.rotZ
             railRotX = it.rotX
         }
 
@@ -63,21 +63,39 @@ class WingDroneLauncherModel : GeoModel<WingDroneLauncherEntity>() {
         animationProcessor.getBone("bipod_frame")?.rotX = -railRotX
         val elevation = Math.toRadians((animatable.getElevation(partialTick) + deployOffset).toDouble())
         val attachHeight = PIVOT_Y + (BIPOD_Y - PIVOT_Y) * cos(elevation) + BIPOD_ARM * sin(elevation)
-        val legScale = (attachHeight / (LEG_LENGTH * cos(Math.toRadians(LEG_SPLAY)))).toFloat().coerceIn(0.3f, 4f)
+        // Раскладывание: правая ножка 0,15-0,8 с, левая 0,35-1,0 с (из сложенного положения: 70 градусов назад, без развала)
+        val seconds = animatable.getDeploySeconds(partialTick)
+        foldLeg("leg_right", seconds, 0.15f, 1f)
+        foldLeg("leg_left", seconds, 0.35f, -1f)
+
+        // Длина ножки подбирается так, чтобы НИЗ ПЯТКИ касался земли: пятка не масштабируется вместе с ножкой (отдельная кость,
+        // чтобы оставаться плоской), поэтому её опускают вместе с концом ножки сдвигом вдоль оси развала.
+        val splayRad = Math.toRadians(LEG_SPLAY)
+        val legAxisY = LEG_GEO_LENGTH * cos(splayRad)
+        val legScale = (1.0 + (attachHeight - FOOT_DROP) / legAxisY).toFloat().coerceIn(0.1f, 4f)
         animationProcessor.getBone("leg_right_splay")?.scaleY = legScale
         animationProcessor.getBone("leg_left_splay")?.scaleY = legScale
+
+        val extra = LEG_GEO_LENGTH * (legScale - 1.0)
+        val footDy = (-extra * cos(splayRad)).toFloat()
+        val footDx = (extra * sin(splayRad)).toFloat() * FOOT_X_SIGN
+        animationProcessor.getBone("leg_right_foot")?.let { it.posX = footDx; it.posY = footDy }
+        animationProcessor.getBone("leg_left_foot")?.let { it.posX = -footDx; it.posY = footDy }
     }
 
-    /**
-     * Исходная поза кости из модели (для rail это базовый наклон 16 градусов). Запоминается при первом обращении,
-     * пока кость ещё не тронута нашим кодом.
-     */
-    private fun baseRotation(name: String, x: Float, y: Float, z: Float): FloatArray =
-        baseRotations.getOrPut(name) { floatArrayOf(x, y, z) }
-
-    private val baseRotations = HashMap<String, FloatArray>()
+    private fun foldLeg(name: String, seconds: Float, start: Float, side: Float) {
+        val u = ((seconds - start) / LEG_UNFOLD_SECONDS).coerceIn(0f, 1f)
+        val folded = 1f - u * u * u * (u * (u * 6f - 15f) + 10f)
+        animationProcessor.getBone(name)?.let {
+            it.rotX = -LEG_FOLD_X * folded * Mth.DEG_TO_RAD
+            it.rotZ = side * LEG_FOLD_Z * folded * Mth.DEG_TO_RAD
+        }
+    }
 
     companion object {
+        private const val LEG_UNFOLD_SECONDS = 0.65f
+        private const val LEG_FOLD_X = 70f
+        private const val LEG_FOLD_Z = 16f
         // Если в игре платформа крутится в обратную сторону, поменяйте YAW_SIGN на 1f.
         // Если направляющая при подъёме опускается, поменяйте PITCH_SIGN на -1f.
         private const val YAW_SIGN = -1f
@@ -89,7 +107,12 @@ class WingDroneLauncherModel : GeoModel<WingDroneLauncherEntity>() {
         private const val BIPOD_Y = 1.9
         private const val BIPOD_ARM = 27.6
         // Вертикальный спуск от перекладины до низа пятки в модели (пятка с поворотом по Z, без поворота по X): 1.9 - (-8.082) = 9.98.
-        private const val LEG_LENGTH = 9.98
         private const val LEG_SPLAY = 16.0
+        // Куб ножки leg_*_splay в geo: от оси (y = 1.9) до низа (y = -7.879) = 9.779. Пятка leg_*_foot: низ на y = -7.8, то есть
+        // на 1.9 + 7.8 = 9.7 ниже перекладины (при масштабе ножки 1).
+        private const val LEG_GEO_LENGTH = 9.779
+        private const val FOOT_DROP = 9.7
+        // Если в игре пятка при удлинении ножки уезжает внутрь, а не наружу, поменяйте на -1f.
+        private const val FOOT_X_SIGN = 1f
     }
 }

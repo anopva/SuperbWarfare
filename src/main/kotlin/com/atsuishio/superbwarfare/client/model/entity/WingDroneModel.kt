@@ -122,6 +122,11 @@ class WingDroneModel : GeoModel<WingDroneEntity>() {
 
         fun step(targetYaw: Float, targetPitch: Float) {
             val now = System.nanoTime()
+            // Пауза: рули не доезжают до цели по реальному времени, пока игра стоит
+            if (net.minecraft.client.Minecraft.getInstance().isPaused) {
+                last = now
+                return
+            }
             val dt = ((now - last) / 1.0e9f).coerceIn(0f, 0.05f)
             last = now
             if (dt <= 0f) return
