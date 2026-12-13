@@ -88,7 +88,8 @@ class WingDroneLauncherModel : GeoModel<WingDroneLauncherEntity>() {
         private const val PIVOT_Y = 5.0
         private const val BIPOD_Y = 1.9
         private const val BIPOD_ARM = 27.6
-        private const val LEG_LENGTH = 9.7
+        // Вертикальный спуск от перекладины до низа пятки в модели (пятка с поворотом по Z, без поворота по X): 1.9 - (-8.082) = 9.98.
+        private const val LEG_LENGTH = 9.98
         private const val LEG_SPLAY = 16.0
     }
 }
