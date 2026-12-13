@@ -82,6 +82,13 @@ object WingDroneConfig {
     }
 
     @JvmField
+    val EASY_FLIGHT = buildServerConfig {
+        comment("true: simplified controls. No stall, altitude is held when the stick is released, the drone levels itself, fuel burns 1.5 times faster. Overrides aero_lift")
+        comment("true: упрощённое управление. Нет срыва, при отпущенной ручке держится высота, аппарат сам выравнивается, топливо расходуется в 1,5 раза быстрее. Важнее aero_lift")
+        define("easy_flight", true)
+    }
+
+    @JvmField
     val COORDINATED_TURN = buildServerConfig {
         comment("true: heading rate comes from the real bank angle, w = g*tan(bank)/V (load factor capped at 3), the drone holds altitude through the turn; A/D and mouse only roll. false: previous behaviour, keys yaw the drone directly (see realistic_turn_rate)")
         comment("true: скорость разворота считается по реальному крену, w = g*tg(крен)/V (перегрузка не больше 3), в вираже аппарат держит высоту; A/D и мышь только кренят. false: прежнее поведение, клавиши сами поворачивают курс (см. realistic_turn_rate)")
@@ -197,6 +204,27 @@ object WingDroneConfig {
         comment("Fixed horizontal control range in blocks. 0 = automatic (FPV range times control_range_multiplier, min 48)")
         comment("Фиксированная дальность управления по горизонтали, блоков. 0 = автоматически (дальность FPV на control_range_multiplier, минимум 48)")
         defineInRange("max_control_range", 0, 0, 100000)
+    }
+
+    @JvmField
+    val CHUNK_STREAMING = buildServerConfig {
+        comment("true: while the operator watches the monitor, chunks around the drone are sent to the client")
+        comment("true: пока оператор смотрит в монитор, клиенту досылаются чанки вокруг аппарата")
+        define("chunk_streaming", true)
+    }
+
+    @JvmField
+    val ENTITY_STREAMING = buildServerConfig {
+        comment("true: while the operator watches the monitor, mobs, other players and vehicles around the drone (within the streamed chunk radius, but not beyond their own tracking range) are sent to the client, and the chunks around the drone keep ticking so that mobs there move. Needs chunk_streaming. false: only entities near the operator are visible")
+        comment("true: пока оператор смотрит в монитор, мобы, другие игроки и техника вокруг аппарата (в радиусе досылаемых чанков, но не дальше дальности трекинга своего типа) отправляются клиенту, а чанки вокруг аппарата продолжают тикать, чтобы мобы там двигались. Нужен chunk_streaming. false: видны только существа рядом с оператором")
+        define("entity_streaming", true)
+    }
+
+    @JvmField
+    val STREAMING_CONTROL_RANGE = buildServerConfig {
+        comment("Control range in blocks when chunk_streaming is on and max_control_range is 0")
+        comment("Дальность управления в блоках при chunk_streaming = true и max_control_range = 0")
+        defineInRange("streaming_control_range", 250, 48, 100000)
     }
 
     @JvmField
