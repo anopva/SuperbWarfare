@@ -32,18 +32,18 @@ object WingDroneControlClient {
                 var railKeys: Short = 0
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) railKeys = (railKeys.toInt() or 16).toShort()
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) railKeys = (railKeys.toInt() or 32).toShort()
-                sendPacketToServer(WingDroneMovementMessage(railKeys))
+                sendPacketToServer(WingDroneMovementMessage(railKeys, 0f, 0f))
                 lastKeys = railKeys
                 return
             }
             if (lastKeys != 0.toShort()) {
-                sendPacketToServer(WingDroneMovementMessage(0))
+                sendPacketToServer(WingDroneMovementMessage(0, 0f, 0f))
                 lastKeys = 0
             }
             return
         }
         var keys: Short = 0
-        // Мышь двигает только камеру. Полёт клавишами: W/S - тангаж (нос вверх/вниз), A/D - крен и поворот,
+        // Мышь рулит аппаратом (камера свободна только с клавишей обзора). Клавиши тоже работают: S/W - тангаж (нос вверх/вниз), A/D - крен и поворот,
         // Ctrl/Shift - мощность больше/меньше. Клавиши читаются напрямую и не конфликтуют с блокировкой ходьбы игрока.
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.YAW_LEFT)) keys = (keys.toInt() or 1).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.YAW_RIGHT)) keys = (keys.toInt() or 2).toShort()
@@ -54,7 +54,8 @@ object WingDroneControlClient {
         // Отправляем состояние ввода каждый клиентский тик (20 Гц):
         // редкая отправка раз в 5 тиков давала задержку реакции до 250 мс.
         tickCounter++
-        sendPacketToServer(WingDroneMovementMessage(keys))
+        val stick = WingDroneCameraClient.tickStick()
+        sendPacketToServer(WingDroneMovementMessage(keys, stick[0], stick[1]))
         lastKeys = keys
     }
 }

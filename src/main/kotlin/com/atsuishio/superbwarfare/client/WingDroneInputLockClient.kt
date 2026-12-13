@@ -101,26 +101,27 @@ object WingDroneInputLockClient {
     }
 
     /**
-     * Пока монитор включён, обычный интерфейс прячется, как у экрана FPV-монитора: хотбар, название предмета в руке
-     * и ванильный прицел (свой прицел рисует WingDroneHudOverlay). Хотбар вернётся, когда монитор выключат (ПКМ).
+     * Как у FPV-монитора (ClientEventHandler.handleRenderCrossHair): пока монитор включён и подключён, ванильный прицел
+     * прячется (свой рисует WingDroneHudOverlay), условие по тегам монитора и только от первого лица. Хотбар и название
+     * предмета в руке, как у FPV, остаются на экране.
      */
     @SubscribeEvent
     fun onRenderGuiOverlay(event: RenderGuiOverlayEvent.Pre) {
-        val overlay = event.overlay
-        if (overlay != VanillaGuiOverlay.HOTBAR.type()
-            && overlay != VanillaGuiOverlay.ITEM_NAME.type()
-            && overlay != VanillaGuiOverlay.CROSSHAIR.type()
-        ) return
-        if (isMonitorActive(Minecraft.getInstance().player)) event.isCanceled = true
+        if (event.overlay != VanillaGuiOverlay.CROSSHAIR.type()) return
+        val mc = Minecraft.getInstance()
+        if (!mc.options.cameraType.isFirstPerson) return
+        if (isMonitorActive(mc.player)) event.isCanceled = true
     }
 
     /**
-     * Пока монитор включён, игрок смотрит через камеру аппарата: его рука с монитором в кадре быть не должна
-     * (как у FPV-монитора, где руку тоже не видно).
+     * Пока игрок смотрит через камеру аппарата, его рука с монитором в кадре быть не должна. Как у FPV (ClientEventHandler.onRenderHand):
+     * приоритет HIGHEST и отмена событие рисования руки (обе руки), но только когда камера действительно на аппарате (он найден).
+     * Если аппарат не прогружен, камера обычная и рука остаётся видимой.
      */
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     fun onRenderHand(event: RenderHandEvent) {
-        if (isMonitorActive(Minecraft.getInstance().player)) event.isCanceled = true
+        val player = Minecraft.getInstance().player ?: return
+        if (WingDroneCameraClient.isCameraOnDrone(player)) event.isCanceled = true
     }
 
     /** Колесо мыши не листает хотбар (смена слота выключила бы монитор). Зум дрона получает событие раньше. */

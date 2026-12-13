@@ -28,6 +28,8 @@ object WingDroneWarningClient {
     /** Высота над землёй, м; < 0 - земли в пределах [GROUND_PROBE] нет. */
     @JvmStatic var heightAboveGround = -1.0; private set
     @JvmStatic var lowAltitude = false; private set
+    @JvmStatic var stalling = false; private set
+    @JvmStatic var stallNear = false; private set
 
     private var ticks = 0
 
@@ -38,6 +40,8 @@ object WingDroneWarningClient {
     private fun reset() {
         heightAboveGround = -1.0
         lowAltitude = false
+        stalling = false
+        stallNear = false
     }
 
     @SubscribeEvent
@@ -66,7 +70,19 @@ object WingDroneWarningClient {
 
         val crashing = drone.entityData.get(WingDroneEntity.SIGNAL_STATE) < 0
         lowAltitude = !crashing && lowAltitudeLimit > 0.0 && heightAboveGround in 0.0..lowAltitudeLimit
+        stalling = !crashing && drone.getStallPercent() > 0
+        stallNear = !crashing && !stalling && drone.isStallNear()
         if (!WingDroneClientConfig.WARNING_SOUND.get()) return
+
+        // Срыв потока: частый высокий писк (как стик-шейкер на самолёте), чаще и выше, чем у низкой высоты
+        if (stalling && ticks % 4 == 0) {
+            mc.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BIT.value(), 2.0f, 0.5f))
+        }
+
+        // Приближение срыва: редкий сигнал пониже, чтобы отличался от самого срыва
+        if (stallNear && ticks % 10 == 0) {
+            mc.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BIT.value(), 1.5f, 0.4f))
+        }
 
         // Зуммер только на низкой высоте; у потери сигнала, как у FPV Drone, звука нет
         if (lowAltitude && ticks % 6 == 0) {

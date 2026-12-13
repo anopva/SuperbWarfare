@@ -25,8 +25,15 @@ object WingDroneZoomHandler {
     private const val MAX_ZOOM = 6.0
     private const val SCROLL_STEP = 0.4
 
+    /**
+     * Постоянная времени сглаживания зума, секунды. Раньше стоял фиксированный lerp(0.22) на каждый кадр, из-за чего на 144 FPS
+     * зум менялся в разы быстрее, чем на 30. 0.067 с даёт ту же скорость, что давал lerp(0.22) на 60 FPS: -dt / ln(1 - 0.22).
+     */
+    private const val ZOOM_TIME_CONSTANT = 0.067
+
     private var zoom = MIN_ZOOM
     private var zoomLerp = MIN_ZOOM
+    private var lastFovNanos = 0L
 
     /** Монитор в руке включён и подключён: и к летящему аппарату, и к лежащему на пусковой. */
     private fun isMonitorActive(): Boolean {
@@ -40,7 +47,15 @@ object WingDroneZoomHandler {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     fun onMouseScroll(event: InputEvent.MouseScrollingEvent) {
         if (!isMonitorActive()) return
-        zoom = Mth.clamp(zoom + event.scrollDelta * SCROLL_STEP, MIN_ZOOM, MAX_ZOOM)
+        // В третьем лице Alt (клавиша свободного обзора) + колесо меняет дистанцию внешней камеры, остальное колесо - зум
+        val cameraType = Minecraft.getInstance().options.cameraType
+        if (cameraType != net.minecraft.client.CameraType.FIRST_PERSON
+            && WingDroneKeyMappings.isHeld(WingDroneKeyMappings.FREE_LOOK)
+        ) {
+            WingDroneCameraClient.adjustThirdPersonDistance(event.scrollDelta)
+        } else {
+            zoom = Mth.clamp(zoom + event.scrollDelta * SCROLL_STEP, MIN_ZOOM, MAX_ZOOM)
+        }
         event.isCanceled = true
     }
 
@@ -49,9 +64,14 @@ object WingDroneZoomHandler {
         if (!isMonitorActive()) {
             zoom = MIN_ZOOM
             zoomLerp = MIN_ZOOM
+            lastFovNanos = 0L
             return
         }
-        zoomLerp = Mth.lerp(0.22, zoomLerp, zoom)
+        // Шаг по реальному времени кадра, а не по числу кадров; один вызов события = один кадр
+        val now = System.nanoTime()
+        val dt = if (lastFovNanos == 0L) 0.0 else ((now - lastFovNanos) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+        lastFovNanos = now
+        zoomLerp = Mth.lerp(1.0 - kotlin.math.exp(-dt / ZOOM_TIME_CONSTANT), zoomLerp, zoom)
         event.fov = event.fov / zoomLerp
     }
 

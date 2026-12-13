@@ -6,11 +6,15 @@ import com.atsuishio.superbwarfare.client.sound.WingDroneEngineStartSoundInstanc
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.network.message.send.AdjustWingDroneLauncherAngleMessage
+import com.atsuishio.superbwarfare.network.message.send.OpenWingDroneLauncherInventoryMessage
 import com.atsuishio.superbwarfare.tools.localPlayer
 import com.atsuishio.superbwarfare.tools.mc
 import com.atsuishio.superbwarfare.tools.sendPacketToServer
 import net.minecraftforge.api.distmarker.Dist
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen
+import net.minecraft.client.gui.screens.inventory.InventoryScreen
 import net.minecraftforge.client.event.InputEvent
+import net.minecraftforge.client.event.ScreenEvent
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod
 
@@ -45,6 +49,24 @@ object WingDroneLauncherClient {
         if (WingDroneLauncherEntity.fromTrace(OverlayTraceHandler.playerReachEntity) == null) return
 
         sendPacketToServer(AdjustWingDroneLauncherAngleMessage(event.scrollDelta))
+        event.isCanceled = true
+    }
+
+    /**
+     * Shift + клавиша инвентаря (по умолчанию E), когда игрок смотрит на пусковую с аппаратом на рельсе: вместо обычного
+     * инвентаря игрока открывается инвентарь пусковой (как у A-10: батареи в нём заряжают аппарат).
+     * Без Shift, без аппарата или при взгляде мимо пусковой ничего не меняется.
+     */
+    @SubscribeEvent
+    fun onInventoryOpening(event: ScreenEvent.Opening) {
+        val screen = event.newScreen
+        if (screen !is InventoryScreen && screen !is CreativeModeInventoryScreen) return
+        val player = localPlayer ?: return
+        if (!player.isShiftKeyDown) return
+        val launcher = WingDroneLauncherEntity.fromTrace(OverlayTraceHandler.playerReachEntity) ?: return
+        if (!launcher.isDeployed() || !launcher.hasDrone()) return
+
+        sendPacketToServer(OpenWingDroneLauncherInventoryMessage)
         event.isCanceled = true
     }
 }

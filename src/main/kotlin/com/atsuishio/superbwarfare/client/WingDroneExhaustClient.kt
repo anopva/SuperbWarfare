@@ -1,5 +1,6 @@
 package com.atsuishio.superbwarfare.client
 
+import com.atsuishio.superbwarfare.config.client.WingDroneClientConfig
 import net.minecraft.core.particles.ParticleTypes
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
@@ -70,6 +71,8 @@ object WingDroneExhaustClient {
      */
     @JvmStatic
     fun emit(level: Level, muzzle: Vec3, back: Vec3, inheritedVelocity: Vec3, strong: Boolean, tickCount: Int) {
+        // Дым выхлопа выключен по умолчанию (клиентский конфиг wing_drone.effects.exhaust_smoke)
+        if (!WingDroneClientConfig.EXHAUST_SMOKE.get()) return
         val random = level.random
         val count: Int
         if (strong) {

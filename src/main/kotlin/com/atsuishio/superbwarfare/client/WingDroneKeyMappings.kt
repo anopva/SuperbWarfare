@@ -14,7 +14,7 @@ import org.lwjgl.glfw.GLFW
 
 /**
  * Свои клавиши «Wing Drone»: тангаж и мощность (Настройки - Управление - Superb Warfare).
- * По умолчанию W/S и Ctrl/Shift, но со своим контекстом: работают только при включённом мониторе
+ * По умолчанию S/W (S - нос вверх, W - нос вниз) и Ctrl/Shift, но со своим контекстом: работают только при включённом мониторе
  * и не подсвечиваются красным как конфликт с бегом и приседанием.
  */
 @Mod.EventBusSubscriber(bus = Mod.EventBusSubscriber.Bus.MOD, value = [Dist.CLIENT])
@@ -43,18 +43,18 @@ object WingDroneKeyMappings {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_D, ModKeyMappings.CATEGORY
     )
 
-    /** Тангаж: нос вверх (по умолчанию W). */
+    /** Тангаж: нос вверх (по умолчанию S, как штурвал на себя). */
     @JvmField
     val PITCH_UP = KeyMapping(
         "key.superbwarfare.wing_drone_pitch_up", MonitorContext, KeyModifier.NONE,
-        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_W, ModKeyMappings.CATEGORY
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_S, ModKeyMappings.CATEGORY
     )
 
-    /** Тангаж: нос вниз (по умолчанию S). */
+    /** Тангаж: нос вниз (по умолчанию W, штурвал от себя). */
     @JvmField
     val PITCH_DOWN = KeyMapping(
         "key.superbwarfare.wing_drone_pitch_down", MonitorContext, KeyModifier.NONE,
-        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_S, ModKeyMappings.CATEGORY
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_W, ModKeyMappings.CATEGORY
     )
 
     @JvmField
@@ -69,6 +69,20 @@ object WingDroneKeyMappings {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, ModKeyMappings.CATEGORY
     )
 
+    /** Свободный обзор: пока зажата, мышь двигает камеру, а не рулит (по умолчанию левый Alt). */
+    @JvmField
+    val FREE_LOOK = KeyMapping(
+        "key.superbwarfare.wing_drone_free_look", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, ModKeyMappings.CATEGORY
+    )
+
+    /** Тепловизор камеры: переключатель обычного и тепловизионного вида (по умолчанию H). */
+    @JvmField
+    val THERMAL = KeyMapping(
+        "key.superbwarfare.wing_drone_thermal", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, ModKeyMappings.CATEGORY
+    )
+
     @SubscribeEvent
     fun register(event: RegisterKeyMappingsEvent) {
         event.register(YAW_LEFT)
@@ -77,6 +91,8 @@ object WingDroneKeyMappings {
         event.register(PITCH_DOWN)
         event.register(THROTTLE_UP)
         event.register(THROTTLE_DOWN)
+        event.register(FREE_LOOK)
+        event.register(THERMAL)
     }
 
     /**
