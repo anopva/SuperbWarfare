@@ -207,7 +207,6 @@ object ModSounds {
     @JvmField val WING_DRONE_ENGINE_LOOP_FAR = register("wing_drone_engine_loop_far")
     @JvmField val WING_DRONE_ENGINE_STOP = register("wing_drone_engine_stop")
     @JvmField val WING_DRONE_FLYBY = register("wing_drone_flyby")
-    @JvmField val WING_DRONE_EXPLOSION = register("wing_drone_explosion")
     // @formatter:on
 
     fun register(name: String): RegistryObject<SoundEvent> =

@@ -73,7 +73,7 @@ object ModEntities {
     @JvmField
     val WING_DRONE_LAUNCHER = register(
         "wing_drone_launcher",
-        misc(::WingDroneLauncherEntity).setTrackingRange(64).setUpdateInterval(1).sized(3.0f, 1.3f)
+        vehicle(::WingDroneLauncherEntity).setTrackingRange(64).sized(3.0f, 1.3f)
     )
 
     @JvmField
@@ -87,7 +87,7 @@ object ModEntities {
         // rotate the AABB; this deliberately conservative footprint prevents walking through
         // the nose, tail, wings, or propeller. The vertical dimension remains the model's
         // level-flight envelope; see the stage notes for the limitation during steep pitch.
-        misc(::WingDroneEntity).setTrackingRange(512).setUpdateInterval(1).fireImmune().sized(6.0f, 1.2f)
+        vehicle(::WingDroneEntity).sized(6.0f, 1.2f)
     )
 
     @JvmField
