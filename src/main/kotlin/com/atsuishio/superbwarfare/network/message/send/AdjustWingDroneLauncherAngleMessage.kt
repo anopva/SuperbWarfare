@@ -2,6 +2,7 @@ package com.atsuishio.superbwarfare.network.message.send
 
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 import com.atsuishio.superbwarfare.init.ModSounds
+import com.atsuishio.superbwarfare.item.misc.VehicleKeyItem
 import com.atsuishio.superbwarfare.network.PayloadContext
 import com.atsuishio.superbwarfare.network.ServerPacketPayload
 import com.atsuishio.superbwarfare.tools.SoundTool
@@ -15,6 +16,8 @@ data class AdjustWingDroneLauncherAngleMessage(val scroll: Double) : ServerPacke
         val player = sender()
         val launcher = WingDroneLauncherEntity.fromTrace(TraceTool.findLookingEntity(player, 6.0)) ?: return
         if (!launcher.isDeployed()) return
+        // Замок транспорта: закрытую установку можно наводить только с ключом в руке (как Shift + ПКМ через interact() базы)
+        if (launcher.locked && player.mainHandItem.item !is VehicleKeyItem) return
 
         launcher.adjustPitch((0.5 * scroll).toFloat())
 

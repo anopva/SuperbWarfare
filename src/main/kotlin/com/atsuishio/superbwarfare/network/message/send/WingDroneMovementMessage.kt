@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
 import com.atsuishio.superbwarfare.tools.EntityFindUtil
 
 @Serializable
-data class WingDroneMovementMessage(val keys: Short) : ServerPacketPayload() {
+data class WingDroneMovementMessage(val keys: Short, val pitch: Float, val roll: Float) : ServerPacketPayload() {
     override fun PayloadContext.handler() {
         val player = sender()
         val stack = player.mainHandItem
@@ -20,7 +20,7 @@ data class WingDroneMovementMessage(val keys: Short) : ServerPacketPayload() {
         } ?: return
         val tag = candidate.tag ?: return
         if (!tag.getBoolean(WingDroneMonitorItem.LINKED)) return
-        val hasInput = keys != 0.toShort()
+        val hasInput = keys != 0.toShort() || pitch != 0f || roll != 0f
         if (hasInput && (candidate !== stack || !tag.getBoolean(WingDroneMonitorItem.USING))) return
         val id = tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE)
         if (id.isBlank() || id == "none") {
@@ -31,6 +31,6 @@ data class WingDroneMovementMessage(val keys: Short) : ServerPacketPayload() {
             return
         }
         val wingDrone = EntityFindUtil.findEntity(player.level(), id) as? WingDroneEntity ?: return
-        wingDrone.acceptInput(player.stringUUID, keys)
+        wingDrone.acceptInput(player.stringUUID, keys, pitch, roll)
     }
 }
