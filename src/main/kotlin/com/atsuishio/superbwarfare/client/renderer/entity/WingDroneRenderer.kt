@@ -1,5 +1,6 @@
 package com.atsuishio.superbwarfare.client.renderer.entity
 
+import com.atsuishio.superbwarfare.client.WingDroneCameraClient
 import com.atsuishio.superbwarfare.client.WingDroneExhaustClient
 import com.atsuishio.superbwarfare.client.model.entity.WingDroneModel
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
@@ -33,6 +34,28 @@ class WingDroneRenderer(context: EntityRendererProvider.Context) :
         partialTick: Float
     ): RenderType = RenderType.entityCutout(getTextureLocation(animatable))
 
+    /**
+     * Из бортовой камеры (вид оператора от первого лица) корпус-фюзеляж не рисуется: камера стоит вплотную под ним, а он собран
+     * из множества перекрывающихся кубов, и изнутри / при срезе ближней плоскостью видна «пустая» начинка. Подвес, крылья,
+     * двигатель и винт остаются, снаружи (F5, другие игроки) модель рисуется целиком.
+     */
+    private var hideBodyCubes = false
+
+    override fun renderCubesOfBone(
+        poseStack: PoseStack,
+        bone: GeoBone,
+        buffer: VertexConsumer,
+        packedLight: Int,
+        packedOverlay: Int,
+        red: Float,
+        green: Float,
+        blue: Float,
+        alpha: Float
+    ) {
+        if (hideBodyCubes && bone.name == "body") return
+        super.renderCubesOfBone(poseStack, bone, buffer, packedLight, packedOverlay, red, green, blue, alpha)
+    }
+
     override fun render(
         entity: WingDroneEntity,
         entityYaw: Float,
@@ -41,16 +64,27 @@ class WingDroneRenderer(context: EntityRendererProvider.Context) :
         buffer: MultiBufferSource,
         packedLight: Int
     ) {
+        hideBodyCubes = WingDroneCameraClient.isOperatorView(entity)
         poseStack.pushPose()
         // Начало координат сущности (до масштаба и поворотов): от него снимаем положение трубы для дыма
         baseMatrix = Matrix4f(poseStack.last().pose())
         // Increase the complete aircraft model from 5.0 to 6.0 (1.2x).
         // Apply scale before body rotations so the model grows uniformly around its origin.
+        // Модель поворачивается вокруг своего центра (0,9 блока над началом сущности), а не вокруг ног: раньше при крене и тангаже
+        // центр модели уходил в сторону дугой радиусом 0,9, и в третьем лице аппарат «выезжал» с прицела. Сначала поднимаем начало
+        // координат в центр, после поворотов опускаем обратно (в единицах модели: 0,9 / 1,2 = 0,75 блока, как пивот geran).
+        val launch = WingDroneCameraClient.launchOffset(
+            entity.getEntityData().get(WingDroneEntity.FLIGHT_TICKS), partialTicks,
+            Mth.rotLerp(partialTicks, entity.yRotO, entity.yRot), Mth.lerp(partialTicks, entity.xRotO, entity.xRot)
+        )
+        poseStack.translate(launch.x, launch.y, launch.z)
+        poseStack.translate(0.0, WingDroneCameraClient.MODEL_CENTER_Y, 0.0)
         poseStack.scale(MODEL_SCALE, MODEL_SCALE, MODEL_SCALE)
         // Same transform order and signs as DroneRenderer in Superb Warfare 0.8.9.2.
         poseStack.mulPose(Axis.YP.rotationDegrees(-Mth.rotLerp(partialTicks, entity.yRotO, entity.yRot)))
         poseStack.mulPose(Axis.XP.rotationDegrees(Mth.lerp(partialTicks, entity.xRotO, entity.xRot)))
         poseStack.mulPose(Axis.ZP.rotationDegrees(entity.getBank(partialTicks)))
+        poseStack.translate(0.0, -WingDroneCameraClient.MODEL_CENTER_Y / MODEL_SCALE, 0.0)
         super.render(entity, entityYaw, partialTicks, poseStack, buffer, packedLight)
         poseStack.popPose()
     }

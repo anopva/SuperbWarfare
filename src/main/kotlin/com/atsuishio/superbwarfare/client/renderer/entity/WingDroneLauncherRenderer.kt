@@ -1,6 +1,7 @@
 package com.atsuishio.superbwarfare.client.renderer.entity
 
 import com.atsuishio.superbwarfare.Mod.Companion.loc
+import com.atsuishio.superbwarfare.client.WingDroneCameraClient
 import com.atsuishio.superbwarfare.client.WingDroneEngineShake
 import com.atsuishio.superbwarfare.client.WingDroneExhaustClient
 import com.atsuishio.superbwarfare.client.model.entity.WingDroneLauncherModel
@@ -23,6 +24,24 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
     /** Матрица начала координат пусковой в начале отрисовки: от неё снимаем положение трубы аппарата для дыма. */
     private var baseMatrix = Matrix4f()
 
+    /** Рисуется ли сейчас аппарат на рельсе и нужно ли скрыть его фюзеляж (вид из бортовой камеры): см. WingDroneRenderer. */
+    private var hideDroneBody = false
+
+    override fun renderCubesOfBone(
+        poseStack: PoseStack,
+        bone: GeoBone,
+        buffer: VertexConsumer,
+        packedLight: Int,
+        packedOverlay: Int,
+        red: Float,
+        green: Float,
+        blue: Float,
+        alpha: Float
+    ) {
+        if (hideDroneBody && bone.name == "body") return
+        super.renderCubesOfBone(poseStack, bone, buffer, packedLight, packedOverlay, red, green, blue, alpha)
+    }
+
     override fun render(
         entity: WingDroneLauncherEntity,
         entityYaw: Float,
@@ -37,6 +56,16 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         // смотрело в одну сторону мира, а платформа считалась относительно yRot и наводилась зеркально/не туда, куда смотрит игрок.
         // baseMatrix снят до поворота: смещение трубы для дыма считается в мировых осях.
         poseStack.pushPose()
+        // Вибрация от двигателя: амплитуда пропорциональна оборотам, поэтому без скачков при запуске и остановке
+        val power = entity.getPropellerSpeedFraction(partialTick)
+        if (power > 0f) {
+            val t = entity.tickCount + partialTick
+            poseStack.translate(
+                (power * VIBRATION_POS * Mth.sin(t * 2.3f)).toDouble(),
+                (power * VIBRATION_POS * Mth.sin(t * 2.9f + 1.3f)).toDouble(),
+                (power * VIBRATION_POS * Mth.sin(t * 1.9f + 2.1f)).toDouble()
+            )
+        }
         poseStack.mulPose(Axis.YP.rotationDegrees(-Mth.rotLerp(partialTick, entity.yRotO, entity.yRot)))
         super.render(entity, entityYaw, partialTick, poseStack, bufferSource, packedLight)
         poseStack.popPose()
@@ -141,14 +170,17 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
             launcher.emitExhaustFromRender(partialTick)
         }
 
-        val type = RenderType.entityCutoutNoCull(DRONE_TEXTURE)
+        // С отсечением обратных граней (как у летящего аппарата): прежний NoCull показывал модель изнутри
+        val type = RenderType.entityCutout(DRONE_TEXTURE)
         val consumer = bufferSource.getBuffer(type)
+        hideDroneBody = WingDroneCameraClient.isOperatorViewOnRail(launcher)
         for (root in baked.topLevelBones()) {
             renderRecursively(
                 poseStack, launcher, root, type, bufferSource, consumer,
                 true, partialTick, packedLight, packedOverlay, 1f, 1f, 1f, 1f
             )
         }
+        hideDroneBody = false
         poseStack.popPose()
     }
 
@@ -184,6 +216,8 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
 
     companion object {
         private const val RAIL_BONE = "rail"
+        /** Размах вибрации установки на полных оборотах, блоков. */
+        private const val VIBRATION_POS = 0.0035f
         private const val PROPELLER_BONE = "propeller"
         private const val ENGINE_BONE = "engine"
 
