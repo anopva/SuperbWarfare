@@ -8,7 +8,10 @@ import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-/** Starts separate near/far loops only on the client when a Wing Drone enters its render world. */
+/**
+ * Запускает на клиенте дальний цикл двигателя, когда Wing Drone появляется в мире. Ближний цикл запускает база
+ * (VehicleEntity.baseTick -> VehicleSoundInstance.EngineSound), пока WingDroneEntity.engineRunning() истинно.
+ */
 @Mod.EventBusSubscriber(modid = "superbwarfare", bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class WingDroneFlightSoundHandler {
     private WingDroneFlightSoundHandler() {}
@@ -17,8 +20,6 @@ public final class WingDroneFlightSoundHandler {
     public static void onEntityJoin(EntityJoinLevelEvent event) {
         if (!event.getLevel().isClientSide() || !(event.getEntity() instanceof WingDroneEntity wingDrone)) return;
         Minecraft.getInstance().getSoundManager().play(
-                new WingDroneFlightSoundInstance(wingDrone, ModSounds.WING_DRONE_ENGINE_LOOP.get(), false));
-        Minecraft.getInstance().getSoundManager().play(
-                new WingDroneFlightSoundInstance(wingDrone, ModSounds.WING_DRONE_ENGINE_LOOP_FAR.get(), true));
+                new WingDroneFlightSoundInstance(wingDrone, ModSounds.WING_DRONE_ENGINE_LOOP_FAR.get()));
     }
 }
