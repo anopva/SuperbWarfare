@@ -24,8 +24,16 @@ object WingDroneLauncherInfoOverlay : CommonOverlay("wing_drone_launcher_info") 
         registerComponents(PITCH, YAW, DRONE, ENGINE, MONITOR, FUEL)
     }
 
+    /** Пока включён монитор Wing Drone (камера аппарата или направляющая на мониторе), свой HUD пусковой не нужен: всё есть в HUD полёта. */
+    private fun monitorInUse(): Boolean {
+        val player = com.atsuishio.superbwarfare.tools.localPlayer ?: return false
+        val stack = player.mainHandItem
+        if (stack.item !== com.atsuishio.superbwarfare.init.ModItems.WING_DRONE_MONITOR.get()) return false
+        return stack.tag?.getBoolean(com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem.USING) == true
+    }
+
     override fun shouldRender(): Boolean {
-        return super.shouldRender() && WingDroneLauncherEntity.fromTrace(OverlayTraceHandler.playerReachEntity) != null
+        return super.shouldRender() && !monitorInUse() && WingDroneLauncherEntity.fromTrace(OverlayTraceHandler.playerReachEntity) != null
     }
 
     override fun RenderContext.preRender() {
