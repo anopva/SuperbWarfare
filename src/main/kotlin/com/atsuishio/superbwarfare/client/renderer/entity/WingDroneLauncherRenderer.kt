@@ -1,11 +1,14 @@
 package com.atsuishio.superbwarfare.client.renderer.entity
 
 import com.atsuishio.superbwarfare.Mod.Companion.loc
+import com.atsuishio.superbwarfare.client.WingDroneEngineShake
 import com.atsuishio.superbwarfare.client.WingDroneExhaustClient
 import com.atsuishio.superbwarfare.client.model.entity.WingDroneLauncherModel
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexConsumer
+import com.mojang.math.Axis
+import net.minecraft.util.Mth
 import net.minecraft.client.renderer.MultiBufferSource
 import net.minecraft.client.renderer.RenderType
 import net.minecraft.client.renderer.entity.EntityRendererProvider
@@ -29,7 +32,14 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         packedLight: Int
     ) {
         baseMatrix = Matrix4f(poseStack.last().pose())
+        // GeoEntityRenderer не поворачивает модель несвязанной с живыми существами сущности по yRot (поэтому у дронов и миномёта
+        // в Superb Warfare поворот по курсу добавлен вручную: -yaw, у миномёта -yaw + 180). Без него основание всегда
+        // смотрело в одну сторону мира, а платформа считалась относительно yRot и наводилась зеркально/не туда, куда смотрит игрок.
+        // baseMatrix снят до поворота: смещение трубы для дыма считается в мировых осях.
+        poseStack.pushPose()
+        poseStack.mulPose(Axis.YP.rotationDegrees(-Mth.rotLerp(partialTick, entity.yRotO, entity.yRot)))
         super.render(entity, entityYaw, partialTick, poseStack, bufferSource, packedLight)
+        poseStack.popPose()
     }
 
     /**
@@ -78,11 +88,29 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
         val baked = this.geoModel.getBakedModel(DRONE_MODEL) ?: return
         resetPose(baked.topLevelBones())
 
-        // Винт крутится вокруг оси Z кости propeller, пока работает двигатель
+        // Винт крутится вокруг оси Z кости propeller, пока работает двигатель, и выбегает по инерции после остановки;
+        // угол остаётся тем, где винт встал (а не сбрасывается в 0)
+        val propeller = findBone(baked.topLevelBones(), PROPELLER_BONE)
+        propeller?.setRotZ(Math.toRadians(launcher.getPropellerAngle(partialTick).toDouble()).toFloat())
         if (launcher.isEngineRunning()) {
-            findBone(baked.topLevelBones(), PROPELLER_BONE)?.setRotZ(
-                Math.toRadians(launcher.getPropellerAngle(partialTick).toDouble()).toFloat()
+
+            // Двигатель дрожит и сильнее, и неровнее, пока раскручивается (запуск), потом выравнивается по оборотам
+            val spin = launcher.getEngineSpin(partialTick)
+            val rpm = WingDroneLauncherEntity.propellerSpeedFactor(launcher.getRailPower())
+            WingDroneEngineShake.compute(
+                intensity = spin * (0.45f + 0.55f * rpm),
+                rough = 1f - spin,
+                time = launcher.tickCount + partialTick
             )
+            val shake = WingDroneEngineShake.result
+            findBone(baked.topLevelBones(), ENGINE_BONE)?.let {
+                it.setPosX(shake[0]); it.setPosY(shake[1]); it.setPosZ(shake[2])
+                it.setRotX(shake[3]); it.setRotY(shake[4]); it.setRotZ(shake[5])
+            }
+            propeller?.let {
+                it.setPosX(shake[0]); it.setPosY(shake[1]); it.setPosZ(shake[2])
+                it.setRotX(shake[3]); it.setRotY(shake[4])
+            }
         }
 
         // Анимация насаживания: без «пульсаций» и остановок, все фазы монотонные и плавные (smootherstep: нулевая
@@ -157,6 +185,7 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
     companion object {
         private const val RAIL_BONE = "rail"
         private const val PROPELLER_BONE = "propeller"
+        private const val ENGINE_BONE = "engine"
 
         private val DRONE_MODEL = loc("geo/wing_drone.geo.json")
         private val DRONE_TEXTURE = loc("textures/entity/wing_drone.png")
@@ -168,14 +197,15 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
          * По Y: нижние штифты крюков (y 7.7 в модели аппарата) садятся на площадку упоров рельсы (верх на 6.1):
          * DRONE_Y = 6.1 - (12 + 0.6 * (7.7 - 12)) = -3.32.
          * По Z: винт (задний край модели z 38.4) останавливается перед задним упором рельсы (z 16.8):
-         * DRONE_Z = 16.6 - 0.6 * 38.4 = -6.44; крюки (z -4..0 и 10..14) ложатся на упоры, смещённые в геометрии рельсы
-         * (кость drone_mount: z -8.7 и -0.2). Нос аппарата чуть выступает за переднюю кромку рельсы.
+         * DRONE_Z = 0.6 - 0.6 * 38.4 = -22.44; крюки (z -4..0 и 10..14) ложатся на упоры, смещённые в геометрии рельсы
+         * (кость drone_mount: z -24.7 и -16.2; в модели до этапа 102 ось была на 16 пикселей дальше, и значения были -6.4, -8.7 и -0.2).
+         * Нос аппарата чуть выступает за переднюю кромку рельсы.
          * Если аппарат висит над рельсой или врезается в неё, меняйте DRONE_Y; если съехал вдоль рельсы, DRONE_Z.
          * При смене этих чисел меняйте вместе с ними DRONE_REL_Y и DRONE_REL_F в WingDroneLauncherEntity.
          */
         private const val DRONE_X = 0.0
         private const val DRONE_Y = -3.3
-        private const val DRONE_Z = -6.4
+        private const val DRONE_Z = -22.4
 
         private const val DRONE_PIVOT_Y = 12.0
         private const val DRONE_SCALE = 0.6f
