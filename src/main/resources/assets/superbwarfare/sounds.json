@@ -4778,14 +4778,5 @@
         "attenuation_distance": 160
       }
     ]
-  },
-  "wing_drone_explosion": {
-    "sounds": [
-      {
-        "name": "superbwarfare:wing_drone_explosion",
-        "stream": false,
-        "attenuation_distance": 256
-      }
-    ]
   }
 }
