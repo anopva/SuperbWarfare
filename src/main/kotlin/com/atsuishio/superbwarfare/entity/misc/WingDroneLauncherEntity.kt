@@ -10,7 +10,6 @@ import com.atsuishio.superbwarfare.init.ModDamageTypes
 import com.atsuishio.superbwarfare.init.ModItems
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.init.ModTags
-import net.minecraft.core.particles.ParticleTypes
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.nbt.Tag
 import net.minecraft.world.SimpleContainer
@@ -114,6 +113,12 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Установка уже разрушена (повторные удары и взрыв собственного аппарата её не обрабатывают второй раз). */
     private var destroyed = false
 
+    /**
+     * Игровое время, до которого установка не получает урон от взрывов: после взрыва собственного аппарата на рельсе она не должна
+     * разрушаться сама (иначе вместе с аппаратом пропадает и установка, и её предмет не выпадает).
+     */
+    private var selfBlastUntil = 0L
+
     // Клиент: запущены ли циклические звуки приводов
     @JvmField
     var yawSoundPlaying = false
@@ -132,18 +137,16 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.set(AIM_YAW, yRot)
     }
 
-    override fun registerControllers(controllers: AnimatableManager.ControllerRegistrar) {
-        controllers.add(AnimationController<WingDroneLauncherEntity>(this, "main", 0) { state ->
-            // Пока опоры не разложены играем deploy, потом idle. Уже разложенная установка
-            // (после загрузки чанка) сразу в idle, чтобы анимация не проигрывалась заново.
-            state.setAndContinue(if (this.isDeployed()) IDLE else DEPLOY)
+    override fun registerControllers(data: AnimatableManager.ControllerRegistrar) {
+        // Базовая поза. Раскладывание ножек считается в модели по тем же тикам, что и подъём рельсы
+        data.add(AnimationController<WingDroneLauncherEntity>(this, "main", 0) { state ->
+            state.setAndContinue(IDLE)
         })
         // Одноразовая анимация смыкания зацепов при установке аппарата (запускается с сервера)
-        // Пока двигатель работает, установка слегка вибрирует (анимация engine_start, цикл 0,5 с)
-        controllers.add(
-            AnimationController<WingDroneLauncherEntity>(this, "drone", 0) { state ->
-                if (this.isEngineRunning()) state.setAndContinue(ENGINE) else PlayState.STOP
-            }.triggerableAnim("place_drone", PLACE_DRONE)
+        // Вибрация двигателя считается в рендерере: она плавно нарастает и затихает вместе с винтом
+        data.add(
+            AnimationController<WingDroneLauncherEntity>(this, "drone", 0) { PlayState.STOP }
+                .triggerableAnim("place_drone", PLACE_DRONE)
         )
     }
 
@@ -267,6 +270,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Установку нельзя сдвинуть толчком: она стоит на месте, как миномёт на опорной плите. */
     override fun isPushable(): Boolean = false
 
+    /** Взрывы не считают установку целью, пока идёт взрыв её собственного аппарата (см. [selfBlastUntil]). */
+    override fun ignoreExplosion(): Boolean = this.level().gameTime < selfBlastUntil || super.ignoreExplosion()
+
     override fun canCollideWith(other: Entity): Boolean = !this.isRemoved && other.isPushable
 
     fun isDeployed(): Boolean = this.entityData.get(DEPLOY_TICKS) >= DEPLOY_DURATION
@@ -285,8 +291,15 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Сервер: не пытаться взлететь повторно до этого игрового тика (после отказа «путь закрыт» сообщение не должно повторяться при зажатом Ctrl). */
     private var launchRetryTick = 0L
 
+    /** Сервер: двигатель заглох из-за пустого бака; пока не вернули рычаг на 0 или не зарядили бак, заново не заводится. */
+    private var engineDiedNoEnergy = false
+    private var noEnergyHintTick = 0L
+
+    /** Пустой бак аппарата на рельсе (клиент и сервер): топливо включено, а энергии нет. */
+    fun isTankEmpty(): Boolean = hasDrone() && this.entityData.get(DRONE_CAPACITY) > 0 && this.entityData.get(DRONE_ENERGY) <= 0
+
     private fun setRailPower(value: Double) {
-        railPowerExact = value.coerceIn(0.0, 100.0)
+        railPowerExact = value.coerceIn(0.0, if (isTankEmpty()) NO_ENERGY_POWER_CAP else 100.0)
         val shown = railPowerExact.toInt()
         if (shown != this.entityData.get(RAIL_POWER)) this.entityData.set(RAIL_POWER, shown)
     }
@@ -297,7 +310,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      */
     fun acceptRailInput(player: Player, keys: Short) {
         if (!canBeControlledBy(player)) return
-        railThrottleInput = keys.toInt() and (16 or 32)
+        railThrottleInput = keys.toInt() and (16 or 32 or 64)
         railInputTime = this.level().gameTime
     }
 
@@ -346,6 +359,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     private var propAngle = 0f
     private var propAngleO = 0f
     private var propSpeed = 0f
+    private var propSpeedO = 0f
     private var propPowerFactor = propellerSpeedFactor(RAIL_POWER_START)
 
     /**
@@ -355,12 +369,17 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      */
     fun getPropellerAngle(partialTick: Float): Float = Mth.rotLerp(partialTick, propAngleO, propAngle)
 
+    /** Клиент: обороты винта 0..1 с интерполяцией кадров (сила вибрации установки). */
+    fun getPropellerSpeedFraction(partialTick: Float): Float =
+        (Mth.lerp(partialTick, propSpeedO, propSpeed) / PROPELLER_MAX_SPEED.toFloat()).coerceIn(0f, 1f)
+
     /** Крутится ли винт на рельсе (двигатель работает или винт ещё выбегает по инерции после остановки). */
     fun isPropellerSpinning(): Boolean = isEngineRunning() || propSpeed > 0f
 
     /** Клиент, раз в тик: интегрирует скорость винта (раскрутка x множитель мощности). */
     private fun tickPropeller() {
         propAngleO = propAngle
+        propSpeedO = propSpeed
         if (this.entityData.get(ENGINE_TICKS) <= 0) {
             // Двигатель выключен: винт выбегает по инерции и останавливается на том угле, где остановился
             // (раньше угол мгновенно сбрасывался в 0, и лопасти перескакивали)
@@ -369,7 +388,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             propPowerFactor = propellerSpeedFactor(RAIL_POWER_START)
         } else {
             // Обороты винта прямо пропорциональны мощности (чем меньше, тем медленнее); во время раскрутки растут по кривой раскрутки
-            val target = propellerSpeedFactor(getRailPower().coerceAtLeast(RAIL_POWER_START))
+            var target = propellerSpeedFactor(getRailPower().coerceAtLeast(RAIL_POWER_START))
+            // Без энергии винт еле вертится и подёргивается, пока двигатель не заглохнет
+            if (isTankEmpty()) target *= NO_ENERGY_PROP_FACTOR * (0.7f + 0.3f * Mth.sin(propAngle * 0.05f))
             propPowerFactor += (target - propPowerFactor) * PROPELLER_POWER_SMOOTHING
             propSpeed = (PROPELLER_MAX_SPEED * getEngineSpin(0f) * propPowerFactor).toFloat()
         }
@@ -489,14 +510,20 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * (ножки в анимации deploy начинают движение в 0,15 с и ложатся к 0,8 с). После раскладывания смещение равно нулю.
      */
     fun getDeployPitchOffset(partialTick: Float): Float {
-        // На клиенте счётчик синхронизации приходит пакетами с неровными интервалами, и подъём рельсы шёл рывками, расходясь
-        // с анимацией ножек (она идёт по времени кадров). Поэтому клиент считает тики раскладывания сам (см. tickDeployClient).
-        val ticks = if (this.level().isClientSide && deployTicksClient >= 0) deployTicksClient else this.entityData.get(DEPLOY_TICKS)
-        if (ticks >= DEPLOY_DURATION) return 0f
-        val seconds = (ticks + partialTick) / 20f
+        val seconds = getDeploySeconds(partialTick)
+        if (seconds >= DEPLOY_DURATION / 20f) return 0f
         val t = ((seconds - DEPLOY_RISE_START) / (DEPLOY_RISE_END - DEPLOY_RISE_START)).coerceIn(0f, 1f)
         val smooth = t * t * (3f - 2f * t)
         return -BASE_ELEVATION * (1f - smooth)
+    }
+
+    /**
+     * Время раскладывания в секундах: общие часы рельсы и ножек. На клиенте синхронизируемое значение приходит неровно,
+     * поэтому тики считаются локально (см. tickDeployClient).
+     */
+    fun getDeploySeconds(partialTick: Float): Float {
+        val ticks = if (this.level().isClientSide && deployTicksClient >= 0) deployTicksClient else this.entityData.get(DEPLOY_TICKS)
+        return if (ticks >= DEPLOY_DURATION) DEPLOY_DURATION / 20f else (ticks + partialTick) / 20f
     }
 
     /** Полный угол возвышения направляющей относительно земли, для HUD. */
@@ -628,7 +655,84 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * OBB следуют настоящей геометрии: основание по курсу сущности, рельса по курсу платформы и углу подъёма
      * вокруг оси на блок позади центра, сошки под рельсой до земли, аппарат на рельсе по коробкам DRONE_SOLID_BOXES.
      */
-    override fun getOBBs(): MutableList<OBB> = allObbs
+    override fun getOBBs(): MutableList<OBB> = if (supportPass) supportObbs else allObbs
+
+    // Опора под ногами только на ровном основании (одна плоская верхняя грань, как коробка миномёта) и на аппарате (на него
+    // нельзя наступать, см. tickStepOnDrone). Наклонная рельса и сошки в опору не входят: на них игрок ощущал отдельные
+    // подъёмы и ступени. Попадания снарядов, прицел и клик монитором по-прежнему идут по полному списку OBB.
+    private var supportPass = false
+    private val supportObbs = ArrayList<OBB>()
+
+    override fun supportEntities() {
+        supportObbs.clear()
+        supportObbs.add(baseCollisionObb)
+        for (i in launcherCollisionObbs.size until allObbs.size) supportObbs.add(allObbs[i])
+        // Соседние установки (одна поставлена на другую) опора вытесняет вбок: сохраняем их положение и возвращаем по горизонтали.
+        // По вертикали опора остаётся: установка на установке стоит сверху, как на блоке.
+        val others = if (this.level().isClientSide) emptyList() else
+            this.level().getEntitiesOfClass(WingDroneLauncherEntity::class.java, this.boundingBox.inflate(3.0)) { it !== this }
+        val saved = others.map { Vec3(it.x, it.y, it.z) }
+        supportPass = true
+        try {
+            super.supportEntities()
+        } finally {
+            supportPass = false
+        }
+        for ((i, other) in others.withIndex()) {
+            val was = saved[i]
+            if (other.x != was.x || other.z != was.z) {
+                other.setPos(was.x, other.y, was.z)
+                other.deltaMovement = Vec3(0.0, other.deltaMovement.y, 0.0)
+            }
+        }
+    }
+
+    /** Установка не сдвигается ничем: ни толчком других транспортных средств и аппарата, ни опорой, как блок. */
+    override fun push(pX: Double, pY: Double, pZ: Double) {}
+
+    private var anchorSet = false
+    private var anchorX = 0.0
+    private var anchorY = 0.0
+    private var anchorZ = 0.0
+
+    /**
+     * Страховка (сервер): положение установки по горизонтали запоминается, и всё, что всё же сдвинуло её (например, взлетающий
+     * аппарат на рельсе), откатывается в том же тике, а скорость по горизонтали обнуляется. Перенос больше блока (команда /tp)
+     * считается новым положением.
+     */
+    private fun holdPosition() {
+        // Скорость: по горизонтали всегда ноль, вверх тоже ноль (взлететь установка не может), вниз только собственная гравитация
+        val v = this.deltaMovement
+        if (v.x != 0.0 || v.z != 0.0 || v.y > 0.0) this.deltaMovement = Vec3(0.0, minOf(v.y, 0.0), 0.0)
+        if (!anchorSet) {
+            anchorSet = true
+            anchorX = this.x
+            anchorY = this.y
+            anchorZ = this.z
+            return
+        }
+        // Падение вниз (убрали блок под ней) принимаем как новое положение: стоять в воздухе она не должна
+        if (this.y < anchorY - 1.0E-6) anchorY = this.y
+        val dx = this.x - anchorX
+        val dy = this.y - anchorY
+        val dz = this.z - anchorZ
+        val d2 = dx * dx + dz * dz + dy * dy
+        if (d2 < 1.0E-6) return
+        if (d2 > 2.25) {
+            // Перенос больше блока (команда /tp) считается новым положением
+            anchorX = this.x
+            anchorY = this.y
+            anchorZ = this.z
+        } else {
+            // Любой сдвиг (взлетающий аппарат, другой транспорт, толчок, подъём на блок) откатывается целиком, включая высоту
+            this.setPos(anchorX, anchorY, anchorZ)
+        }
+    }
+
+    /** Новое законное положение по высоте (подъём из блока в liftOutOfGround): якорь переезжает вместе с ним. */
+    private fun reanchorY() {
+        anchorY = this.y
+    }
 
     /** Пересчёт OBB по модели (вызывается из [refreshLauncherCollisionBox]). */
     private fun computeModelObbs(): MutableList<OBB> {
@@ -756,6 +860,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Аппарат на рельсе взрывается на месте (сервер): тот же взрыв и звук, что у сбитого аппарата; установка остаётся без аппарата. */
     private fun explodeDroneOnRail() {
         if (!hasDrone()) return
+        // Взрыв собственного аппарата установку не трогает (и взрывная волна, и добивание уже сломанной)
+        selfBlastUntil = this.level().gameTime + SELF_BLAST_GRACE_TICKS
         val pos = railStartPosition(getAimYaw(1f), getElevation(1f))
         // Виновник взрыва (оператор) определяется до отвязки монитора, иначе он уже будет потерян
         val attacker = if (isLinked()) com.atsuishio.superbwarfare.tools.EntityFindUtil.findPlayer(this.level(), getController()) else null
@@ -789,10 +895,12 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (top > this.y + 1.0E-4 && top - this.y <= 1.0) {
             this.setPos(this.x, top, this.z)
             this.deltaMovement = Vec3(this.deltaMovement.x, 0.0, this.deltaMovement.z)
+            reanchorY()
         }
     }
 
     override fun tick() {
+        if (!this.level().isClientSide) holdPosition()
         refreshLauncherCollisionBox()
         super.tick()
 
@@ -800,6 +908,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         // (EngineType Fixed, как у миномёта). Здесь только защита от проваливания в блок и пересчёт коробок.
         if (this.isRemoved) return
         if (!this.level().isClientSide) liftOutOfGround()
+        if (!this.level().isClientSide) holdPosition()
         refreshLauncherCollisionBox()
 
         if (!this.anglesInitialized) {
@@ -1032,8 +1141,18 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val controller = EntityFindUtil.findPlayer(level, getController())
         val active = controller != null && canBeControlledBy(controller)
         if (!active) {
-            // Оператор не в мониторе: мощность остаётся как есть, ввод не принимается
+            // Оператор не в мониторе: ввод не принимается, мощность сама плавно падает до нуля (винт замедляется, звук затихает),
+            // на нуле двигатель глохнет
             railThrottleInput = 0
+            if (railPowerExact > 0.0) {
+                setRailPower(railPowerExact - RAIL_POWER_IDLE_DECAY)
+                if (railPowerExact <= 0.0 && isEngineRunning()) stopEngine(true)
+            }
+            // Без энергии двигатель глохнет и без оператора
+            if (isTankEmpty() && isEngineRunning() && getEngineTicks() >= NO_ENERGY_STALL_TICKS) {
+                engineDiedNoEnergy = true
+                stopEngine(true)
+            }
             return
         }
         if (level.gameTime - railInputTime > 5L) railThrottleInput = 0
@@ -1041,17 +1160,36 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val down = (railThrottleInput and 32) != 0
         if (up != down) setRailPower(railPowerExact + if (up) RAIL_POWER_STEP else -RAIL_POWER_STEP)
 
+        // Пустой бак (нет батареи или она села): мощность не выше 10%, двигатель покашляет и глохнет
+        val noEnergy = isTankEmpty()
+        if (noEnergy) {
+            if (railPowerExact > NO_ENERGY_POWER_CAP) setRailPower(NO_ENERGY_POWER_CAP)
+            if (up && railPowerExact >= NO_ENERGY_POWER_CAP && level.gameTime >= noEnergyHintTick) {
+                noEnergyHintTick = level.gameTime + 60L
+                controller!!.displayClientMessage(
+                    Component.translatable("tips.superbwarfare.wing_drone_launcher.no_energy").withStyle(ChatFormatting.RED), true
+                )
+            }
+        } else {
+            engineDiedNoEnergy = false
+        }
+        if (railPowerExact <= 0.0) engineDiedNoEnergy = false
+
         // Двигатель заводится сам, когда есть мощность, и глохнет на нуле
-        if (railPowerExact > 0.0 && !isEngineRunning()) startEngine()
+        if (railPowerExact > 0.0 && !isEngineRunning() && !engineDiedNoEnergy) startEngine()
         else if (railPowerExact <= 0.0 && isEngineRunning()) stopEngine(true)
+        else if (noEnergy && isEngineRunning() && getEngineTicks() >= NO_ENERGY_STALL_TICKS) {
+            // Без энергии двигатель не держится: звук остановки, винт выбегает по инерции. Завести снова можно, только вернув рычаг на 0
+            engineDiedNoEnergy = true
+            stopEngine(true)
+        }
 
         if (railPowerExact >= TAKEOFF_POWER && getEngineTicks() >= ENGINE_SPINUP_TICKS && getDroneSettle(1f) >= 1f &&
-            level.gameTime >= launchRetryTick
+            level.gameTime >= launchRetryTick && (railThrottleInput and 64) != 0
         ) {
             launchWingDrone(controller!!)
-            // Если взлёт не состоялся (путь закрыт), мощность падает ниже порога и следующая попытка не раньше чем через 2 с
+            // Если взлёт не состоялся (путь закрыт, нет энергии), следующая попытка не раньше чем через 2 с
             if (hasDrone()) {
-                setRailPower(TAKEOFF_POWER - 1.0)
                 launchRetryTick = level.gameTime + 40L
             }
         }
@@ -1066,7 +1204,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     /**
      * Отделяет аппарат от направляющей и создаёт отдельную летающую сущность.
-     * Вызывается автоматически, когда мощность дошла до [TAKEOFF_POWER] (см. tickRailPower).
+     * Вызывается по пробелу, когда мощность не ниже [TAKEOFF_POWER] (см. tickRailPower).
      */
     private fun launchWingDrone(player: Player) {
         if (!hasDrone() || !isEngineRunning()) return
@@ -1100,7 +1238,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val direction = net.minecraft.world.phys.Vec3.directionFromRotation(-elevation, yaw).normalize()
         // Аппарат появляется ровно там, где его рисует рендерер на направляющей, и дальше разгоняется по рельсе
         val startPos = railStartPosition(yaw, elevation)
-        if (!isLaunchPathClear(startPos, direction, WingDroneEntity.runDistance(getRailPower()))) {
+        if (!isLaunchPathClear(startPos, direction)) {
             player.displayClientMessage(
                 Component.translatable("tips.superbwarfare.wing_drone_launcher.launch_blocked")
                     .withStyle(ChatFormatting.RED), true
@@ -1128,7 +1266,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.set(CONTROLLER, NO_CONTROLLER)
         setRailPower(0.0)
         stopEngine(false)
-        level.playSound(null, x, y, z, ModSounds.WING_DRONE_LAUNCHER_LAUNCH.get(), SoundSource.NEUTRAL, 1.4f, 1f)
+        // Звук старта (WING_DRONE_LAUNCHER_LAUNCH) убран: слишком мультяшный, пищит
     }
 
     /**
@@ -1157,14 +1295,32 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         )
     }
 
-    /** Свободен ли путь (сама установка не мешает, иначе её твёрдый корпус блокировал бы собственный запуск): вдоль рельсы и ещё [LAUNCH_CLEARANCE] блоков после неё нет блоков на пути корпуса аппарата. Сущности (оператор, части самой пусковой) не учитываются. */
-    private fun isLaunchPathClear(start: net.minecraft.world.phys.Vec3, direction: net.minecraft.world.phys.Vec3, runDistance: Double): Boolean {
-        val dims = ModEntities.WING_DRONE.get().dimensions
-        val steps = kotlin.math.ceil(runDistance + LAUNCH_CLEARANCE).toInt()
-        for (i in 0..steps) {
-            val p = start.add(direction.scale(i.toDouble()))
-            // Только блоки (как и в полёте аппарата): игрок-оператор и другие сущности рядом с рельсой запуск не блокируют
-            if (!WingDroneEntity.isVolumeFreeOfBlocks(this.level(), this, dims.makeBoundingBox(p.x, p.y, p.z))) return false
+    /**
+     * Свободен ли путь запуска: коридор длиной [LAUNCH_LENGTH_BLOCKS] блока (4) от точки старта вдоль рельсы и шириной в три блока:
+     * центральный плюс [LAUNCH_SIDE_BLOCKS] (1) блок слева и 1 справа. Высота ячейки равна высоте хитбокса аппарата.
+     * Проверяются только блоки (листва по конфигу не мешает); сущности (оператор, части самой пусковой) не учитываются,
+     * иначе твёрдый корпус пусковой блокировал бы собственный запуск. Длина разбега по мощности больше не проверяется.
+     */
+    private fun isLaunchPathClear(start: net.minecraft.world.phys.Vec3, direction: net.minecraft.world.phys.Vec3): Boolean {
+        val height = ModEntities.WING_DRONE.get().dimensions.height.toDouble()
+        // Горизонтальный вектор «вправо» от направления разбега (при почти вертикальном стволе берём его от курса платформы)
+        var side = net.minecraft.world.phys.Vec3(-direction.z, 0.0, direction.x)
+        if (side.lengthSqr() < 1.0e-6) {
+            val aim = Math.toRadians(getAimYaw(1f).toDouble())
+            side = net.minecraft.world.phys.Vec3(kotlin.math.cos(aim), 0.0, kotlin.math.sin(aim))
+        }
+        side = side.normalize()
+        val half = LAUNCH_CELL_HALF
+        for (i in 0 until LAUNCH_LENGTH_BLOCKS) {
+            val center = start.add(direction.scale(i + 0.5))
+            for (k in -LAUNCH_SIDE_BLOCKS..LAUNCH_SIDE_BLOCKS) {
+                val p = center.add(side.scale(k.toDouble()))
+                val box = net.minecraft.world.phys.AABB(
+                    p.x - half, p.y, p.z - half,
+                    p.x + half, p.y + height, p.z + half
+                )
+                if (!WingDroneEntity.isVolumeFreeOfBlocks(this.level(), this, box)) return false
+            }
         }
         return true
     }
@@ -1389,6 +1545,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * Удары об землю и стены (общая логика столкновений транспорта: урон, отскок, звук) установке не нужны, как и раньше.
      */
     override fun move(movementType: MoverType, movement: Vec3) {
+        // Поршни, шалкеры и любые внешние перемещения установку не двигают, как миномёт; своё движение (гравитация) идёт как SELF
+        if (movementType != MoverType.SELF) return
         this.boundingBox = this.getDimensions(this.pose).makeBoundingBox(this.x, this.y, this.z)
         this.collisionCoolDown = 2
         super.move(movementType, movement)
@@ -1405,6 +1563,13 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     override fun crushEntities() {}
+
+    /**
+     * Установка неподвижна. Без этого взлетающий аппарат, пересекаясь с ней на рельсе, толкал её вбок:
+     * общая логика транспорта (preventStacking, supportEntities) добавляет скорость через pushNew, и move() сдвигает сущность.
+     */
+    override fun pushNew(pX: Double, pY: Double, pZ: Double) {}
+    override fun preventStacking() {}
 
     /**
      * Удар (ЛКМ) ломом по пусковой разбирает её так же, как Shift + ПКМ ломом
@@ -1439,23 +1604,23 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             return true
         }
         if (isInvulnerableTo(source)) return false
+        if (this.level().gameTime < selfBlastUntil &&
+            (source.`is`(ModDamageTypes.CUSTOM_EXPLOSION) || source.`is`(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION))
+        ) return false
         // Удар об землю при падении (общая логика столкновений транспорта) установку не ломает, как и раньше
         if (source.`is`(ModDamageTypes.VEHICLE_STRIKE)) return false
         if (amount <= 0f) return false
         // Урон считает общая система транспорта: иммунитеты (VEHICLE_IMMUNE), защита от своих, модификаторы урона,
         // индикатор попадания и вычитание здоровья. Когда здоровье кончается, VehicleEntity.baseTick() вызывает destroy().
+        // Без своих звуков и частиц при ударах: как у миномёта, только общий индикатор попадания базы
         val before = this.health
         super.hurt(source, amount)
-        if (this.health < before && this.health > 0f) {
-            this.level().playSound(null, this.x, this.y, this.z, SoundEvents.ANVIL_LAND, SoundSource.NEUTRAL, 0.4f, 1.8f)
-            (this.level() as? ServerLevel)?.sendParticles(ParticleTypes.CRIT, this.x, this.y + 0.5, this.z, 6, 0.4, 0.2, 0.4, 0.15)
-        }
         return this.health < before
     }
 
     /**
      * Здоровье кончилось (например, сломали руками): установка разрушена, как миномёт. Вызывается общей системой транспорта
-     * (VehicleEntity.baseTick, один раз), поэтому остова и обломков нет. Предмет установки выпадает целым (с задержкой подбора).
+     * (VehicleEntity.baseTick, один раз), поэтому остова и обломков нет. Сначала звук взрыва, затем предмет установки выпадает целым (с задержкой подбора), как у миномёта.
      * Аппарат на направляющей при этом взрывается, как любой сбитый аппарат; взрыв происходит до выпадения предмета, чтобы
      * не уничтожить его. Бережно разобрать установку (аппарат возвращается предметом) можно только ломом.
      */
@@ -1465,9 +1630,16 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (isLinked()) unlinkMonitor()
         if (isEngineRunning()) stopEngine(false)
         if (hasDrone()) explodeDroneOnRail()
-        this.level().playSound(null, this.x, this.y, this.z, SoundEvents.ANVIL_BREAK, SoundSource.NEUTRAL, 1f, 0.8f)
-        (this.level() as? ServerLevel)?.sendParticles(ParticleTypes.LARGE_SMOKE, this.x, this.y + 0.5, this.z, 20, 0.5, 0.3, 0.5, 0.05)
-        this.spawnAtLocation(ItemStack(ModItems.WING_DRONE_LAUNCHER_DEPLOYER.get()), 0.5f)
+        // Как у миномёта (MortarEntity.destroy): сначала звук взрыва (без урона и разрушений), затем предмет выпадает над установкой
+        val level = this.level()
+        if (level is ServerLevel) {
+            level.explode(null, this.x, this.y, this.z, 0f, net.minecraft.world.level.Level.ExplosionInteraction.NONE)
+            val drop = net.minecraft.world.entity.item.ItemEntity(
+                level, this.x, this.y + 1.0, this.z, ItemStack(ModItems.WING_DRONE_LAUNCHER_DEPLOYER.get())
+            )
+            drop.setPickUpDelay(10)
+            level.addFreshEntity(drop)
+        }
         this.discard()
     }
 
@@ -1515,6 +1687,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         /** Минимальная полувысота OBB тонкого крыла для клика/прицела, пиксели рельсы. */
         private const val DRONE_OBB_MIN_HALF_HEIGHT_PX = 1.6
 
+        /** Сколько тиков после взрыва своего аппарата установка не получает урон от взрывов. */
+        private const val SELF_BLAST_GRACE_TICKS = 40L
+
         /** Допуск по высоте, при котором считаем, что существо стоит на аппарате, блоков. */
         private const val STEP_ON_TOLERANCE = 0.06
 
@@ -1550,7 +1725,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         private const val PLACEMENT_MARGIN = 0.02
 
         /** Сколько блоков после конца рельсы путь должен быть свободен для взлёта. */
-        private const val LAUNCH_CLEARANCE = 3.0
+        /** Коридор запуска (3 в ширину = хитбокс аппарата 3,0, 4 в длину = модель 2,6 + рельса 1 + запас): длина (блоков), блоков свободно с каждой стороны от центральной линии и половина ширины ячейки проверки (чуть больше 0,5: ячейки перекрываются на диагонали). */
+        private const val LAUNCH_LENGTH_BLOCKS = 4
+        private const val LAUNCH_SIDE_BLOCKS = 1
+        private const val LAUNCH_CELL_HALF = 0.55
 
         /** 1,6 с анимации deploy плюс запас, чтобы не обрезать последние кадры. */
         const val DEPLOY_DURATION = 36
@@ -1660,6 +1838,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         fun propellerSpeedFactor(powerPercent: Int): Float =
             PROPELLER_MIN_FACTOR + (1f - PROPELLER_MIN_FACTOR) * powerPercent.coerceIn(0, 100) / 100f
 
+        /** Без энергии: потолок мощности на рельсе (%), через сколько тиков работы двигатель глохнет, множитель скорости винта. */
+        private const val NO_ENERGY_POWER_CAP = 10.0
+        private const val NO_ENERGY_STALL_TICKS = 50
+        private const val NO_ENERGY_PROP_FACTOR = 0.6f
+
         /** Мощность по умолчанию на направляющей. */
         const val RAIL_POWER_START = 0
 
@@ -1668,6 +1851,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         /** Изменение мощности за тик при зажатой клавише (0 -> 40 за 3,3 секунды, как раскрутка винта). */
         private const val RAIL_POWER_STEP = 0.6
+
+        /** Падение мощности за тик, пока оператор вышел из монитора: 0,5 %/тик, то есть с 40% до нуля за 4 с (со 100% за 10 с). */
+        private const val RAIL_POWER_IDLE_DECAY = 0.5
 
         @JvmField
         val CONTROLLER: EntityDataAccessor<String> =
@@ -1695,14 +1881,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         /** Верхняя граница счётчика, чтобы он не рос бесконечно. */
         private const val ENGINE_TICKS_CAP = 1_000_000
 
-        private val ENGINE: RawAnimation = RawAnimation.begin().thenLoop("animation.wing_drone_launcher.engine_start")
-
         private val PLACE_DRONE: RawAnimation = RawAnimation.begin().thenPlay("animation.wing_drone_launcher.place_drone")
 
         private val IDLE: RawAnimation = RawAnimation.begin().thenLoop("animation.wing_drone_launcher.idle")
 
-        private val DEPLOY: RawAnimation = RawAnimation.begin()
-            .thenPlay("animation.wing_drone_launcher.deploy")
-            .thenLoop("animation.wing_drone_launcher.idle")
+
     }
 }
