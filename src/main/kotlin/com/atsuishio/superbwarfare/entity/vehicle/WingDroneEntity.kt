@@ -1,20 +1,27 @@
 package com.atsuishio.superbwarfare.entity.vehicle
 
 import com.atsuishio.superbwarfare.tools.VectorTool.calculateY
+import kotlin.math.asin
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
+import com.atsuishio.superbwarfare.client.WingDroneEngineSoundClient
 import com.atsuishio.superbwarfare.client.WingDroneExhaustClient
+import com.atsuishio.superbwarfare.entity.vehicle.base.GeoVehicleEntity
+import net.minecraft.tags.FluidTags
+import net.minecraft.world.item.ItemStack
 import com.atsuishio.superbwarfare.client.WingDroneFlybyClient
 import com.atsuishio.superbwarfare.client.WingDroneStallClient
 import com.atsuishio.superbwarfare.config.server.WingDroneConfig
 import com.atsuishio.superbwarfare.init.ModItems
+import com.atsuishio.superbwarfare.init.ModEntities
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
 import com.atsuishio.superbwarfare.tools.EntityFindUtil
 import com.atsuishio.superbwarfare.tools.SoundTool
 import com.atsuishio.superbwarfare.tools.CustomExplosion
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
-import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherPart
 import com.atsuishio.superbwarfare.init.ModTags
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
@@ -24,9 +31,16 @@ import net.minecraft.world.phys.shapes.CollisionContext
 import net.minecraft.world.phys.shapes.Shapes
 import net.minecraft.world.phys.shapes.VoxelShape
 import net.minecraft.core.particles.ParticleTypes
+import net.minecraft.client.CameraType
+import net.minecraft.client.Minecraft
 import net.minecraft.nbt.CompoundTag
-import net.minecraft.network.protocol.Packet
-import net.minecraft.network.protocol.game.ClientGamePacketListener
+import net.minecraft.world.entity.player.Player
+import net.minecraft.world.phys.Vec2
+import net.minecraftforge.api.distmarker.Dist
+import net.minecraftforge.api.distmarker.OnlyIn
+import com.atsuishio.superbwarfare.client.WingDroneCameraClient
+import net.minecraft.nbt.Tag
+import net.minecraft.sounds.SoundEvent
 import net.minecraft.network.syncher.EntityDataAccessor
 import net.minecraft.network.syncher.EntityDataSerializers
 import net.minecraft.network.syncher.SynchedEntityData
@@ -47,20 +61,17 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.phys.Vec3
 import net.minecraftforge.event.ForgeEventFactory
-import net.minecraftforge.network.NetworkHooks
-import software.bernie.geckolib.animatable.GeoEntity
-import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache
 import software.bernie.geckolib.core.animation.AnimatableManager
 import software.bernie.geckolib.core.animation.AnimationController
 import software.bernie.geckolib.core.animation.RawAnimation
-import software.bernie.geckolib.util.GeckoLibUtil
 import java.util.Optional
 import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Отдельная игровая сущность аппарата. Не наследуется от DroneEntity:
- * механика FPV и его монитор остаются независимыми.
+ * Отдельная игровая сущность аппарата. Наследуется от [GeoVehicleEntity], как FPV [DroneEntity], но не от него самого:
+ * механика FPV и его монитор остаются независимыми. Полёт ([travel]) свой; здоровье, урон, сохранение, синхронизация курса и звук
+ * двигателя идут через базу.
  *
  * Фазы полёта (всё моделируется только на сервере, клиент получает позицию пакетами):
  *  1. Разбег: равноускоренное движение по линии направляющей за [RUN_TICKS] тиков до скорости полёта на выбранной мощности,
@@ -70,16 +81,12 @@ import kotlin.math.max
  *
  * Полёт здесь аркадный и предназначен только для игрового мира Minecraft.
  */
-class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Entity(type, level), GeoEntity {
-    private val cache: AnimatableInstanceCache = GeckoLibUtil.createInstanceCache(this)
-
+class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : GeoVehicleEntity(type, level) {
     private var propellerAngle = 0f
     private var previousPropellerAngle = 0f
     /** Крен для рендера: на сервере равен [roll], клиент плавно догоняет значение сервера. */
     private var bank = 0f
     private var previousBank = 0f
-    /** Клиент: курс/тангаж уже синхронизированы с сервером (первый тик и телепорт привязываются без сглаживания). */
-    private var rotationSynced = false
     /** Положение рулей: -1..1, плавно следует за вводом. yaw: +1 поворот влево, pitch: +1 нос вверх. */
     private var yawSurface = 0f
     private var previousYawSurface = 0f
@@ -94,17 +101,32 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
 
     /** Сглаженная мощность винта (клиент и сервер). */
     private var propellerPower = 1f
+    private var propellerPowerInitialized = false
+
+    /** Неровность работы двигателя 0..1 для дрожания модели: плавно следует за состоянием (запуск, остановка, повреждение). */
+    private var engineRough = 0f
+
+    /**
+     * Громкость двигателя 0..1 (клиент и сервер считают одинаково из ENGINE_STATE и SIGNAL_STATE): падает при потере связи
+     * и остановке двигателя, нарастает при запуске. По ней база решает, играть ли звук ([engineRunning]), и берёт громкость
+     * ([getEngineSoundVolume]).
+     */
+    private var engineFade = 1f
 
     // Состояние модели полёта A-10 (VehicleEngineUtils.aircraftEngine), только сервер. Скорости внутри формул хранятся в
     // «единицах самолёта»; в мире аппарат движется на SPEED_SCALE от них (см. tickFlight).
     /** Тяга: -0,1..1 (предел 100%). Со старта продолжает положение рычага пусковой (0,4..1). */
-    private var power = 1.0
+    private var throttle = 1.0
+    /** Энергия (топливо) уже выставлена: при запуске, из сохранения или первым тиком (только сервер). */
+    private var energyInitialized = false
     /** Крен корпуса, градусы (плюс = правый крен), как VehicleEntity.roll у самолёта. */
-    private var roll = 0f
-    private var deltaRot = 0f
-    private var holdTick = 0
-    private var liftOffset = 0.0
-    private var destroyRot = 0f
+    private var bodyRoll = 0f
+    private var rollDelta = 0f
+    /** Оси виртуального джойстика от мыши оператора, -1..1 (плюс: нос вниз / крен вправо). */
+    private var stickPitch = 0f
+    private var stickRoll = 0f
+    private var liftBias = 0.0
+    private var crashSpin = 0f
     /** Положение закрылков (градусы), как flap*Rot у самолёта: только они задают подъёмную силу от рулей. */
     private var flap1L = 0f
     private var flap1R = 0f
@@ -117,7 +139,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     /** Клиент: предыдущее состояние двигателя, чтобы заметить смену и сыграть звук. */
     private var lastEngineState = 0
     private var controllerId: String = "none"
-    private var steeringInput: Short = 0
     private var lastInputTime = 0L
 
     // Клиент: состояние звука пролёта (см. WingDroneFlybyClient)
@@ -130,13 +151,33 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     // Связь с оператором (только сервер): сколько тиков подряд монитора нет, был ли он вообще, потеряна ли связь насовсем.
     private var noSignalTicks = 0
     private var everConnected = false
+
+    /** Оператор хотя бы раз смотрел через камеру этого аппарата, и сколько тиков он уже вне режима монитора. */
+    private var everViewed = false
+    private var monitorOffTicks = 0
     private var signalLost = false
+
+    /** Глубина аэродинамического срыва: 0 нет, 1 полный (только сервер, на HUD и звук пока не передаётся). */
+    private var stallDepthValue = 0.0
+    /** Модель aero_lift: текущий угол атаки, градусы (NaN = взять из положения носа), и идёт ли выход из срыва. */
+    private var wingAoa = Double.NaN
+    private var stallRecovery = false
+    fun getStallDepth(): Double = stallDepthValue
+
+    /** Глубина срыва для клиента (HUD, зуммер, тряска камеры), проценты 0..100. */
+    fun getStallPercent(): Int = entityData.get(STALL_STATE)
+
+    /** Приборы модели aero_lift для клиента: близость срыва, скорость срыва (м/с, 0 = нет данных) и перегрузка. */
+    fun isStallNear(): Boolean = entityData.get(STALL_NEAR)
+    fun getStallSpeed(): Double = entityData.get(STALL_SPEED_DMS) / 10.0
+    fun getLoadFactor(): Double = entityData.get(LOAD_TENTHS) / 10.0
     private var signalLostTicks = 0
 
-    // Здоровье (только сервер): у FPV 5, у этого аппарата по умолчанию 10, см. WingDroneConfig.MAX_HEALTH.
-    // Значение хранится как «полученный урон», чтобы смена max_health в конфиге не лечила и не убивала аппарат.
-    private var damageTaken = 0f
+    // Взрыв уже произошёл: повторный и любой урон после него игнорируются. Здоровье хранит база (MaxHealth в wing_drone.json).
     private var detonated = false
+
+    /** Истина, пока идёт свой полёт: только тогда принимается move(SELF), см. [move]. */
+    private var flightMove = false
 
     // Фаза разбега: railTicks == runTicks означает, что разбег закончен (или аппарат появился без пусковой).
     private var runTicks = RUN_TICKS
@@ -154,38 +195,46 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     }
 
     override fun defineSynchedData() {
+        super.defineSynchedData()
         entityData.define(FLIGHT_TICKS, 0)
         entityData.define(SIGNAL_STATE, 0)
+        entityData.define(DAMAGE_STATE, 0)
         entityData.define(CONTROL_RANGE, 0)
         entityData.define(STEERING, 0)
         entityData.define(TURN_RATE, 0f)
         entityData.define(BANK, 0f)
         entityData.define(ENGINE_STATE, 0)
         entityData.define(ENGINE_POWER, 0)
+        entityData.define(STALL_STATE, 0)
+        entityData.define(STALL_NEAR, false)
+        entityData.define(STALL_SPEED_DMS, 0)
+        entityData.define(LOAD_TENTHS, 0)
         entityData.define(CAMERA_YAW, 0f)
         entityData.define(CAMERA_PITCH, 0f)
         entityData.define(LAUNCH_POS, Optional.empty())
-        entityData.define(BODY_YAW, 0f)
-        entityData.define(BODY_PITCH, 0f)
     }
 
     override fun addAdditionalSaveData(tag: CompoundTag) {
+        // База сохраняет здоровье (Health), Override/SkinId, последнего атаковавшего и остальные свои данные, как у FPV
+        super.addAdditionalSaveData(tag)
         tag.putInt("FlightTicks", flightTicks)
-        tag.putDouble("Power", power)
-        tag.putFloat("Roll", roll)
-        tag.putFloat("DestroyRot", destroyRot)
-        tag.putDouble("LiftOffset", liftOffset)
+        // Ключ Power занят базой (float, звук двигателя), поэтому тяга хранится под своим именем
+        tag.putDouble("WingThrottle", throttle)
+        tag.putFloat("Roll", bodyRoll)
+        tag.putFloat("DestroyRot", crashSpin)
+        tag.putDouble("LiftOffset", liftBias)
         tag.putFloat("PropellerAngle", propellerAngle)
         tag.putString("Controller", controllerId)
         tag.putInt("NoSignalTicks", noSignalTicks)
         tag.putBoolean("EverConnected", everConnected)
+        tag.putBoolean("EverViewed", everViewed)
+        tag.putInt("MonitorOffTicks", monitorOffTicks)
         tag.putBoolean("SignalLost", signalLost)
         entityData.get(LAUNCH_POS).ifPresent {
             tag.putDouble("LaunchX", it.x.toDouble())
             tag.putDouble("LaunchY", it.y.toDouble())
             tag.putDouble("LaunchZ", it.z.toDouble())
         }
-        tag.putFloat("DamageTaken", damageTaken)
         tag.putInt("RailTicks", railTicks)
         tag.putInt("RunTicks", runTicks)
         tag.putDouble("RunAccel", runAccel)
@@ -195,19 +244,31 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         tag.putDouble("RailStartZ", railStart.z)
         tag.putFloat("RailYaw", railYaw)
         tag.putFloat("RailElevation", railElevation)
+        if (!wingAoa.isNaN()) tag.putDouble("WingAoa", wingAoa)
+        tag.putBoolean("StallRecovery", stallRecovery)
     }
 
     override fun readAdditionalSaveData(tag: CompoundTag) {
+        super.readAdditionalSaveData(tag) // здоровье и прочее базовое
         if (tag.contains("FlightTicks")) flightTicks = tag.getInt("FlightTicks")
-        if (tag.contains("Power")) power = tag.getDouble("Power").coerceIn(-0.1, 3.0)
-        if (tag.contains("Roll")) roll = Mth.wrapDegrees(tag.getFloat("Roll"))
-        if (tag.contains("DestroyRot")) destroyRot = tag.getFloat("DestroyRot").coerceAtLeast(0f)
-        if (tag.contains("LiftOffset")) liftOffset = tag.getDouble("LiftOffset")
+        if (tag.contains("WingThrottle")) {
+            throttle = tag.getDouble("WingThrottle").coerceIn(-0.1, 3.0)
+        } else if (tag.contains("Power", Tag.TAG_DOUBLE.toInt())) {
+            // Сохранение до этапа 106: тяга лежала под ключом Power как double (база пишет туда float)
+            throttle = tag.getDouble("Power").coerceIn(-0.1, 3.0)
+        }
+        // Энергию читает база (ключ Energy); если она там была, второй раз бак не наполняем
+        if (tag.contains("Energy")) energyInitialized = true
+        if (tag.contains("Roll")) bodyRoll = Mth.wrapDegrees(tag.getFloat("Roll"))
+        if (tag.contains("DestroyRot")) crashSpin = tag.getFloat("DestroyRot").coerceAtLeast(0f)
+        if (tag.contains("LiftOffset")) liftBias = tag.getDouble("LiftOffset")
         if (tag.contains("PropellerAngle")) propellerAngle = tag.getFloat("PropellerAngle")
-        bank = roll
+        bank = bodyRoll
         if (tag.contains("Controller")) controllerId = tag.getString("Controller")
         noSignalTicks = tag.getInt("NoSignalTicks")
         everConnected = tag.getBoolean("EverConnected")
+        everViewed = tag.getBoolean("EverViewed")
+        monitorOffTicks = tag.getInt("MonitorOffTicks")
         signalLost = tag.getBoolean("SignalLost")
         if (tag.contains("LaunchX")) {
             entityData.set(
@@ -215,7 +276,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
                 Optional.of(BlockPos.containing(tag.getDouble("LaunchX"), tag.getDouble("LaunchY"), tag.getDouble("LaunchZ")))
             )
         }
-        if (tag.contains("DamageTaken")) damageTaken = tag.getFloat("DamageTaken").coerceAtLeast(0f)
+        if (!tag.contains("Health") && tag.contains("DamageTaken")) {
+            // Сохранение до этапа 105: там хранился полученный урон (Health читает база)
+            health = getMaxHealth() - tag.getFloat("DamageTaken")
+        }
         if (tag.contains("RailTicks")) railTicks = tag.getInt("RailTicks")
         if (tag.contains("RunTicks")) runTicks = tag.getInt("RunTicks").coerceAtLeast(1)
         if (tag.contains("RunAccel")) runAccel = tag.getDouble("RunAccel")
@@ -225,20 +289,25 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         }
         if (tag.contains("RailYaw")) railYaw = tag.getFloat("RailYaw")
         if (tag.contains("RailElevation")) railElevation = tag.getFloat("RailElevation")
+        if (tag.contains("WingAoa")) wingAoa = tag.getDouble("WingAoa")
+        stallRecovery = tag.getBoolean("StallRecovery")
         previousPropellerAngle = propellerAngle
         previousBank = bank
         lastInputTime = level().gameTime
         yRot = Mth.wrapDegrees(yRot)
-        entityData.set(BODY_YAW, yRot)
-        entityData.set(BODY_PITCH, xRot)
+        serverYaw = yRot
+        serverPitch = xRot
         // Клиентские анимации (взлёт, падение) читают синхронизируемые поля, а не серверные счётчики
         entityData.set(FLIGHT_TICKS, flightTicks)
         if (signalLost) entityData.set(SIGNAL_STATE, -1)
     }
 
-    override fun tick() {
-        super.tick()
-        if (level().isClientSide) applyPendingPosition()
+    /**
+     * Как у FPV и A-10: свой код идёт после super.baseTick(). База вызывает из него travel(), считает синхронизацию клиента
+     * и решает, играть ли звук двигателя, поэтому engineFade, рули и дым обновляются уже после её шага в этом же тике.
+     */
+    override fun baseTick() {
+        super.baseTick()
         previousPropellerAngle = propellerAngle
         previousBank = bank
         previousYawSurface = yawSurface
@@ -252,22 +321,26 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
             // Работающий двигатель: чем меньше мощность (рычаг), тем медленнее винт; на рельсе та же шкала, что на пусковой
             else -> WingDroneLauncherEntity.propellerSpeedFactor(entityData.get(ENGINE_POWER))
         }
-        propellerPower += (enginePower - propellerPower) * 0.15f
+        if (!propellerPowerInitialized) {
+            // Первый тик: берём целевую мощность сразу (раньше стартовало с 1 и сбрасывалось к целевой, скорость винта прыгала при отрыве от рельсы)
+            propellerPower = enginePower
+            propellerPowerInitialized = true
+        } else {
+            propellerPower += (enginePower - propellerPower) * 0.15f
+        }
+        val roughTarget = when {
+            isCrashing() || entityData.get(ENGINE_STATE) == ENGINE_STALLED -> 1f
+            entityData.get(ENGINE_STATE) == ENGINE_RESTARTING -> 0.9f
+            isEngineDamaged() -> 0.7f
+            else -> 0f
+        }
+        engineRough += (roughTarget - engineRough) * 0.1f
         propellerAngle = (propellerAngle + PROPELLER_STEP * propellerPower) % 360f
 
-        // Физика только на сервере: клиент не симулирует полёт, иначе он расходится с сервером.
-        if (!level().isClientSide) {
-            if (railTicks < runTicks) tickRail() else tickFlight()
-            if (isRemoved) return
-            // Точный курс и тангаж для клиентов. Пакет движения квантует углы до 360/256 = 1,4 градуса,
-            // из-за чего бортовая камера и модель вращались ступеньками на плавных поворотах.
-            entityData.set(BODY_YAW, yRot)
-            entityData.set(BODY_PITCH, xRot)
-        } else {
-            // Клиент: углы берём из точных синхронизируемых полей. yRotO/xRotO уже сохранены до tick(),
-            // поэтому рендер и камера интерполируют между двумя точными значениями.
-            smoothClientRotation()
-        }
+        // Физика идёт на сервере в travel() (его вызывает super.baseTick()).
+        // Клиент: позицию и углы сглаживает база (handleClientSync) внутри super.baseTick().
+        if (isRemoved) return
+        updateEngineFade()
         updateBank()
         updateControlSurfaces()
         if (level().isClientSide) {
@@ -278,7 +351,191 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
                 lastEngineState = engineState
             }
             if (isCrashing()) spawnCrashSmoke() else spawnExhaustSmoke(engineState)
+            if (isEngineDamaged()) spawnDamagedEngineSmoke()
         }
+    }
+
+    /**
+     * Вызывается из baseTick базы. Вместо двигателей техники мода здесь свой полёт: только на сервере,
+     * клиент не симулирует, иначе он расходится с сервером.
+     */
+    override fun travel() {
+        if (level().isClientSide || isRemoved) return
+        flightMove = true
+        try {
+            if (railTicks < runTicks) tickRail() else tickFlight()
+        } finally {
+            flightMove = false
+        }
+        if (isRemoved) return
+        // Точный курс и тангаж для клиентов: пакет движения квантует углы до 360/256 = 1,4 градуса, из-за чего бортовая камера и
+        // модель вращались бы ступеньками. Базовые serverYaw/serverPitch синхронизируются точно, а клиент сглаживает их сам
+        // (VehicleEntity.handleClientSync, как у FPV).
+        serverYaw = yRot
+        serverPitch = xRot
+        updateEnginePitchPower()
+    }
+
+    /**
+     * База после travel() сама добавляет гравитацию (в wing_drone.json она 0) и вызывает move(SELF): этот второй вызов
+     * отбрасывается. collisionCoolDown отключает урон и отскок базы при ударе: столкновение обрабатывает tickFlight.
+     */
+    override fun move(movementType: MoverType, movement: Vec3) {
+        if (movementType == MoverType.SELF && !flightMove) return
+        collisionCoolDown = 2
+        super.move(movementType, movement)
+    }
+
+    // Поведение базы, которое этому аппарату не нужно
+    override fun causeFallDamage(l: Float, d: Float, source: DamageSource): Boolean = false
+    override fun shouldSendHitSounds(): Boolean = false
+    override fun canCrushEntities(): Boolean = false
+    override fun collideBlocks() {}
+    override fun preventStacking() {}
+    override fun moveOnDragonTeeth() {}
+    override fun maxRepairCoolDown(): Int = -1 // без самолечения, как у FPV
+    override fun generateWreckageLoot() {}
+    override fun getPickResult(): ItemStack? = null
+
+    // Звук двигателя: ближний цикл играет сама база (VehicleSoundInstance.EngineSound), пока engineRunning() истинно.
+    // Дальний цикл остаётся своим (WingDroneFlightSoundInstance): у базы одного звука на технику.
+    override fun getEngineSound(): SoundEvent? = ModSounds.WING_DRONE_ENGINE_LOOP.get()
+
+    /** Двигатель «работает» (для базы), пока звук не затих полностью: плавное затухание при остановке и потере связи. */
+    override fun engineRunning(): Boolean = !isRemoved && engineFade > ENGINE_FADE_MIN
+
+    /**
+     * Громкость ближнего цикла (только клиент). База умножает её на свой разгон 0..3 (VehicleSoundInstance.tick), поэтому
+     * значение делится на 3: в установившемся режиме получается ровно [WingDroneEngineSoundClient.nearVolume].
+     */
+    override fun getEngineSoundVolume(): Float =
+        if (level().isClientSide) WingDroneEngineSoundClient.nearVolume(this) / 3f else 0f
+
+    /**
+     * Направление камеры оператора [yaw, pitch] с учётом мыши (клиент). Курс и тангаж корпуса интерполируются по partialTicks,
+     * крен на картинку не влияет (подвес стабилизирован).
+     */
+    @OnlyIn(Dist.CLIENT)
+    private fun cameraView(partialTicks: Float): FloatArray =
+        WingDroneCameraClient.composeView(Mth.rotLerp(partialTicks, yRotO, yRot), Mth.lerp(partialTicks, xRotO, xRot))
+
+    /**
+     * Камера оператора, как у FPV (DroneEntity.getCameraRotation): CameraMixin вызывает её, когда в руке включённый
+     * подключённый монитор. Первое лицо и заднее третье смотрят по взгляду подвеса, переднее третье смотрит назад на модель.
+     * Движение мыши в углы камеры переводит WingDroneCameraClient.applyMouse (его зовёт миксин перед этим вызовом).
+     */
+    @OnlyIn(Dist.CLIENT)
+    override fun getCameraRotation(partialTicks: Float, player: Player, zoom: Boolean, isFirstPerson: Boolean): Vec2? {
+        val view = cameraView(partialTicks)
+        // Тряска камеры при срыве потока: размах растёт с глубиной срыва (до 1.2 градуса по курсу и 2 по тангажу)
+        val stall = entityData.get(STALL_STATE) / 100f
+        if (stall > 0f) {
+            val t = tickCount + partialTicks
+            view[0] += stall * 1.2f * Mth.sin(t * 2.7f)
+            view[1] += stall * 2.0f * Mth.sin(t * 3.1f + 1.0f)
+        }
+        return if (Minecraft.getInstance().options.cameraType == CameraType.THIRD_PERSON_FRONT) {
+            Vec2(view[0] + 180f, -view[1])
+        } else {
+            Vec2(view[0], view[1])
+        }
+    }
+
+    /**
+     * Положение камеры оператора (клиент): от первого лица в объективе подвеса под носом модели, от третьего за самолётом
+     * или перед ним. Позиция интерполируется по partialTicks (сущность двигается раз в тик) и сглаживается только для
+     * картинки оператора: физика и хитбокс не меняются. Повторный вызов в том же кадре безопасен: сглаживание отдаёт уже посчитанную позицию.
+     */
+    @OnlyIn(Dist.CLIENT)
+    override fun getCameraPosition(partialTicks: Float, player: Player, zoom: Boolean, isFirstPerson: Boolean): Vec3? {
+        var cx = x
+        var cy = y
+        var cz = z
+        val dx = cx - xo
+        val dy = cy - yo
+        val dz = cz - zo
+        // Телепорт или первый кадр после появления: старая позиция недостоверна, не интерполируем
+        if (dx * dx + dy * dy + dz * dz < 64.0) {
+            cx = Mth.lerp(partialTicks.toDouble(), xo, cx)
+            cy = Mth.lerp(partialTicks.toDouble(), yo, cy)
+            cz = Mth.lerp(partialTicks.toDouble(), zo, cz)
+        }
+        val smoothed = WingDroneCameraClient.smoothCameraPosition(this, Vec3(cx, cy, cz))
+        val view = cameraView(partialTicks)
+        val forward = Vec3.directionFromRotation(view[1], view[0])
+        return when (Minecraft.getInstance().options.cameraType) {
+            // Бортовая камера стоит в объективе подвеса под носом модели и поворачивается вместе с ним
+            CameraType.FIRST_PERSON -> WingDroneCameraClient.onboardCameraPosition(
+                smoothed.x, smoothed.y, smoothed.z,
+                Mth.rotLerp(partialTicks, yRotO, yRot), Mth.lerp(partialTicks, xRotO, xRot),
+                getBank(partialTicks), view[0], view[1]
+            )
+            // Передний внешний ракурс: камера перед носом и смотрит назад на модель
+            // Дистанция меняется Alt + колесо (WingDroneCameraClient.thirdPersonDistance), камера не заходит в блоки (clipCamera)
+            CameraType.THIRD_PERSON_FRONT -> {
+                val d = WingDroneCameraClient.thirdPersonDistance()
+                WingDroneCameraClient.clipCamera(
+                    Vec3(smoothed.x, smoothed.y + 0.35, smoothed.z),
+                    Vec3(smoothed.x + forward.x * d, smoothed.y + 1.1 + forward.y * d, smoothed.z + forward.z * d)
+                )
+            }
+            // Задний внешний ракурс: камера позади самолёта, модель остаётся видимой
+            else -> {
+                val d = WingDroneCameraClient.thirdPersonDistance()
+                WingDroneCameraClient.clipCamera(
+                    Vec3(smoothed.x, smoothed.y + 0.35, smoothed.z),
+                    Vec3(smoothed.x - forward.x * d, smoothed.y + 1.1 - forward.y * d, smoothed.z - forward.z * d)
+                )
+            }
+        }
+    }
+
+    /** Громкость двигателя 0..1: 1 работает, 0 заглох или связи нет (клиент и сервер). */
+    fun getEngineFade(): Float = engineFade
+
+    private fun updateEngineFade() {
+        engineFade = when {
+            // Без связи двигатель глохнет за секунду
+            isCrashing() -> max(0f, engineFade - ENGINE_FADE_CRASH_STEP)
+            // Случайная остановка: цикл быстро затихает и снова нарастает, когда двигатель схватил
+            entityData.get(ENGINE_STATE) != ENGINE_RUNNING -> max(0f, engineFade - ENGINE_FADE_STALL_STEP)
+            else -> min(1f, engineFade + ENGINE_FADE_RISE_STEP)
+        }
+    }
+
+    /**
+     * Сервер: высота тона звука двигателя. База берёт тон из своего power (VehicleSoundInstance.EngineSound.getPitch):
+     * 0,6 + 0,4*power до 1, дальше равен power. Тут power ведёт себя как «обороты»: на ходу тон растёт со скоростью
+     * (0,8..1,15, как у прежнего собственного звука), при остановке двигателя уходит вниз, при перезапуске поднимается.
+     * Сам по себе power ничего другого у аппарата не делает: полёт использует throttle.
+     */
+    private fun updateEnginePitchPower() {
+        val speedPitch = Mth.clamp(0.82f + deltaMovement.length().toFloat() * 0.28f, 0.8f, 1.15f)
+        val running = if (speedPitch <= 1f) (speedPitch - 0.6f) / 0.4f else speedPitch
+        val target = when (entityData.get(ENGINE_STATE)) {
+            ENGINE_STALLED -> 0f
+            ENGINE_RESTARTING -> 0.5f
+            else -> running
+        }
+        power += (target - power) * 0.2f
+    }
+
+    /** Есть ли в коробке аппарата жидкость. Флаги isInWater/isInLava база обновляет не каждый тик, поэтому проверка своя. */
+    private fun touchesFluid(): Boolean {
+        val box = boundingBox.deflate(0.001)
+        val pos = BlockPos.MutableBlockPos()
+        for (bx in Mth.floor(box.minX) until Mth.ceil(box.maxX)) {
+            for (by in Mth.floor(box.minY) until Mth.ceil(box.maxY)) {
+                for (bz in Mth.floor(box.minZ) until Mth.ceil(box.maxZ)) {
+                    pos.set(bx, by, bz)
+                    val fluid = level().getFluidState(pos)
+                    if ((fluid.`is`(FluidTags.WATER) || fluid.`is`(FluidTags.LAVA)) &&
+                        by + fluid.getHeight(level(), pos) >= box.minY
+                    ) return true
+                }
+            }
+        }
+        return false
     }
 
     /**
@@ -288,7 +545,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     private fun upVector(): Vec3 {
         val y = yRot * Mth.DEG_TO_RAD
         val p = xRot * Mth.DEG_TO_RAD
-        val r = roll * Mth.DEG_TO_RAD
+        val r = bodyRoll * Mth.DEG_TO_RAD
         val sr = Mth.sin(r).toDouble(); val cr = Mth.cos(r).toDouble()
         val sp = Mth.sin(p).toDouble(); val cp = Mth.cos(p).toDouble()
         val sy = Mth.sin(y).toDouble(); val cy = Mth.cos(y).toDouble()
@@ -371,6 +628,19 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         )
     }
 
+    /** Густой чёрный дым и искры из повреждённого двигателя (как onEngine1Damaged у A-10, только клиент). */
+    private fun spawnDamagedEngineSmoke() {
+        val random = level().random
+        val pos = position().add(getForwardVector().scale(-0.35))
+        level().addParticle(
+            ParticleTypes.LARGE_SMOKE,
+            pos.x + (random.nextDouble() - 0.5) * 0.2, pos.y + 0.05, pos.z + (random.nextDouble() - 0.5) * 0.2,
+            0.0, 0.02, 0.0
+        )
+        if (tickCount % 5 == 0) level().addParticle(ParticleTypes.FLAME, pos.x, pos.y, pos.z, 0.0, 0.0, 0.0)
+        if (tickCount % 9 == 0) level().addParticle(ParticleTypes.CAMPFIRE_COSY_SMOKE, pos.x, pos.y, pos.z, 0.0, 0.03, 0.0)
+    }
+
     /** Дымный след у падающего аппарата (только клиент). */
     private fun spawnCrashSmoke() {
         if (tickCount % 2 != 0) return
@@ -392,17 +662,18 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
      * к обычному полёту и начинается набор высоты. Чем ниже мощность, тем медленнее и короче разбег.
      */
     private fun tickRail() {
+        keepChunkTicking()
         if (railStart == Vec3.ZERO && railTicks == 0) railStart = position()
         railTicks++
         val t = railTicks.toDouble()
         // Мощность на разбеге: та, с которой аппарат взлетел (рычаг переходит в полёт без сброса)
-        entityData.set(ENGINE_POWER, (power * 100.0).toInt().coerceIn(0, 100))
+        entityData.set(ENGINE_POWER, (throttle * 100.0).toInt().coerceIn(0, 100))
         val direction = Vec3.directionFromRotation(-railElevation, railYaw).normalize()
         val distance = 0.5 * runAccel * t * t
         val pos = railStart.add(direction.scale(distance))
         setPos(pos.x, pos.y, pos.z)
         deltaMovement = direction.scale(runAccel * t)
-        roll = 0f
+        bodyRoll = 0f
         entityData.set(TURN_RATE, 0f)
         yRot = railYaw
         xRot = -railElevation
@@ -419,6 +690,32 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     }
 
     /**
+     * Топливо = энергия техники мода, как у A-10 (VehicleEngineUtils.aircraftEngine): MaxEnergy берётся из wing_drone.json,
+     * за тик списывается (EnergyCostRate * |тяга|) через consumeEnergy. Когда энергии не хватает на тик, срабатывает та же
+     * ветка, что у A-10: рычаг не работает, тяга затухает (power *= 0.996), горизонтальная скорость *= 0.998 (см. tickFlight).
+     * Двигатель при этом переходит в ENGINE_STALLED: HUD, звук остановки, затухание цикла и дым уже реагируют на это состояние.
+     * MaxEnergy = 0 в json отключает топливо. Возвращает true, если энергии нет.
+     */
+    private fun burnFuel(): Boolean {
+        if (!hasEnergyStorage()) return false
+        if (!energyInitialized) {
+            // Аппарат, который не прошёл prepareForLaunch и не нёс сохранённой энергии (старое сохранение, команда summon): полный бак
+            energyInitialized = true
+            energy = maxEnergy
+        }
+        val cost = (WingDroneConfig.ENERGY_COST_RATE.get() * abs(throttle)).toInt()
+        val empty = energy <= cost || energy <= 0
+        if (!empty) consumeEnergy(cost)
+        val state = if (empty) ENGINE_STALLED else ENGINE_RUNNING
+        if (entityData.get(ENGINE_STATE) != state) entityData.set(ENGINE_STATE, state)
+        return empty
+    }
+
+    /** Остаток энергии в процентах для HUD (клиент и сервер); -1, если у аппарата нет энергии в json (топливо отключено). */
+    fun getEnergyPercent(): Int =
+        if (!hasEnergyStorage()) -1 else (energy.toLong() * 100L / maxEnergy.toLong()).toInt().coerceIn(0, 100)
+
+    /**
      * Полёт по модели A-10: VehicleEngineUtils.aircraftEngine перенесён сюда с теми же формулами и порядком операций
      * (сопротивление, выравнивание по носу, тяга, подъёмная сила, рыскание и тангаж от мыши, крен от A/D, «флюгер»,
      * автовыравнивание, гравитация 0,06). Шасси, экипаж, энергия и земля не нужны: удар о землю взрывает аппарат.
@@ -429,65 +726,104 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     private fun tickFlight() {
         keepChunkTicking()
         updateSignal()
+        val fuelEmpty = burnFuel()
+        val damageState = updateDamageState()
+        val shotUp = damageState >= 2
 
         // Нет свежих команд с монитора (вышел, умер, сменил слот): сбрасываем ввод, чтобы он не залипал.
-        if ((steeringInput != 0.toShort() || mouseX != 0f || mouseY != 0f) &&
+        if ((hasKeyInput() || stickPitch != 0f || stickRoll != 0f || mouseX != 0f || mouseY != 0f) &&
             level().gameTime - lastInputTime > INPUT_TIMEOUT_TICKS
         ) {
-            steeringInput = 0
+            processInput(0)
+            stickPitch = 0f
+            stickRoll = 0f
             mouseX = 0f
             mouseY = 0f
         }
-        if (signalLost) {
-            steeringInput = 0
+        if (signalLost || shotUp) {
+            processInput(0)
+            stickPitch = 0f
+            stickRoll = 0f
             mouseX = 0f
             mouseY = 0f
         }
-        val keys = steeringInput.toInt()
-        val rollLeft = (keys and 0b1) != 0
-        val rollRight = (keys and 0b10) != 0
-        val pitchUpKey = (keys and 0b100) != 0
-        val pitchDownKey = (keys and 0b1000) != 0
-        val powerUpKey = (keys and 0b10000) != 0
-        val powerDownKey = (keys and 0b100000) != 0
+        // Клавиши оператора лежат в базовых полях VehicleEntity (processInput): A/D - крен, W/S - тангаж, Space/Ctrl - мощность.
+        val rollLeft = leftInputDown
+        val rollRight = rightInputDown
+        val pitchUpKey = forwardInputDown
+        val pitchDownKey = backInputDown
+        val powerUpKey = upInputDown
+        val powerDownKey = downInputDown
 
         val scale = SPEED_SCALE
         var vel = deltaMovement.scale(1.0 / scale)
+        // Аэродинамика от угла атаки. Без связи и у подбитого аппарата остаётся прежняя ветка падения ниже.
+        if (!signalLost && !shotUp && WingDroneConfig.AERO_LIFT.get()) {
+            applyFlightStep(tickAero(vel, fuelEmpty, damageState))
+            return
+        }
+        // Прежняя модель и падение: приборов перегрузки и скорости срыва нет
+        entityData.set(STALL_SPEED_DMS, 0)
+        entityData.set(STALL_NEAR, false)
         val speedSqr = vel.lengthSqr()
         val speed = sqrt(speedSqr)
         val view0 = getForwardVector()
         val dotView = vel.dot(view0)
         val normalizedDot = if (speed > 1.0e-6) dotView / speed else 0.0
-        val drag = (0.96 - 0.0017 * RESISTANCE * speedSqr - 0.00001 * (1.0 - abs(normalizedDot))).coerceIn(0.01, 0.99)
+        // Индуктивное сопротивление в вираже: перегрузка n = 1/cos(крен), сопротивление от подъёмной силы растёт как n^2,
+        // поэтому в крутом вираже аппарат теряет скорость. Без управления (потеря связи, подбит) не действует.
+        val inducedDrag = if (signalLost || shotUp) 0.0 else {
+            val k = WingDroneConfig.INDUCED_DRAG.get()
+            if (k <= 0.0) 0.0 else {
+                val absRoll = abs(bodyRoll)
+                val effBank = (if (absRoll <= 90f) absRoll else 180f - absRoll).coerceAtMost(INDUCED_DRAG_MAX_BANK)
+                val n = 1.0 / cos(Math.toRadians(effBank.toDouble()))
+                k * (n * n - 1.0)
+            }
+        }
+        val dragFull = (0.96 - 0.0017 * RESISTANCE * speedSqr - 0.00001 * (1.0 - abs(normalizedDot)) - inducedDrag).coerceIn(0.01, 0.99)
+        // Планирование без тяги: чем ближе рычаг к нулю, тем сильнее режим планера (1.0 на нулевой тяге, плавно до 0 на GLIDE_FULL_THROTTLE).
+        // Потери скорости за тик уменьшаются (но не ниже GLIDE_LOSS_MIN: так аппарат никогда не набирает энергию из ничего),
+        // подъёмная сила растёт (см. glideLift ниже). Итог: качество планирования около 7:1 вместо 1:1 (реальное малое крыло: 8-10:1).
+        val unpowered = if (signalLost || shotUp || !WingDroneConfig.GLIDE_ASSIST.get()) 0.0
+        else (1.0 - throttle / GLIDE_FULL_THROTTLE).coerceIn(0.0, 1.0)
+        val drag = if (unpowered > 0.0) {
+            val loss = 1.0 - dragFull
+            val relieved = max(loss * GLIDE_DRAG_K, GLIDE_LOSS_MIN)
+            if (relieved < loss) 1.0 - (loss + (relieved - loss) * unpowered) else dragFull
+        } else dragFull
         vel = vel.add(view0.scale((if (dotView > 0) 0.04 else -0.04) * dotView))
         vel = vel.scale(drag)
 
         val powerAdd = POWER_INCREMENT
         val powerReduce = POWER_DECREMENT
-        if (!signalLost) {
-            if (powerUpKey) power = (power + 0.006 * powerAdd).coerceIn(-0.1, MAX_POWER)
-            if (powerDownKey) power = max(power - 0.006 * powerReduce, 0.025)
-            if (rollRight) {
-                holdTick++
-                deltaRot -= 0.05f * min(holdTick, 12)
-            } else if (rollLeft) {
-                holdTick++
-                deltaRot += 0.05f * min(holdTick, 12)
-            } else {
-                holdTick = 0
-            }
-
-            // Мыши у оператора нет (она двигает только камеру): клавиши дают «виртуальную мышь» тех же осей, что у A-10.
-            // W - нос вверх, S - нос вниз (ось Y, вверх отрицательная), A/D - крен (deltaRot) и небольшой руль курса (ось X).
-            val pitchCmd = (if (pitchDownKey) 1f else 0f) - (if (pitchUpKey) 1f else 0f)
-            val yawCmd = (if (rollRight) 1f else 0f) - (if (rollLeft) 1f else 0f)
+        if (!signalLost && !shotUp) {
+            // Без топлива рычаг мощности не работает (как у A-10 без энергии)
+            if (powerUpKey && !fuelEmpty) throttle = (throttle + 0.006 * powerAdd).coerceIn(-0.1, MAX_POWER)
+            if (powerDownKey && !fuelEmpty) throttle = max(throttle - 0.006 * powerReduce, 0.025)
+            // Мышь и клавиши складываются в общий джойстик: S/W и мышь вверх/вниз - тангаж, A/D и мышь влево/вправо - крен.
+            val pitchCmd = ((if (pitchDownKey) 1f else 0f) - (if (pitchUpKey) 1f else 0f) + stickPitch).coerceIn(-1f, 1f)
+            val rollCmd = ((if (rollRight) 1f else 0f) - (if (rollLeft) 1f else 0f) + stickRoll).coerceIn(-1f, 1f)
+            // Скорость крена выходит на заданную за 1-2 тика, без долгого разгона
+            rollDelta = Mth.lerp(ROLL_RESPONSE, rollDelta, -rollCmd * ROLL_RATE)
             mouseY = Mth.lerp(KEY_RESPONSE, mouseY, pitchCmd * KEY_PITCH_STICK)
-            mouseX = Mth.lerp(KEY_RESPONSE, mouseX, yawCmd * KEY_YAW_STICK)
+            mouseX = Mth.lerp(KEY_RESPONSE, mouseX, rollCmd * KEY_YAW_STICK)
 
-            val rotSpeed = 0.3f + 3.2f * abs(calculateY(roll))
-            val addY = (max(0.24f * speed.toFloat(), 0f) * mouseX).coerceIn(-rotSpeed, rotSpeed)
+            // Реальный вираж: скорость разворота w = g*tan(bank)/V, то есть падает с ростом скорости (радиус R = V/w растёт как V^2).
+            // turnScale = TURN_REF_SPEED / V: 1.0 на крейсерской скорости (около 60% тяги), больше на малой скорости, меньше на большой.
+            // Границы 0.6..1.6 не дают нулевой или бесконечной скорости разворота. Выключается в конфиге (realistic_turn_rate).
+            // Координированный вираж (coordinated_turn): курс меняется только от крена (см. ниже), клавиши и мышь рыскание не дают.
+            val coordinated = WingDroneConfig.COORDINATED_TURN.get()
+            val realisticTurn = WingDroneConfig.REALISTIC_TURN_RATE.get()
+            val turnScale = if (realisticTurn)
+                (TURN_REF_SPEED / max(speed, 1.0)).toFloat().coerceIn(TURN_SCALE_MIN, TURN_SCALE_MAX)
+            else 1f
+            val rotSpeed = (0.3f + 3.2f * abs(calculateY(bodyRoll))) * turnScale
+            // Усиление рыскания: раньше 0.24 * V (растёт со скоростью), теперь 0.24 * V_ref * turnScale (падает со скоростью)
+            val yawGain = if (realisticTurn) 0.24f * TURN_REF_SPEED.toFloat() * turnScale else 0.24f * speed.toFloat()
+            val addY = if (coordinated) 0f else (max(yawGain, 0f) * mouseX).coerceIn(-rotSpeed, rotSpeed)
             val addX = ((dotView - 0.24).coerceIn(0.1, 0.2).toFloat() * mouseY).coerceIn(-3.5f, 3.5f)
-            val addZ = deltaRot - (if (abs(roll) > 60) 0f else 0.02f * (60 - abs(roll)) / 60) * mouseX * dotView.toFloat()
+            val addZ = rollDelta - (if (abs(bodyRoll) > 60) 0f else 0.02f * (60 - abs(bodyRoll)) / 60) * mouseX * dotView.toFloat()
             yRot += YAW_SPEED * addY
             xRot += PITCH_SPEED * addX
             if (tickCount > 5) {
@@ -502,64 +838,137 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
                     xRot += 0.01f * diffX
                 }
             }
-            roll -= ROLL_SPEED * addZ
+            bodyRoll -= ROLL_SPEED * addZ
             // Автовыравнивание крена и притяжение носа к горизонту при малом тангаже
             val xSpeed = 1 - ((abs(xRot) - 60) / 90).coerceIn(0f, 1f)
-            val zSpeed = (abs(roll) / 90).coerceIn(0f, 1f)
-            if (roll > 0) roll -= min(zSpeed, roll) else if (roll < 0) roll += min(zSpeed, -roll)
-            roll *= xSpeed
+            val zSpeed = (abs(bodyRoll) / 90).coerceIn(0f, 1f)
+            if (bodyRoll > 0) bodyRoll -= min(zSpeed, bodyRoll) else if (bodyRoll < 0) bodyRoll += min(zSpeed, -bodyRoll)
+            bodyRoll *= xSpeed
             if (abs(xRot) < 20 && abs(mouseY) < 0.001) {
                 xRot += 0.2f * vel.y.toFloat()
                 xRot *= 0.98f
             }
 
-            val flapX = (1 - abs(roll) / 90) * (mouseY * 3).coerceIn(-15f, 15f) -
-                    calculateY(roll) * (mouseX * 3).coerceIn(-15f, 15f)
+            val flapX = (1 - abs(bodyRoll) / 90) * (mouseY * 3).coerceIn(-15f, 15f) -
+                    calculateY(bodyRoll) * (mouseX * 3).coerceIn(-15f, 15f)
             flap1L = (-flapX - 15 * addZ).coerceIn(-15f, 15f)
             flap1R = (-flapX + 15 * addZ).coerceIn(-15f, 15f)
             flap1L2 = flap1L
             flap1R2 = flap1R
         } else {
-            // Связи нет: ветка «подбит» самолёта (управление выключено, нос вниз, кувырок, падение)
-            power = max(power - 0.0003, 0.02)
-            destroyRot += 0.1f
-            xRot += (90 - xRot) * 0.001f * destroyRot
-            roll -= destroyRot
+            // Связи нет или аппарат подбит: ветка «подбит» самолёта (управление выключено, нос вниз, кувырок, падение)
+            throttle = max(throttle - 0.0003, 0.02)
+            crashSpin += 0.1f
+            xRot += (90 - xRot) * 0.001f * crashSpin
+            bodyRoll -= crashSpin
             vel = vel.add(0.0, -0.03, 0.0)
-            vel = vel.add(0.0, -destroyRot * 0.005, 0.0)
+            vel = vel.add(0.0, -crashSpin * 0.005, 0.0)
         }
-        deltaRot *= 0.9f
+        if (fuelEmpty) {
+            // Как у A-10 без энергии (power *= 0.996, горизонтальная скорость *= 0.998): тяга сходит на нет, аппарат планирует
+            throttle *= 0.996
+            vel = vel.multiply(0.998, 1.0, 0.998)
+        }
+        if (damageState == 1) {
+            // Повреждённый двигатель, как у A-10 (mainEngineDamaged: power *= 0.96): тяга сходит на нет, рычаг её лишь частично держит
+            throttle = max(throttle * WingDroneConfig.DAMAGED_ENGINE_THRUST_DECAY.get(), 0.0)
+        }
+        rollDelta *= 0.9f
         // Жёсткий предел мощности: не выше 100% (1.0) ни при каких настройках
-        power = power.coerceIn(-0.1, MAX_POWER)
+        throttle = throttle.coerceIn(-0.1, MAX_POWER)
+
+        // Координированный вираж: w = g * tg(крен) / V по реальному крену корпуса. Нос и горизонтальная скорость поворачиваются
+        // на один и тот же угол (без скольжения), модуль скорости не меняется. Записано как n * sin(крен), где n = 1/|cos(крен)|
+        // с пределом MAX_LOAD_FACTOR: до предела это ровно tg(крен), у 90 градусов и в перевёрнутом полёте нет разрыва и смены стороны.
+        // Без связи, у подбитого аппарата и при coordinated_turn = false не действует.
+        val coordinatedTurn = !signalLost && !shotUp && WingDroneConfig.COORDINATED_TURN.get()
+        var loadFactor = 1.0
+        if (coordinatedTurn) {
+            val bankRad = Math.toRadians(bodyRoll.toDouble())
+            loadFactor = 1.0 / max(abs(cos(bankRad)), 1.0 / MAX_LOAD_FACTOR)
+            // V - скорость в мире, м/с (1 блок = 1 м): игрок видит именно этот радиус виража при любом world_speed_scale
+            val worldSpeed = max(vel.length() * scale * TICKS_PER_SECOND, MIN_TURN_SPEED)
+            // У вертикали курс не определён: разворот плавно гаснет от 60 до 90 градусов тангажа
+            val pitchFade = ((90.0 - abs(Mth.wrapDegrees(xRot))) / 30.0).coerceIn(0.0, 1.0)
+            // В срыве (глубина с прошлого тика) крыло не даёт полной подъёмной силы, и вираж слабее
+            val liftLeft = 1.0 - (1.0 - STALL_LIFT_MIN) * stallDepthValue
+            val turn = GRAVITY_MS2 * loadFactor * sin(bankRad) / worldSpeed / TICKS_PER_SECOND * pitchFade * liftLeft
+            yRot += Math.toDegrees(turn).toFloat()
+            // Рыскание Minecraft: при росте yRot вектор (x, z) поворачивается от +Z к -X
+            val c = cos(turn)
+            val s = sin(turn)
+            vel = Vec3(vel.x * c - vel.z * s, vel.y, vel.x * s + vel.z * c)
+        }
 
         val flapAngle = ((flap1L + flap1R + flap1L2 + flap1R2) / 50).toDouble()
-        if (xRot > 0 && vel.y > 0) liftOffset -= 0.0005 else liftOffset *= 0.95
+        if (xRot > 0 && vel.y > 0) liftBias -= 0.0005 else liftBias *= 0.95
         val up = upVector()
         val velLen = vel.length()
+        // Аэродинамический срыв: срыв потока зависит от угла атаки, а не от скорости (критический около 15-20 градусов).
+        // Угол атаки = угол между носом и вектором скорости в плоскости корпуса (плюс = нос выше потока).
+        // За критическим углом подъёмная сила падает до STALL_LIFT_MIN, нос опускается, на крыло кладёт, растёт сопротивление.
+        // Вектор скорости при этом уходит вниз, угол атаки сам уменьшается, и аппарат выходит из срыва (как при отдаче ручки).
+        var stallDepth = 0.0
+        val stallAngle = WingDroneConfig.STALL_ANGLE.get()
+        if (stallAngle > 0.0 && !signalLost && !shotUp && flightTicks > STALL_ARM_TICKS && velLen > STALL_MIN_SPEED) {
+            val aoa = Math.toDegrees(asin((-vel.dot(up) / velLen).coerceIn(-1.0, 1.0)))
+            stallDepth = ((abs(aoa) - stallAngle) / STALL_RANGE).coerceIn(0.0, 1.0)
+            if (stallDepth > 0.0) {
+                val aoaSign = if (aoa > 0.0) 1f else -1f
+                xRot += aoaSign * STALL_NOSE_DROP * stallDepth.toFloat()
+                // Срыв одного крыла: уже накренённый аппарат заваливается ещё сильнее
+                if (abs(bodyRoll) > 1f) bodyRoll += (if (bodyRoll > 0f) 1f else -1f) * STALL_WING_DROP * stallDepth.toFloat()
+            }
+        }
+        stallDepthValue = stallDepth
+        // Для HUD, зуммера и тряски камеры оператора: процент 0..100 с шагом 5 (меньше трафика, чем каждый тик)
+        val stallPercent = (Math.round(stallDepth * 20.0) * 5).toInt()
+        if (entityData.get(STALL_STATE) != stallPercent) entityData.set(STALL_STATE, stallPercent)
+        val stallLift = 1.0 - (1.0 - STALL_LIFT_MIN) * stallDepth
+        // Подъёмная сила реального крыла L = 1/2 * rho * V^2 * S * Cl растёт с квадратом скорости. Здесь speed заменяется на
+        // speed * (speed / LIFT_REF_SPEED): на опорной скорости (крейсер, около 60% тяги) подъёмная сила прежняя, на малой скорости
+        // она падает быстрее (аппарат проседает, срыв наступает раньше), на большой растёт быстрее (набор высоты на полной тяге).
+        // Усиление подъёмной силы планера работает на малой скорости и сходит на нет к GLIDE_BOOST_FADE_END: иначе сброс газа
+        // на большой скорости давал бы огромную горку (в симуляции 125 блоков вместо 55).
+        val glideSpeedGate = ((GLIDE_BOOST_FADE_END - speed) / GLIDE_BOOST_FADE_WIDTH).coerceIn(0.0, 1.0)
+        val glideLift = 1.0 + (GLIDE_LIFT_BOOST - 1.0) * unpowered * glideSpeedGate
+        val liftSpeed = (if (WingDroneConfig.QUADRATIC_LIFT.get()) speed * (speed / LIFT_REF_SPEED) else speed) * glideLift
         if (velLen > 1.0e-6) {
+            // В координированном вираже боковая часть подъёмной силы уже учтена поворотом скорости и здесь убирается,
+            // а остальная увеличивается в n раз (аппарат сам добирает перегрузку и держит высоту)
+            val liftDirection = if (coordinatedTurn) {
+                val yawRad = Math.toRadians(yRot.toDouble())
+                val right = Vec3(-cos(yawRad), 0.0, -sin(yawRad))
+                up.subtract(right.scale(up.dot(right))).scale(loadFactor)
+            } else up
             vel = vel.add(
-                up.scale(
-                    (1 - abs(vel.scale(1.0 / velLen).dot(up))) * speed * (0.008 + liftOffset) * LIFT_SPEED *
+                liftDirection.scale(
+                    (1 - abs(vel.scale(1.0 / velLen).dot(up))) * liftSpeed * (0.008 + liftBias) * LIFT_SPEED * stallLift *
                             (flapAngle + (4 - 0.25 * abs(dotView)).coerceIn(1.0, 4.0))
                 )
             )
+            if (stallDepth > 0.0) vel = vel.scale(1.0 - STALL_DRAG * stallDepth)
         }
         val view = getForwardVector()
-        vel = vel.add(view.scale(0.047 * power * SPEED_RATE))
+        vel = vel.add(view.scale(0.047 * throttle * SPEED_RATE))
         val vd = 0.05 * vel.dot(up.scale(-1.0))
         if (tickCount > 10 && vd > 0.05 && abs(xRot) < 25) vel = vel.add(view.scale(vd))
 
-        // Гравитация модели A-10 (в самолёте она идёт после двигателя) и перевод в мировые блоки за тик
-        vel = vel.add(0.0, -AIRCRAFT_GRAVITY, 0.0)
-        deltaMovement = vel.scale(scale)
+        // Гравитация модели A-10 (в самолёте она идёт после двигателя)
+        applyFlightStep(vel.add(0.0, -AIRCRAFT_GRAVITY, 0.0))
+    }
+
+    /** Общий конец тика полёта: перевод скорости [vel] в мировые блоки, синхронизация, движение и столкновения. */
+    private fun applyFlightStep(vel: Vec3) {
+        deltaMovement = vel.scale(SPEED_SCALE)
 
         // Углы держим в -180..180 (иначе float теряет точность в долгом полёте)
         yRot = Mth.wrapDegrees(yRot)
         xRot = Mth.wrapDegrees(xRot)
-        roll = Mth.wrapDegrees(roll)
+        bodyRoll = Mth.wrapDegrees(bodyRoll)
         entityData.set(TURN_RATE, 0f)
         entityData.set(STEERING, packSurfaces())
-        entityData.set(ENGINE_POWER, (power * 100.0).toInt().coerceIn(0, 100))
+        entityData.set(ENGINE_POWER, (throttle * 100.0).toInt().coerceIn(0, 100))
         flightTicks++
         entityData.set(FLIGHT_TICKS, flightTicks)
 
@@ -567,7 +976,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
 
         // Первые тики после схода с рельсы столкновения не взрывают аппарат (старт рядом с препятствием).
         // Вода и пустота не дают столкновения, но снижающийся без связи аппарат не должен улетать в них бесконечно.
-        val fellInFluid = signalLost && (isInWater || isInLava || y < level().minBuildHeight)
+        val fellInFluid = (signalLost || isShotUp()) && (touchesFluid() || y < level().minBuildHeight)
         if (fellInFluid) {
             shotDown()
             return
@@ -583,18 +992,135 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     }
 
     /**
+     * Полёт по аэродинамике крыла (aero_lift). Возвращает новую скорость в «единицах самолёта».
+     *  - Подъёмная сила перпендикулярна потоку и растёт с углом атаки и квадратом скорости: n = (V / Vs)^2 * Cl(a) / Cl(крит).
+     *  - Ручка тангажа запрашивает перегрузку, «автопилот» переводит её в угол атаки; траектория изгибается только подъёмной силой,
+     *    нос стоит под углом атаки к скорости (скорость к носу не подтягивается).
+     *  - Крен наклоняет подъёмную силу, отсюда разворот w = g * tg(крен) / V.
+     *  - Нужный угол атаки выше критического даёт срыв. В вираже скорость срыва растёт как Vs * sqrt(n).
+     */
+    private fun tickAero(velocity: Vec3, fuelEmpty: Boolean, damageState: Int): Vec3 {
+        val pitchCmd = ((if (backInputDown) 1f else 0f) - (if (forwardInputDown) 1f else 0f) + stickPitch).coerceIn(-1f, 1f)
+        val rollCmd = ((if (rightInputDown) 1f else 0f) - (if (leftInputDown) 1f else 0f) + stickRoll).coerceIn(-1f, 1f)
+
+        // Тяга: тот же рычаг, что в прежней модели
+        if (upInputDown && !fuelEmpty) throttle += 0.006 * POWER_INCREMENT
+        if (downInputDown && !fuelEmpty) throttle = max(throttle - 0.006 * POWER_DECREMENT, 0.025)
+        if (fuelEmpty) throttle *= 0.996
+        if (damageState == 1) throttle *= WingDroneConfig.DAMAGED_ENGINE_THRUST_DECAY.get()
+        throttle = throttle.coerceIn(0.0, MAX_POWER)
+
+        // Крен: управление скоростью крена и медленное самовыравнивание, как раньше
+        rollDelta = Mth.lerp(ROLL_RESPONSE, rollDelta, -rollCmd * ROLL_RATE)
+        bodyRoll -= ROLL_SPEED * rollDelta
+        rollDelta *= 0.9f
+        bodyRoll = Mth.wrapDegrees(bodyRoll)
+        val levelStep = min(abs(bodyRoll) / 90f, abs(bodyRoll))
+        if (bodyRoll > 0f) bodyRoll -= levelStep else bodyRoll += levelStep
+
+        mouseY = Mth.lerp(KEY_RESPONSE, mouseY, pitchCmd * KEY_PITCH_STICK)
+        mouseX = 0f
+        // Ручка: +1 на себя (нос вверх), -1 от себя
+        val stick = (-mouseY / KEY_PITCH_STICK).toDouble().coerceIn(-1.0, 1.0)
+
+        // Оси потока: вдоль скорости, вправо по горизонту и «вверх» поперёк потока
+        val speed = velocity.length()
+        val forward = if (speed > 0.1) velocity.scale(1.0 / speed) else getForwardVector()
+        val heading = if (forward.horizontalDistanceSqr() > 1.0e-6) Mth.atan2(-forward.x, forward.z) else Math.toRadians(yRot.toDouble())
+        val right = Vec3(-cos(heading), 0.0, -sin(heading))
+        val wingUp = right.cross(forward).normalize()
+        val bankRad = Math.toRadians(bodyRoll.toDouble())
+        val liftDirection = wingUp.scale(cos(bankRad)).add(right.scale(sin(bankRad)))
+        // Угол траектории к горизонту, радианы (плюс = набор)
+        val gamma = asin(forward.y.coerceIn(-1.0, 1.0))
+
+        // Запрошенная перегрузка: удержать траекторию в вираже (cos(g)/cos(крен)) плюс ручка
+        var n = cos(gamma) / max(abs(cos(bankRad)), 1.0 / MAX_LOAD_FACTOR) * (if (cos(bankRad) >= 0.0) 1.0 else -1.0)
+        // С отпущенной ручкой аппарат выравнивается в горизонт; крутое пикирование и набор (круче 20 градусов) держатся.
+        // При нехватке скорости целью становится снижение, поэтому без тяги он планирует, а не срывается.
+        if (stallRecovery || abs(gamma) < AUTO_LEVEL_ANGLE) {
+            val target = -((GLIDE_SPEED - speed) * 0.8).coerceIn(0.0, 0.4)
+            n += ((target - gamma) * 4.0).coerceIn(-0.6, 0.6) * (1.0 - abs(stick))
+        }
+        n += stick * (if (stick > 0.0) PULL_LOAD else PUSH_LOAD) * PITCH_SPEED
+        // Петли не поддерживаются: у вертикали перегрузка возвращает траекторию назад
+        if (gamma > MAX_PATH_ANGLE) n = min(n, cos(gamma) - (gamma - MAX_PATH_ANGLE) * 4.0)
+        if (gamma < -MAX_PATH_ANGLE) n = max(n, cos(gamma) + (-MAX_PATH_ANGLE - gamma) * 4.0)
+
+        // Угол атаки, при котором крыло даст эту перегрузку на этой скорости
+        val configured = WingDroneConfig.STALL_ANGLE.get()
+        val critical = if (configured > 0.0) configured else 20.0
+        val dynamic = (speed / STALL_SPEED) * (speed / STALL_SPEED) * LIFT_SPEED
+        var targetAoa = (ZERO_LIFT_AOA + (critical - ZERO_LIFT_AOA) * n / max(dynamic, 0.01))
+            .coerceIn(MIN_AOA, critical + STALL_RANGE)
+        // Выход из срыва: пока скорость не восстановлена и ручку не тянут, угол атаки уменьшается
+        if (stallRecovery && speed > STALL_SPEED * 1.3 && gamma > -AUTO_LEVEL_ANGLE / 2) stallRecovery = false
+        if (stallRecovery && stick < 0.3) targetAoa = min(targetAoa, critical * 0.5)
+        if (wingAoa.isNaN()) {
+            wingAoa = if (speed > 0.1) Math.toDegrees(asin((-velocity.dot(upVector()) / speed).coerceIn(-1.0, 1.0))) else 0.0
+        }
+        wingAoa += (targetAoa - wingAoa) * AOA_RESPONSE
+
+        val stallDepth = if (configured > 0.0 && flightTicks > STALL_ARM_TICKS) ((wingAoa - critical) / STALL_RANGE).coerceIn(0.0, 1.0) else 0.0
+        if (stallDepth > 0.0) {
+            stallRecovery = true
+            // Срыв одного крыла: накренённый аппарат заваливается ещё сильнее
+            if (abs(bodyRoll) > 1f) bodyRoll += (if (bodyRoll > 0f) 1f else -1f) * STALL_WING_DROP * stallDepth.toFloat()
+        }
+        stallDepthValue = stallDepth
+        val stallPercent = (Math.round(stallDepth * 20.0) * 5).toInt()
+        if (entityData.get(STALL_STATE) != stallPercent) entityData.set(STALL_STATE, stallPercent)
+
+        // Приборы оператора. Скорость срыва Vs * sqrt(n) берётся по перегрузке от крена и ручки (без мелких поправок
+        // выравнивания, чтобы цифра не дрожала). Предупреждение: угол атаки (текущий или заказанный) у критического
+        // или запас по скорости меньше 10%.
+        val demandedLoad = 1.0 / max(abs(cos(bankRad)), 1.0 / MAX_LOAD_FACTOR) + max(stick, 0.0) * PULL_LOAD * PITCH_SPEED
+        val stallSpeed = STALL_SPEED * sqrt(demandedLoad / LIFT_SPEED)
+        val near = configured > 0.0 && flightTicks > STALL_ARM_TICKS && stallDepth <= 0.0 &&
+                (wingAoa > critical - STALL_WARN_AOA || targetAoa > critical || speed < stallSpeed * STALL_WARN_SPEED)
+        entityData.set(STALL_NEAR, near)
+        entityData.set(STALL_SPEED_DMS, Math.round(stallSpeed * SPEED_SCALE * TICKS_PER_SECOND * 10.0).toInt())
+
+        // Силы. Подъёмная в долях веса; сопротивление по параболической поляре (лобовое V^2 + индуктивное n^2 / V^2)
+        val lift = (min(wingAoa, critical) - ZERO_LIFT_AOA) / (critical - ZERO_LIFT_AOA) * dynamic *
+                (1.0 - (1.0 - STALL_LIFT_MIN) * stallDepth)
+        val ratio = max(speed, 0.5) / GLIDE_SPEED
+        val overspeed = max(speed - OVERSPEED_START, 0.0)
+        val drag = (AIRCRAFT_GRAVITY / (2.0 * BEST_GLIDE_RATIO) * (ratio * ratio + lift * lift / (ratio * ratio)) +
+                STALL_DRAG * stallDepth * speed + OVERSPEED_DRAG * overspeed * overspeed) * RESISTANCE
+
+        entityData.set(LOAD_TENTHS, Math.round(lift * 10.0).toInt())
+        val aoaRad = Math.toRadians(wingAoa)
+        val nose = forward.scale(cos(aoaRad)).add(liftDirection.scale(sin(aoaRad))).normalize()
+        val result = velocity
+            .add(liftDirection.scale(lift * AIRCRAFT_GRAVITY))
+            .subtract(forward.scale(min(drag, speed)))
+            .add(nose.scale(MAX_THRUST * throttle * SPEED_RATE))
+            .add(0.0, -AIRCRAFT_GRAVITY, 0.0)
+
+        yRot = Math.toDegrees(Mth.atan2(-nose.x, nose.z)).toFloat()
+        xRot = -Math.toDegrees(asin(nose.y.coerceIn(-1.0, 1.0))).toFloat()
+
+        // Рули на модели (из тех же углов закрылков, что раньше)
+        val flapX = (mouseY * 3).coerceIn(-15f, 15f)
+        flap1L = (-flapX - 15 * rollDelta).coerceIn(-15f, 15f)
+        flap1R = (-flapX + 15 * rollDelta).coerceIn(-15f, 15f)
+        flap1L2 = flap1L
+        flap1R2 = flap1R
+        return result
+    }
+
+    /**
      * Контакт с жидкостью (только сервер): вода и лава на любой скорости взрывают аппарат, как жёсткий удар.
      * Лава дополнительно даёт всплеск лавы и шипение. Возвращает true, если аппарат уничтожен.
      */
     private fun handleFluidContact(): Boolean {
         val serverLevel = level() as? ServerLevel ?: return false
-        if (isInLava) {
+        if (!touchesFluid()) return false
+        if (level().getFluidState(blockPosition()).`is`(FluidTags.LAVA)) {
             serverLevel.sendParticles(ParticleTypes.LAVA, x, y, z, 12, 0.3, 0.2, 0.3, 0.1)
             serverLevel.playSound(null, x, y, z, net.minecraft.sounds.SoundEvents.LAVA_EXTINGUISH, SoundSource.NEUTRAL, 1f, 1f)
-            shotDown()
-            return true
         }
-        if (!isInWater) return false
         shotDown()
         return true
     }
@@ -647,7 +1173,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     private fun findCollidingEntity(): Entity? {
         val box = boundingBox.inflate(0.1).expandTowards(deltaMovement)
         return level().getEntities(this, box) { e ->
-            e.isAlive && !e.isSpectator && e !is WingDroneLauncherEntity && e !is WingDroneLauncherPart &&
+            e.isAlive && !e.isSpectator && e !is WingDroneLauncherEntity &&
                 (e is WingDroneEntity || e is LivingEntity || e.canBeCollidedWith())
         }.firstOrNull()
     }
@@ -695,7 +1221,30 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
             // forceTicks = true обязателен: без него билет только держит чанки загруженными, а сущности в них тикают лишь
             // в дистанции симуляции игроков (DistanceManager.inEntityTickingRange). Аппарат дальше неё замирал в воздухе
             // (сервер не тикал и не рассылал его позицию), а когда оператор подходил ближе, связь уже была потеряна.
-            serverLevel.chunkSource.addRegionTicket(CHUNK_TICKET, chunkPosition(), 3, id, true)
+            val here = chunkPosition()
+            serverLevel.chunkSource.addRegionTicket(CHUNK_TICKET, here, 3, id, true)
+            // Упреждающие чанки, как у A-10 (VehicleEntity.keepChunkLoaded смотрит на 16 блоков вперёд). forceTicks действует только
+            // на чанк, в котором лежит сам билет, а не на соседей по радиусу, поэтому чанк, в который аппарат входит на следующих
+            // тиках, нужно пометить заранее: иначе в нём сущность не тикает и аппарат застывает на границе. Берём точку на 10 тиков
+            // вперёд и два «угловых» чанка (по осям), чтобы покрыть пересечение границы по диагонали.
+            val motion = deltaMovement
+            if (motion.horizontalDistanceSqr() > 1.0e-4) {
+                val aheadX = x + motion.x * AHEAD_TICKS
+                val aheadZ = z + motion.z * AHEAD_TICKS
+                // Дальность не растёт: вперёд чанки держим только пока точка впереди в пределах дальности управления от оператора.
+                // Без оператора или со связью, потерянной насовсем, аппарат лишь доживает последние тики, тогда ограничение не нужно.
+                val operator = EntityFindUtil.findPlayer(level(), controllerId)
+                val allowed = signalLost || operator == null ||
+                    max(abs(operator.x - aheadX), abs(operator.z - aheadZ)) <= currentControlRange()
+                if (allowed) {
+                    val seen = HashSet<Long>()
+                    seen.add(here.toLong())
+                    for ((px, pz) in listOf(aheadX to aheadZ, aheadX to z, x to aheadZ)) {
+                        val chunk = net.minecraft.world.level.ChunkPos(Mth.floor(px) shr 4, Mth.floor(pz) shr 4)
+                        if (seen.add(chunk.toLong())) serverLevel.chunkSource.addRegionTicket(CHUNK_TICKET, chunk, 3, id, true)
+                    }
+                }
+            }
         }
         val range = currentControlRange().toInt()
         if (entityData.get(CONTROL_RANGE) != range) entityData.set(CONTROL_RANGE, range)
@@ -722,6 +1271,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
             everConnected = true
             noSignalTicks = 0
             setSignalState(0)
+            checkMonitorExit()
             return
         }
         noSignalTicks++
@@ -729,13 +1279,45 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         val limit = (seconds * 20.0).toInt()
         val left = limit - noSignalTicks
         if (left < 0) {
-            signalLost = true
-            steeringInput = 0
-            setSignalState(-1)
-            level().playSound(null, x, y, z, ModSounds.WING_DRONE_ENGINE_STOP.get(), SoundSource.NEUTRAL, 2f, 0.9f)
+            loseSignal()
             return
         }
         setSignalState(left + 1)
+    }
+
+    /** Связь потеряна насовсем: аппарат падает и взрывается при ударе. */
+    private fun loseSignal() {
+        signalLost = true
+        processInput(0)
+        setSignalState(-1)
+        level().playSound(null, x, y, z, ModSounds.WING_DRONE_ENGINE_STOP.get(), SoundSource.NEUTRAL, 2f, 0.9f)
+    }
+
+    /** Включён ли у оператора режим камеры монитора, привязанного к этому аппарату (поле Using в предмете, как читает клиент). */
+    private fun operatorViewing(): Boolean {
+        val player = EntityFindUtil.findPlayer(level(), controllerId) ?: return false
+        return (player.inventory.items + player.inventory.offhand).any { stack ->
+            if (stack.item !== ModItems.WING_DRONE_MONITOR.get()) return@any false
+            val tag = stack.tag ?: return@any false
+            tag.getBoolean(WingDroneMonitorItem.USING) && tag.getBoolean(WingDroneMonitorItem.LINKED) &&
+                tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE) == stringUUID
+        }
+    }
+
+    /**
+     * Выход из режима монитора: аппарат летит сам (без команд) monitor_exit_seconds конфига (по умолчанию 5 с), затем теряет связь,
+     * падает и взрывается. Возврат в режим монитора сбрасывает отсчёт. Пока оператор ещё ни разу не смотрел через аппарат,
+     * действует прежний запас на первое подключение, а этот отсчёт не идёт. 0 в конфиге: потеря сразу.
+     */
+    private fun checkMonitorExit() {
+        if (operatorViewing()) {
+            everViewed = true
+            monitorOffTicks = 0
+            return
+        }
+        if (!everViewed) return
+        monitorOffTicks++
+        if (monitorOffTicks > (WingDroneConfig.MONITOR_EXIT_SECONDS.get() * 20.0).toInt()) loseSignal()
     }
 
     /** Потеряна ли связь с оператором (аппарат снижается). Только сервер: на клиенте используйте [isCrashing]. */
@@ -745,7 +1327,32 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
     fun isMonitorShutdown(): Boolean = signalLost && signalLostTicks >= SIGNAL_LOST_SHUTDOWN_TICKS
 
     /** Падает ли аппарат без связи. Работает и на клиенте (берётся из синхронизируемого SIGNAL_STATE). */
-    fun isCrashing(): Boolean = entityData.get(SIGNAL_STATE) < 0
+    fun isCrashing(): Boolean = entityData.get(SIGNAL_STATE) < 0 || isShotUp()
+
+    /** Двигатель повреждён (здоровье ниже порога конфига): дым и потеря тяги. Работает и на клиенте. */
+    fun isEngineDamaged(): Boolean = entityData.get(DAMAGE_STATE) == 1
+
+    /** Подбит: здоровье ниже порога «подбит», управление выключено, аппарат падает. Работает и на клиенте. */
+    fun isShotUp(): Boolean = entityData.get(DAMAGE_STATE) >= 2
+
+    /**
+     * Состояние повреждения по доле здоровья (только сервер, пороги из конфига) - вместо мгновенной смерти, как у A-10:
+     * повреждённый двигатель срезает тягу и дымит, при совсем малом здоровье включается ветка «подбит».
+     * Возвращает 0 (цел), 1 (двигатель повреждён) или 2 (подбит).
+     */
+    private fun updateDamageState(): Int {
+        val maxHealth = getMaxHealth()
+        val fraction = if (maxHealth > 0f) health / maxHealth else 1f
+        val shotUpAt = WingDroneConfig.SHOT_UP_HEALTH_PERCENT.get() / 100.0
+        val damagedAt = WingDroneConfig.ENGINE_DAMAGE_HEALTH_PERCENT.get() / 100.0
+        val state = when {
+            shotUpAt > 0.0 && fraction <= shotUpAt -> 2
+            damagedAt > 0.0 && fraction <= damagedAt -> 1
+            else -> 0
+        }
+        if (entityData.get(DAMAGE_STATE) != state) entityData.set(DAMAGE_STATE, state)
+        return state
+    }
 
     /** Крен считает сервер (физика A-10, поле [roll]); клиент плавно догоняет синхронизируемое значение по кратчайшей дуге. */
     private fun updateBank() {
@@ -753,32 +1360,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
             bank = Mth.wrapDegrees(bank + Mth.wrapDegrees(entityData.get(BANK) - bank) * BANK_CLIENT_SMOOTHING)
             return
         }
-        bank = roll
-        entityData.set(BANK, roll)
+        bank = bodyRoll
+        entityData.set(BANK, bodyRoll)
     }
 
     /**
-     * Клиент, раз в тик: курс и тангаж так же, как у FPV (VehicleEntity.handleClientSync): значение сервера приходит в точных
-     * синхронизируемых полях, а клиент проходит 10% оставшейся разницы за тик (yRot += 0.1 * diff, xRot += 0.1 * diff).
-     * Первый тик, пусковая и телепорт привязываются сразу.
-     */
-    private fun smoothClientRotation() {
-        val targetYaw = entityData.get(BODY_YAW)
-        val targetPitch = entityData.get(BODY_PITCH)
-        if (!rotationSynced || abs(Mth.wrapDegrees(targetYaw - yRot)) > ROTATION_SNAP_DEGREES ||
-            abs(Mth.wrapDegrees(targetPitch - xRot)) > ROTATION_SNAP_DEGREES
-        ) {
-            yRot = targetYaw
-            xRot = targetPitch
-            rotationSynced = true
-            return
-        }
-        yRot += 0.1f * Mth.wrapDegrees(targetYaw - yRot)
-        xRot += 0.1f * Mth.wrapDegrees(targetPitch - xRot)
-    }
-
-    /**
-     * Рули следуют за вводом оператора (клавиши синхронизируются в STEERING), поэтому работают и у наблюдателей.
+     * Рули следуют за вводом оператора (команды рулей синхронизируются в STEERING), поэтому работают и у наблюдателей.
      * Без управления (рельса, потеря связи) команды плавно возвращаются к нулю.
      */
     /** Упаковка команд рулей в Int: байт 0 - тангаж (+1 нос вверх), байт 1 - крен (+1 влево), по ±[SURFACE_FULL_DEFLECTION] градусов. */
@@ -797,12 +1384,13 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         val targetYaw = ((packed shr 8) and 0xFF).toByte() / 127f
         yawSurface = Mth.lerp(SURFACE_SMOOTHING, yawSurface, targetYaw)
         pitchSurface = Mth.lerp(SURFACE_SMOOTHING, pitchSurface, targetPitch)
-        gimbalYaw = Mth.lerp(GIMBAL_SMOOTHING, gimbalYaw, entityData.get(CAMERA_YAW))
+        // rotLerp: угол курса переходит через ±180 по короткой дуге (обычный lerp разворачивал подвес на весь круг)
+        gimbalYaw = Mth.rotLerp(GIMBAL_SMOOTHING, gimbalYaw, entityData.get(CAMERA_YAW))
         gimbalPitch = Mth.lerp(GIMBAL_SMOOTHING, gimbalPitch, entityData.get(CAMERA_PITCH))
     }
 
     /** Угол подвеса камеры относительно корпуса, градусы: yaw положительный вправо, pitch положительный вниз. */
-    fun getGimbalYaw(partialTick: Float): Float = Mth.lerp(partialTick, previousGimbalYaw, gimbalYaw)
+    fun getGimbalYaw(partialTick: Float): Float = Mth.rotLerp(partialTick, previousGimbalYaw, gimbalYaw)
 
     fun getGimbalPitch(partialTick: Float): Float = Mth.lerp(partialTick, previousGimbalPitch, gimbalPitch)
 
@@ -814,6 +1402,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
 
     fun getPropellerAngle(partialTick: Float): Float =
         Mth.rotLerp(partialTick, previousPropellerAngle, propellerAngle)
+
+    /** Обороты двигателя 0..1 для дрожания модели (корень: низкие обороты дрожат заметно, остановленный двигатель почти нет). */
+    fun getEngineVibration(): Float = kotlin.math.sqrt(propellerPower.coerceIn(0f, 1f))
+
+    /** Неровность работы двигателя 0..1 (запуск после остановки, остановка, повреждение, падение). */
+    fun getEngineRoughness(): Float = engineRough
 
     fun getBank(partialTick: Float): Float = Mth.rotLerp(partialTick, previousBank, bank)
 
@@ -834,22 +1428,30 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
      * Подготовка к запуску с пусковой: аппарат стоит в начале рельсы (текущая позиция),
      * направление задаётся углом поворота платформы и углом возвышения направляющей.
      */
-    fun prepareForLaunch(yaw: Float, elevation: Float, powerPercent: Int = 100) {
+    fun prepareForLaunch(yaw: Float, elevation: Float, powerPercent: Int = 100, startEnergy: Int = Int.MAX_VALUE) {
         // Рычаг мощности продолжается с пусковой: чем выше мощность при взлёте, тем выше скорость полёта
-        power = (powerPercent / 100.0).coerceIn(THROTTLE_MIN, 1.0)
-        roll = 0f
+        throttle = (powerPercent / 100.0).coerceIn(THROTTLE_MIN, 1.0)
+        // Полный бак на старте
+        // Энергия берётся из бака пусковой (её заряжают предметами); по умолчанию бак полный
+        energyInitialized = true
+        if (hasEnergyStorage()) energy = startEnergy.coerceIn(0, maxEnergy)
+        entityData.set(ENGINE_STATE, ENGINE_RUNNING)
+        bodyRoll = 0f
         bank = 0f
         previousBank = 0f
-        deltaRot = 0f
-        holdTick = 0
-        liftOffset = 0.0
-        destroyRot = 0f
+        rollDelta = 0f
+        stickPitch = 0f
+        stickRoll = 0f
+        liftBias = 0.0
+        crashSpin = 0f
+        wingAoa = Double.NaN
+        stallRecovery = false
         mouseX = 0f
         mouseY = 0f
         // Разбег заканчивается на установившейся скорости A-10 при этой мощности (в мире: умноженной на speed_scale):
         // аппарат сходит с рельсы сразу на крейсерской скорости, подъёмная сила держит его, а не проваливает вниз
         runTicks = RUN_TICKS
-        runAccel = launchSpeed(power) / RUN_TICKS
+        runAccel = launchSpeed(throttle) / RUN_TICKS
         railReleaseSounded = false
         railStart = position()
         railYaw = yaw
@@ -859,8 +1461,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         yRotO = yaw
         xRot = -elevation
         xRotO = -elevation
-        entityData.set(BODY_YAW, yaw)
-        entityData.set(BODY_PITCH, -elevation)
+        serverYaw = yaw
+        serverPitch = -elevation
         deltaMovement = Vec3.ZERO
         lastInputTime = level().gameTime
     }
@@ -870,50 +1472,41 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
 
     /** Сам аппарат проходит сквозь пусковые (они стали твёрдыми для остальных), иначе он застревал бы на собственной установке при взлёте. */
     override fun canCollideWith(other: Entity): Boolean =
-        other !is WingDroneLauncherEntity && other !is WingDroneLauncherPart && super.canCollideWith(other)
+        other !is WingDroneLauncherEntity && super.canCollideWith(other)
 
     /** Пули мода находят цель только среди сущностей с isPickable, поэтому аппарат должен быть «твёрдым» для них. */
     override fun isPickable(): Boolean = !isRemoved
 
-    /** Максимальное и текущее здоровье (сервер и клиент знают только максимум из конфига, текущее считает сервер). */
-    fun getMaxHealth(): Float = WingDroneConfig.MAX_HEALTH.get().toFloat()
-
-    fun getHealth(): Float = (getMaxHealth() - damageTaken).coerceAtLeast(0f)
-
     /**
-     * Урон по аппарату (только сервер): любой урон (пули, взрывы, стрелы и т.д.) отнимает реальное значение от
-     * здоровья [WingDroneConfig.MAX_HEALTH]. Когда здоровье кончается, аппарат взрывается на месте тем же взрывом,
-     * что и при ударе о землю.
+     * Урон (только сервер) считает база: модификаторы урона техники, здоровье, отметки о попадании. Поверх неё только
+     * особый случай с ломом, эффекты попадания и взрыв сразу, а не на следующем тике.
      */
     override fun hurt(source: DamageSource, amount: Float): Boolean {
-        if (level().isClientSide || isRemoved || detonated) return false
-        if (isInvulnerableTo(source) || source.`is`(ModTags.DamageTypes.VEHICLE_IMMUNE)) return false
-        if (amount <= 0f) return false
+        if (level().isClientSide || isRemoved || detonated || amount <= 0f || isInvulnerableTo(source)) return false
         // Лом (удар в ближнем бою) ломает аппарат вдвое сильнее обычного урона
         val melee = source.directEntity as? net.minecraft.world.entity.player.Player
         val crowbar = melee != null && melee.mainHandItem.`is`(ModTags.Items.TOOLS_CROWBAR)
-        damageTaken += if (crowbar) amount * CROWBAR_DAMAGE_MULTIPLIER else amount
-        if (damageTaken >= getMaxHealth()) {
-            shotDown()
-        } else {
+        val before = health
+        val result = super.hurt(source, if (crowbar) amount * CROWBAR_DAMAGE_MULTIPLIER else amount)
+        if (health <= 0f) {
+            destroy()
+        } else if (health < before) {
             level().playSound(null, x, y, z, net.minecraft.sounds.SoundEvents.ANVIL_LAND, SoundSource.NEUTRAL, 0.4f, 1.8f)
             (level() as? ServerLevel)?.sendParticles(ParticleTypes.CRIT, x, y, z, 6, 0.2, 0.2, 0.2, 0.15)
         }
-        return true
+        return result
     }
 
-    /** Сбит: взрыв на месте, как при ударе, и удаление сущности (повторный вызов невозможен). */
-    fun shotDown() {
-        if (detonated) return
+    /** Взрыв на месте и удаление сущности (повторный вызов невозможен). База зовёт это и сама, когда здоровье кончилось. */
+    override fun destroy() {
+        if (detonated || level().isClientSide) return
         detonated = true
-        detonateOnImpact()
+        detonate(level(), this, x, y, z, EntityFindUtil.findPlayer(level(), controllerId))
         discard()
     }
 
-    private fun detonateOnImpact() {
-        detonated = true
-        detonate(level(), this, x, y, z, EntityFindUtil.findPlayer(level(), controllerId))
-    }
+    /** Сбит или разбился (удар, вода, столкновение). */
+    fun shotDown() = destroy()
 
     /**
      * ПКМ монитором «Wing Drone» по самому аппарату подключает монитор к нему (иконка монитора меняется).
@@ -931,7 +1524,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
             if (!linkedHere) return net.minecraft.world.InteractionResult.PASS
             WingDroneMonitorItem.disLink(stack)
             if (controllerId == player.stringUUID) controllerId = "none"
-            steeringInput = 0
+            processInput(0)
             player.displayClientMessage(
                 net.minecraft.network.chat.Component.translatable("tips.superbwarfare.monitor.unlinked")
                     .withStyle(net.minecraft.ChatFormatting.RED), true
@@ -974,14 +1567,22 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         entityData.set(CAMERA_PITCH, pitch.coerceIn(CAMERA_MIN_PITCH, CAMERA_MAX_PITCH))
     }
 
-    fun acceptInput(playerId: String, keys: Short) {
+    fun acceptInput(playerId: String, keys: Short, pitch: Float, bodyRoll: Float) {
         if (controllerId != playerId) return
-        steeringInput = keys
+        processInput(keys)
+        stickPitch = if (pitch.isFinite()) pitch.coerceIn(-1f, 1f) else 0f
+        stickRoll = if (bodyRoll.isFinite()) bodyRoll.coerceIn(-1f, 1f) else 0f
         lastInputTime = level().gameTime
     }
 
+    /** Есть ли нажатая клавиша оператора (базовые поля ввода VehicleEntity). */
+    private fun hasKeyInput(): Boolean =
+        leftInputDown || rightInputDown || forwardInputDown || backInputDown || upInputDown || downInputDown
+
     fun clearInput() {
-        steeringInput = 0
+        processInput(0)
+        stickPitch = 0f
+        stickRoll = 0f
         mouseX = 0f
         mouseY = 0f
     }
@@ -997,50 +1598,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
             }
         })
     }
-
-    override fun getAnimatableInstanceCache(): AnimatableInstanceCache = cache
-
-    /**
-     * Клиент: позиция из пакетов движения не ставится сразу, а запоминается и применяется в tick() после super.tick()
-     * (иначе setOldPosAndRot() обнуляет интерполяцию кадров). Схема точно как у FPV (VehicleEntity.lerpTo/handleClientSync):
-     * каждый пакет задаёт цель и число шагов 10, а за тик аппарат проходит 1/шагов оставшегося пути. Квантованный поворот из пакета
-     * игнорируется: точный курс и тангаж приходят через BODY_YAW/BODY_PITCH.
-     */
-    override fun lerpTo(x: Double, y: Double, z: Double, yRot: Float, xRot: Float, steps: Int, teleport: Boolean) {
-        pendingX = x
-        pendingY = y
-        pendingZ = z
-        interpolationSteps = FPV_INTERPOLATION_STEPS
-        if (teleport) snapPendingPosition = true
-    }
-
-    private var pendingX = 0.0
-    private var pendingY = 0.0
-    private var pendingZ = 0.0
-    private var interpolationSteps = 0
-    private var snapPendingPosition = false
-
-    /**
-     * Клиент, раз в тик: шаг интерполяции FPV. Телепорт и скачок больше 16 блоков (появление, смена измерения) применяются без
-     * пролёта: у FPV их нет, но без этого аппарат «ехал» бы через полкарты.
-     */
-    private fun applyPendingPosition() {
-        if (interpolationSteps <= 0) return
-        if (snapPendingPosition || distanceToSqr(pendingX, pendingY, pendingZ) > TELEPORT_SNAP_DISTANCE_SQR) {
-            snapPendingPosition = false
-            setPos(pendingX, pendingY, pendingZ)
-            xo = pendingX; yo = pendingY; zo = pendingZ
-            xOld = pendingX; yOld = pendingY; zOld = pendingZ
-            interpolationSteps = 0
-            return
-        }
-        val steps = interpolationSteps.toDouble()
-        setPos(x + (pendingX - x) / steps, y + (pendingY - y) / steps, z + (pendingZ - z) / steps)
-        interpolationSteps--
-    }
-
-    override fun getAddEntityPacket(): Packet<ClientGamePacketListener> =
-        NetworkHooks.getEntitySpawningPacket(this)
 
     companion object {
         /**
@@ -1064,11 +1621,11 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
                 .explode()
         }
 
-        /** Скачок позиции больше 16 блоков за пакет считается телепортом и не интерполируется. */
-        private const val TELEPORT_SNAP_DISTANCE_SQR = 256.0
-
-        /** Число шагов интерполяции позиции: как у FPV (VehicleEntity.lerpTo). */
-        private const val FPV_INTERPOLATION_STEPS = 10
+        /** Громкость двигателя: порог, ниже которого звук считается выключенным, и шаги за тик (рост, остановка, потеря связи). */
+        private const val ENGINE_FADE_MIN = 0.001f
+        private const val ENGINE_FADE_RISE_STEP = 0.15f
+        private const val ENGINE_FADE_STALL_STEP = 0.12f
+        private const val ENGINE_FADE_CRASH_STEP = 0.05f
 
         /** Сколько тиков после потери связи показывается шум, прежде чем монитор отключится (3 с). */
         const val SIGNAL_LOST_SHUTDOWN_TICKS = 60
@@ -1084,24 +1641,88 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         private val SPEED_RATE: Double get() = WingDroneConfig.SPEED_RATE.get()
         private val RESISTANCE: Double get() = WingDroneConfig.RESISTANCE.get()
 
+        /** Опорная скорость для скорости разворота («единицы самолёта»): установившаяся на 60% тяги, около 2.4. */
+        private const val TURN_REF_SPEED = 2.4
+
+        /**
+         * Режим планера без тяги. Тяга (0..1) ниже GLIDE_FULL_THROTTLE плавно включает его, на нуле он полный.
+         * GLIDE_DRAG_K: во сколько раз уменьшаются потери скорости за тик; GLIDE_LOSS_MIN: нижняя граница потерь (не ниже 0.03846 = 1 - 1/1.04,
+         * иначе скорость росла бы без тяги бесконечно; 0.0397 даёт устойчивое планирование около 7-8:1 с запасом);
+         * GLIDE_LIFT_BOOST: множитель подъёмной силы на нулевой тяге.
+         */
+        private const val GLIDE_FULL_THROTTLE = 0.15
+        private const val GLIDE_DRAG_K = 0.7
+        private const val GLIDE_LOSS_MIN = 0.0397
+        private const val GLIDE_LIFT_BOOST = 2.0
+
+        /** Скорость (единицы самолёта), на которой усиление подъёмной силы планера исчезает, и ширина плавного затухания ниже неё. */
+        private const val GLIDE_BOOST_FADE_END = 2.6
+        private const val GLIDE_BOOST_FADE_WIDTH = 0.6
+
+        /** Опорная скорость подъёмной силы («единицы самолёта»): на ней квадратичная подъёмная сила равна прежней линейной. */
+        private const val LIFT_REF_SPEED = 2.4
+
+        /** Срыв потока: ширина зоны (градусы) от критического угла до полного срыва, остаток подъёмной силы, снижение носа и завал крыла (градусов за тик), доп. сопротивление за тик. */
+        private const val STALL_RANGE = 8.0
+        private const val STALL_LIFT_MIN = 0.35
+        private const val STALL_NOSE_DROP = 1.5f
+        private const val STALL_WING_DROP = 1.5f
+        private const val STALL_DRAG = 0.015
+
+        /** Срыв включается через столько тиков после схода с рельсы и только выше этой скорости (единицы самолёта). */
+        private const val STALL_ARM_TICKS = 10
+        private const val STALL_MIN_SPEED = 0.3
+
+        /** Предел крена (градусы) для расчёта индуктивного сопротивления: при 65 градусах n = 2.4, дальше не растёт, чтобы аппарат не вставал на месте. */
+        private const val INDUCED_DRAG_MAX_BANK = 65f
+        private const val TURN_SCALE_MIN = 0.6f
+        private const val TURN_SCALE_MAX = 1.6f
+
         /** Гравитация модели A-10 (VehicleEntity, «единицы самолёта» за тик). */
         private const val AIRCRAFT_GRAVITY = 0.06
 
         /** Отклик «виртуальной мыши» от клавиш за тик (0..1) и её размах по осям тангажа и курса (как мышь у A-10). */
-        private const val KEY_RESPONSE = 0.25f
+        private const val KEY_RESPONSE = 0.4f
+        /** Задаваемая скорость крена, градусов за тик (8,5; установившаяся около 7,4 = 150 град/с), и доля её набора за тик. */
+        private const val ROLL_RATE = 8.5f
+        private const val ROLL_RESPONSE = 0.8f
         private const val KEY_PITCH_STICK = 8f
         private const val KEY_YAW_STICK = 1.5f
 
         /** Угол закрылка (градусы), при котором руль на модели отклонён полностью. */
         private const val SURFACE_FULL_DEFLECTION = 10f
 
+        /** Координированный вираж: g в м/с^2, тиков в секунде, предел перегрузки (3 = tg 70,5 градуса), минимальная скорость в формуле, м/с. */
+        private const val GRAVITY_MS2 = 9.81
+        private const val TICKS_PER_SECOND = 20.0
+        private const val MAX_LOAD_FACTOR = 3.0
+        private const val MIN_TURN_SPEED = 8.0
+
+        /*
+         * Модель aero_lift. Скорости в «единицах самолёта» (при world_speed_scale 0.4 единица = 8 м/с), углы траектории в радианах,
+         * углы атаки в градусах, силы в долях веса.
+         */
+        private const val STALL_SPEED = 1.44 // 11,5 м/с в горизонтальном полёте
+        private const val GLIDE_SPEED = 1.8 // скорость наивыгоднейшего планирования, 14,4 м/с
+        private const val BEST_GLIDE_RATIO = 8.0
+        private const val MAX_THRUST = 0.243 * AIRCRAFT_GRAVITY // при 60% тяги горизонтальный полёт около 19 м/с
+        private const val OVERSPEED_START = 2.8
+        private const val OVERSPEED_DRAG = 0.015
+        private const val ZERO_LIFT_AOA = -4.0
+        private const val MIN_AOA = -14.0
+        private const val AOA_RESPONSE = 0.25
+        private const val PULL_LOAD = 1.5
+        private const val PUSH_LOAD = 1.2
+        private const val STALL_WARN_AOA = 3.0
+        private const val STALL_WARN_SPEED = 1.1
+        private const val AUTO_LEVEL_ANGLE = 0.35 // 20 градусов
+        private const val MAX_PATH_ANGLE = 1.22 // 70 градусов
+
         /** Предельная мощность: 100%. */
         private const val MAX_POWER = 1.0
 
         /** Доля расхождения с крена сервера, которую клиент выбирает за тик. */
-        private const val BANK_CLIENT_SMOOTHING = 0.35f
-        /** Порог привязки курса и тангажа без сглаживания, градусы. */
-        private const val ROTATION_SNAP_DEGREES = 60f
+        private const val BANK_CLIENT_SMOOTHING = 0.6f
         private const val PROPELLER_STEP = 120f
 
         /**
@@ -1109,20 +1730,45 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
          * для мира). Те же формулы, что в tickFlight: выравнивание по носу, сопротивление, тяга.
          */
         @JvmStatic
-        fun equilibriumSpeed(power: Double): Double {
+        fun equilibriumSpeed(throttle: Double): Double {
+            if (WingDroneConfig.AERO_LIFT.get()) return aeroEquilibriumSpeed(throttle)
             val resistance = WingDroneConfig.RESISTANCE.get()
             val rate = WingDroneConfig.SPEED_RATE.get()
             var v = 0.0
             repeat(800) {
                 val drag = (0.96 - 0.0017 * resistance * v * v).coerceIn(0.01, 0.99)
-                v = (v + 0.04 * v) * drag + 0.047 * power * rate
+                v = (v + 0.04 * v) * drag + 0.047 * throttle * rate
             }
             return v
         }
 
+        /**
+         * Установившаяся скорость горизонтального полёта в модели aero_lift (подъёмная сила равна весу, тяга равна сопротивлению).
+         * Те же формулы, что в tickAero: параболическая поляра и сопротивление на большой скорости. Если тяги не хватает даже на
+         * наивыгоднейшей скорости, возвращается она (аппарат дальше планирует и снижается).
+         */
+        private fun aeroEquilibriumSpeed(throttle: Double): Double {
+            val resistance = WingDroneConfig.RESISTANCE.get()
+            val thrust = MAX_THRUST * throttle * WingDroneConfig.SPEED_RATE.get()
+            fun drag(v: Double): Double {
+                val ratio = v / GLIDE_SPEED
+                val overspeed = max(v - OVERSPEED_START, 0.0)
+                return (AIRCRAFT_GRAVITY / (2.0 * BEST_GLIDE_RATIO) * (ratio * ratio + 1.0 / (ratio * ratio)) +
+                        OVERSPEED_DRAG * overspeed * overspeed) * resistance
+            }
+            if (drag(GLIDE_SPEED) > thrust) return max(GLIDE_SPEED, STALL_SPEED)
+            var low = GLIDE_SPEED
+            var high = 20.0
+            repeat(60) {
+                val mid = (low + high) / 2.0
+                if (drag(mid) > thrust) high = mid else low = mid
+            }
+            return low
+        }
+
         /** Скорость схода с рельсы в мире (блоков за тик) при тяге [power]. */
         @JvmStatic
-        fun launchSpeed(power: Double): Double = equilibriumSpeed(power) * WingDroneConfig.SPEED_SCALE.get()
+        fun launchSpeed(throttle: Double): Double = equilibriumSpeed(throttle) * WingDroneConfig.SPEED_SCALE.get()
 
         /** Во сколько раз удар ломом сильнее по аппарату, чем обычный урон. */
         private const val CROWBAR_DAMAGE_MULTIPLIER = 2f
@@ -1155,12 +1801,15 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
 
         /**
          * Взлёт: 1,4 с на месте (дрожь на рельсе, отделение, упругий изгиб крыльев), потом обычный полёт.
-         * Пока FLIGHT_TICKS меньше [TAKEOFF_ANIM_TICKS] (рельса и первая секунда после неё), играет она.
+         * Пока FLIGHT_TICKS меньше [TAKEOFF_ANIM_TICKS] (рельса и время после неё), играет она.
+         * Порог равен длине анимации (1,4 с = 28 тиков): она заканчивается в нейтральной позе и сама переходит в fly,
+         * поэтому переключение контроллера на FLY не даёт рывка. Раньше порог был 20 тиков, и контроллер переключался
+         * в середине взлёта (корпус ещё наклонён, крылья отклонены) с переходом в 6 тиков.
          */
         private val TAKEOFF = RawAnimation.begin()
             .thenPlay("animation.wing_drone.takeoff")
             .thenLoop("animation.wing_drone.fly")
-        private const val TAKEOFF_ANIM_TICKS = 20
+        private const val TAKEOFF_ANIM_TICKS = 28
 
         /** Падение без связи: секунда кувырка (crash), затем бесконечное вращение с дрожью крыльев (crash_loop). */
         private val CRASH = RawAnimation.begin()
@@ -1176,7 +1825,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         val SIGNAL_STATE: EntityDataAccessor<Int> =
             SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
 
-        /** Клавиши оператора (биты: 1 влево, 2 вправо, 4 нос вверх, 8 нос вниз) для анимации рулей. */
+        /** Повреждение для клиента (HUD, дым): 0 цел, 1 двигатель повреждён, 2 подбит (падает). Пороги берёт сервер из конфига. */
+        @JvmField
+        val DAMAGE_STATE: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
+        /** Команды рулей (тангаж и крен, упакованы packSurfaces) для анимации рулей. Клавиши оператора сюда не входят: они в базовых полях ввода. */
         @JvmField
         val STEERING: EntityDataAccessor<Int> =
             SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
@@ -1192,9 +1846,35 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
             SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.FLOAT)
 
         /** Мощность двигателя для HUD, проценты 0..100. */
+        /** Глубина аэродинамического срыва для клиента, проценты 0..100 (0 = срыва нет). */
+        @JvmField
+        val STALL_STATE: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
+        @JvmField
+        val STALL_NEAR: EntityDataAccessor<Boolean> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.BOOLEAN)
+
+        /** Скорость срыва при текущей перегрузке, дециметры в секунду. */
+        @JvmField
+        val STALL_SPEED_DMS: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
+        /** Перегрузка (подъёмная сила в долях веса), в десятых. */
+        @JvmField
+        val LOAD_TENTHS: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
         @JvmField
         val ENGINE_POWER: EntityDataAccessor<Int> =
             SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
+        /** Ёмкость бака (MaxEnergy из wing_drone.json): 0 означает, что топливо отключено. Пусковая берёт её для зарядки предметами. */
+        @JvmStatic
+        fun tankCapacity(level: Level): Int {
+            val probe = ModEntities.WING_DRONE.get().create(level) ?: return 0
+            return if (probe.hasEnergyStorage()) probe.maxEnergy else 0
+        }
 
         /** Минимальная тяга на пусковой: 40% (ниже подъёмная сила A-10 не держит аппарат). */
         private const val THROTTLE_MIN = 0.40
@@ -1219,6 +1899,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
         @JvmField
         val CONTROL_RANGE: EntityDataAccessor<Int> =
             SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
+        /** На сколько тиков вперёд по скорости выставляются билеты чанков (при ~1,2 блока в тик это около 12 блоков). */
+        private const val AHEAD_TICKS = 10.0
 
         @JvmField
         val CHUNK_TICKET: TicketType<Int> = TicketType.create("superbwarfare_wing_drone", Comparator<Int> { a, b -> a.compareTo(b) }, 20)
@@ -1265,18 +1948,16 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Ent
             return collectSolidShapes(level, entity, box).none { Shapes.joinIsNotEmpty(it, boxShape, net.minecraft.world.phys.shapes.BooleanOp.AND) }
         }
 
+        /** Свободен ли объём [box] от блоков (листва по конфигу); сущности не учитываются, как и при полёте аппарата. */
+        @JvmStatic
+        fun isVolumeFreeOfBlocks(level: Level, entity: Entity, box: AABB): Boolean {
+            val boxShape = Shapes.create(box)
+            return collectSolidShapes(level, entity, box).none { Shapes.joinIsNotEmpty(it, boxShape, net.minecraft.world.phys.shapes.BooleanOp.AND) }
+        }
+
         @JvmStatic
         fun controlRange(viewDistanceChunks: Int): Double =
             ((viewDistanceChunks - 1) * 16.0).coerceAtLeast(48.0)
-
-        /** Точные курс и тангаж корпуса (пакет движения передаёт их с шагом 1,4 градуса). */
-        @JvmField
-        val BODY_YAW: EntityDataAccessor<Float> =
-            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.FLOAT)
-
-        @JvmField
-        val BODY_PITCH: EntityDataAccessor<Float> =
-            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.FLOAT)
 
         @JvmField
         val LAUNCH_POS: EntityDataAccessor<Optional<BlockPos>> =
