@@ -103,7 +103,17 @@ public abstract class CameraMixin {
                                 start.z - railForward.z * d + railUp.z * 1.1));
                         setPosition(p.x, p.y, p.z);
                     }
+                    Camera camera = (Camera) (Object) this;
+                    WingDroneCameraClient.rememberRailView(camera.getYRot(), camera.getXRot(), camera.getPosition());
                     info.cancel();
+                } else {
+                    // Пуск: на пусковой аппарата уже нет, а новый ещё не найден. Держим последний кадр с рельсы
+                    WingDroneCameraClient.RailView held = WingDroneCameraClient.handoffView();
+                    if (held != null) {
+                        setRotation(held.getYaw(), held.getPitch());
+                        setPosition(held.getPosition().x, held.getPosition().y, held.getPosition().z);
+                        info.cancel();
+                    }
                 }
                 return;
             }
