@@ -236,9 +236,9 @@ object WingDroneConfig {
     val ENERGY_COST_RATE = buildServerConfig {
         push("fuel")
 
-        comment("Fuel is the vehicle energy, as on the A-10: capacity is MaxEnergy in data/superbwarfare/sbw/vehicles/wing_drone.json (0 = no fuel limit), and every tick the engine burns energy_cost_rate * |power|. The A-10 value is 256. With the default MaxEnergy 460800 a full tank lasts 90 s at 100% power. Out of energy the engine stops and the drone glides (controls still work)")
-        comment("Топливо - это энергия техники, как у A-10: ёмкость задаёт MaxEnergy в data/superbwarfare/sbw/vehicles/wing_drone.json (0 = без ограничения), а каждый тик двигатель тратит energy_cost_rate * |тяга|. У A-10 значение 256. При MaxEnergy 460800 по умолчанию полного бака хватает на 90 с при мощности 100%. Без энергии двигатель глохнет и аппарат планирует (управление работает)")
-        defineInRange("energy_cost_rate", 256.0, 0.0, 1000000.0)
+        comment("Fuel is the vehicle energy, as on the A-10: capacity is MaxEnergy in data/superbwarfare/sbw/vehicles/wing_drone.json (0 = no fuel limit), and every tick the engine burns energy_cost_rate * |power|. The A-10 value is 256, the Wing Drone default is 200. With the default MaxEnergy 460800 a full tank lasts 115 s at 100% power. Out of energy the engine stops and the drone glides (controls still work)")
+        comment("Топливо - это энергия техники, как у A-10: ёмкость задаёт MaxEnergy в data/superbwarfare/sbw/vehicles/wing_drone.json (0 = без ограничения), а каждый тик двигатель тратит energy_cost_rate * |тяга|. У A-10 значение 256, у Wing Drone по умолчанию 200. При MaxEnergy 460800 по умолчанию полного бака хватает на 115 с при мощности 100%. Без энергии двигатель глохнет и аппарат планирует (управление работает)")
+        defineInRange("energy_cost_rate", 200.0, 0.0, 1000000.0)
     }
 
     @JvmField
