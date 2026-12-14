@@ -1,6 +1,8 @@
 package com.atsuishio.superbwarfare.client.overlay
 
 import com.atsuishio.superbwarfare.Mod.Companion.loc
+import com.atsuishio.superbwarfare.client.WingDroneControlClient
+import com.atsuishio.superbwarfare.client.WingDroneKeyMappings
 import com.atsuishio.superbwarfare.client.WingDroneThermalClient
 import com.atsuishio.superbwarfare.client.WingDroneWarningClient
 import com.atsuishio.superbwarfare.client.WingDroneZoomHandler
@@ -32,7 +34,6 @@ import net.minecraft.world.level.ClipContext
 import net.minecraft.world.phys.Vec3
 import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.api.distmarker.OnlyIn
-import kotlin.math.abs
 
 @OnlyIn(Dist.CLIENT)
 object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
@@ -231,6 +232,35 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         g.pose().popPose()
     }
 
+    private var vsDroneId = -1
+    /** Автопилот: высота и курс, взятые в момент включения (клиентская копия для HUD; регулирует сервер по своим тем же числам). */
+    private var autopilotWasOn = false
+    private var autopilotAltitude = 0.0
+    private var autopilotHeading = 0f
+    private var vsTick = 0
+    private var vsLastY = 0.0
+    private var vsValue = 0.0
+
+    /**
+     * Вертикальная скорость, м/с, по изменению высоты аппарата на клиенте (а не по deltaMovement, который приходит
+     * от сервера отдельно и на HUD оставался нулём). Замер раз в тик, со сглаживанием: позиция догоняет сервер рывками.
+     */
+    private fun verticalSpeed(drone: WingDroneEntity): Double {
+        val ticks = drone.tickCount - vsTick
+        if (drone.id != vsDroneId || ticks < 0 || ticks > 20) {
+            // Другой аппарат или HUD долго не рисовался: начинаем замер заново
+            vsDroneId = drone.id
+            vsValue = 0.0
+        } else if (ticks == 0) {
+            return vsValue
+        } else {
+            vsValue += ((drone.y - vsLastY) / ticks * 20.0 - vsValue) * 0.2
+        }
+        vsTick = drone.tickCount
+        vsLastY = drone.y
+        return vsValue
+    }
+
     /**
      * Центральный блок как у A-10 в третьем лице: лестница тангажа по бокам (hud_line_3p), дуги крена (roll_hud_3p),
      * прицельная планка, которая наклоняется вместе с креном аппарата, скорость и вертикальная скорость сверху,
@@ -242,7 +272,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             roll = wingDrone.getBank(partialTick),
             yaw = wingDrone.getYaw(partialTick),
             speedKmh = wingDrone.deltaMovement.length() * 72.0,
-            vy = wingDrone.deltaMovement.y * 20.0,
+            vy = verticalSpeed(wingDrone),
             altitude = wingDrone.y
         )
     }
@@ -335,6 +365,32 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
 
     private fun format0DSafe(value: Double): String = Math.round(value).toString()
 
+    /**
+     * Список клавиш в левом верхнем углу: «название: клавиша». Клавиши берутся из настроек управления (верно и после
+     * переназначения). Включённые режимы подсвечиваются зелёным.
+     */
+    private fun RenderContext.renderKeyHints(startY: Int) {
+        val g = guiGraphics
+        val font = mc.font
+        val on = 0xFF55FF55.toInt()
+        class Hint(val name: String, val mapping: net.minecraft.client.KeyMapping, val active: Boolean = false)
+        val hints = listOf(
+            Hint("free_look", WingDroneKeyMappings.FREE_LOOK),
+            Hint("thermal", WingDroneKeyMappings.THERMAL, WingDroneThermalClient.isOn()),
+            Hint("auto_level", WingDroneKeyMappings.AUTO_LEVEL, WingDroneControlClient.autoLevelEnabled),
+            Hint("autopilot", WingDroneKeyMappings.AUTOPILOT, WingDroneControlClient.autopilotEnabled),
+            Hint("orbit", WingDroneKeyMappings.ORBIT, WingDroneControlClient.orbitEnabled)
+        )
+        var line = startY
+        for (h in hints) {
+            val text = Component.translatable("hud.superbwarfare.wing_drone.keys.${h.name}")
+                .append(Component.literal(": "))
+                .append(Component.literal(h.mapping.translatedKeyMessage.string))
+            g.drawString(font, text, 12, line, if (h.active) on else -1, false)
+            line += 10
+        }
+    }
+
     private fun RenderContext.renderOnRail(launcher: com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity) {
         renderFpvFrame()
         renderAttitudeOnRail(launcher)
@@ -353,7 +409,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             )
         }
         if (launcher.getRailPower() >= com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER) {
-            guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_launch"), 12, 62, cyan, false)
+            guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_launch", WingDroneKeyMappings.LAUNCH.translatedKeyMessage.string), 12, 62, cyan, false)
         }
         // Мощность двигателя: то же место, что и в полёте (место «ПТР» у FPV). Взлёт по пробелу, когда мощность
         // не ниже порога (Ctrl добавляет, Shift убавляет).
@@ -474,6 +530,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         }
         renderFpvFrame()
         renderAttitude(wingDrone)
+        renderKeyHints(12)
         val graphics = guiGraphics
         val font = mc.font
         // Раскладка как у FPV Drone (DroneHudOverlay): левая колонка начинается там же, где у FPV «ЗДР» (центр - 77, центр + 33),
@@ -510,12 +567,14 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
 
         // Потеря сигнала как у FPV Drone (DroneHudOverlay): красная надпись «ПОТЕРЯ СИГНАЛА» над прицелом, когда до предела
         // дальности остаётся меньше 48 блоков, и красные «ДАЛЬН»/«ДИСТ». Предел берётся с сервера (CONTROL_RANGE), метрика
-        // та же, что на сервере (max по X и Z).
+        // та же, что на сервере (расстояние по прямой в горизонтали).
         val state = wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE)
         val operatorDistance = player.position().subtract(wingDrone.position()).horizontalDistance()
         val controlRange = wingDrone.entityData.get(WingDroneEntity.CONTROL_RANGE).toDouble()
-        val serverDistance = maxOf(abs(player.x - wingDrone.x), abs(player.z - wingDrone.z))
-        val signalWarning = state != 0 || (controlRange > 0.0 && serverDistance > controlRange - 48)
+        val serverDistance = Math.hypot(player.x - wingDrone.x, player.z - wingDrone.z)
+        val ceiling = wingDrone.entityData.get(WingDroneEntity.MAX_ALTITUDE)
+        val altitudeWarning = ceiling > 0 && wingDrone.y > ceiling - WingDroneEntity.ALTITUDE_WARNING_MARGIN
+        val signalWarning = state != 0 || altitudeWarning || (controlRange > 0.0 && serverDistance > controlRange - 48)
         val infoColor = if (signalWarning) -65536 else white
         if (signalWarning) {
             // Центрируем по ширине строки: фиксированное смещение -18 (как у FPV) уводило надпись вправо от центра прицела
@@ -564,7 +623,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         // Режим камеры: THERMAL при включённом тепловизоре, под строкой AGL / топлива
         if (WingDroneThermalClient.isOn()) {
             graphics.drawString(
-                font, Component.translatable("hud.superbwarfare.wing_drone.thermal"),
+                font, Component.translatable("hud.superbwarfare.wing_drone.thermal", WingDroneKeyMappings.THERMAL.translatedKeyMessage.string),
                 x, y + 27, white, false
             )
         }
@@ -580,6 +639,56 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
                 ),
                 x, y + 36, stallColor, false
             )
+        }
+
+        // Авто-выравнивание носа: ВКЛ/ВЫКЛ и клавиша переключения (берётся из настроек управления, поэтому подсказка верна и после переназначения)
+        if (!wingDrone.isCrashing()) {
+            val levelOn = WingDroneControlClient.autoLevelEnabled
+            val keyName = WingDroneKeyMappings.AUTO_LEVEL.translatedKeyMessage.string
+            graphics.drawString(
+                font,
+                Component.translatable(
+                    if (levelOn) "hud.superbwarfare.wing_drone.auto_level_on" else "hud.superbwarfare.wing_drone.auto_level_off", keyName
+                ),
+                x, y + 45, if (levelOn) 0x55FF55 else 0xFF6B00, false
+            )
+        }
+
+        // Автопилот: ВКЛ с запомненными высотой и курсом (оранжево-зелёным, как индикатор выравнивания) или ВЫКЛ с подсказкой клавиши
+        if (!wingDrone.isCrashing()) {
+            val autopilotOn = WingDroneControlClient.autopilotEnabled
+            if (autopilotOn && !autopilotWasOn) {
+                autopilotAltitude = wingDrone.y
+                autopilotHeading = (((wingDrone.getYaw(partialTick) + 180f) % 360f) + 360f) % 360f
+            }
+            autopilotWasOn = autopilotOn
+            val keyName = WingDroneKeyMappings.AUTOPILOT.translatedKeyMessage.string
+            val line = if (autopilotOn) {
+                Component.translatable(
+                    "hud.superbwarfare.wing_drone.autopilot_on", keyName,
+                    format0DSafe(autopilotAltitude), String.format("%03d", Math.round(autopilotHeading) % 360)
+                )
+            } else {
+                Component.translatable("hud.superbwarfare.wing_drone.autopilot_off", keyName)
+            }
+            graphics.drawString(font, line, x, y + 54, if (autopilotOn) 0x55FF55 else white, false)
+        } else {
+            autopilotWasOn = false
+        }
+
+        // Облёт точки: ВКЛ с радиусом круга и расстоянием до центра или ВЫКЛ с подсказкой клавиши. Состояние с сервера (isOrbiting), клавиша из настроек
+        if (!wingDrone.isCrashing()) {
+            val orbitKey = WingDroneKeyMappings.ORBIT.translatedKeyMessage.string
+            val orbiting = wingDrone.isOrbiting()
+            val orbitLine = if (orbiting) {
+                Component.translatable(
+                    "hud.superbwarfare.wing_drone.orbit_on", orbitKey,
+                    wingDrone.getOrbitRadius().toString(), format0DSafe(wingDrone.position().distanceTo(wingDrone.getOrbitCenter()))
+                )
+            } else {
+                Component.translatable("hud.superbwarfare.wing_drone.orbit_off", orbitKey)
+            }
+            graphics.drawString(font, orbitLine, x, y + 63, if (orbiting) 0x55FF55 else white, false)
         }
 
         val ground = WingDroneWarningClient.heightAboveGround
@@ -602,12 +711,24 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             }
         }
         // Повреждение: «ДВИГАТЕЛЬ ПОВРЕЖДЁН» оранжевым, «ПОДБИТ» красным (мигает); строка над предупреждением об энергии
-        if (wingDrone.isShotUp() || wingDrone.isEngineDamaged()) {
+        // Низкая мощность (ниже порога, см. updateLowPower): мигающая красная надпись на той же строке; приоритетнее «подбит»/«повреждён»
+        val lowPowerState = wingDrone.getLowPowerState()
+        if (lowPowerState > 0) {
+            if (WingDroneWarningClient.blinkOn()) {
+                val label = Component.translatable("hud.superbwarfare.wing_drone.low_power")
+                graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 79, -65536, false)
+            }
+        } else if (wingDrone.isShotUp() || wingDrone.isEngineDamaged()) {
             val shotUp = wingDrone.isShotUp()
             if (!shotUp || WingDroneWarningClient.blinkOn()) {
                 val label = Component.translatable(if (shotUp) "hud.superbwarfare.wing_drone.shot_up" else "hud.superbwarfare.wing_drone.engine_damaged")
                 graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 79, if (shotUp) -65536 else 0xFF6B00, false)
             }
+        }
+        // Повреждённые рули: «РУЛИ ПОВРЕЖДЕНЫ» оранжевым, постоянно (аппарат ещё управляем); над строкой повреждения двигателя и срыва
+        if (wingDrone.areControlsDamaged() && !wingDrone.isShotUp() && !wingDrone.isCrashing()) {
+            val label = Component.translatable("hud.superbwarfare.wing_drone.controls_damaged")
+            graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 99, 0xFF6B00, false)
         }
         // Срыв потока: «СРЫВ» мигает, оранжевый в начале срыва, красный при глубоком (от 50%); строка над предупреждением о повреждении
         val stallPercent = wingDrone.getStallPercent()
