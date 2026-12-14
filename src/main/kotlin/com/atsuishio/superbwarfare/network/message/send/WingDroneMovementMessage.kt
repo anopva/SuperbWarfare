@@ -31,6 +31,11 @@ data class WingDroneMovementMessage(val keys: Short, val pitch: Float, val roll:
             return
         }
         val wingDrone = EntityFindUtil.findEntity(player.level(), id) as? WingDroneEntity ?: return
+        if (candidate !== stack || !tag.getBoolean(WingDroneMonitorItem.USING)) {
+            // Выход из монитора: отпускаем клавиши и ручку, режимы не трогаем
+            if (wingDrone.getController() == player.stringUUID) wingDrone.clearInput()
+            return
+        }
         wingDrone.acceptInput(player.stringUUID, keys, pitch, roll)
     }
 }
