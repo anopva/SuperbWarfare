@@ -1440,6 +1440,7 @@
   "tips.superbwarfare.wing_drone_launcher.charged": "Заряжено: %s%%",
   "tips.superbwarfare.wing_drone_launcher.fuel_full": "Топливный бак полон",
   "tips.superbwarfare.wing_drone_launcher.battery_empty": "Батарея пуста. Топливо: %s%%",
+  "tips.superbwarfare.wing_drone_launcher.low_fuel": "Мало топлива для запуска двигателя (%s%%, нужно не меньше %s%%). Зарядите пусковую",
   "tips.superbwarfare.wing_drone_launcher.no_energy": "Нет топлива. Положите батарею в инвентарь пусковой (Shift+E) или кликните по пусковой батареей правой кнопкой",
   "des.superbwarfare.wing_drone.energy": "Накоплено энергии: %s FE",
   "hud.superbwarfare.wing_drone.engine_damaged": "ДВИГАТЕЛЬ ПОВРЕЖДЁН",

@@ -1488,6 +1488,7 @@
   "tips.superbwarfare.wing_drone_launcher.charged": "Charged: %s%%",
   "tips.superbwarfare.wing_drone_launcher.fuel_full": "The fuel tank is full",
   "tips.superbwarfare.wing_drone_launcher.battery_empty": "The battery is empty. Fuel: %s%%",
+  "tips.superbwarfare.wing_drone_launcher.low_fuel": "Not enough fuel to start the engine (%s%%, need at least %s%%). Charge the launcher",
   "tips.superbwarfare.wing_drone_launcher.no_energy": "No fuel. Put a battery into the launcher inventory (Shift+E) or right-click the launcher with a battery",
   "des.superbwarfare.wing_drone.energy": "Stored energy: %s FE",
   "hud.superbwarfare.wing_drone.engine_damaged": "ENGINE DAMAGED",
