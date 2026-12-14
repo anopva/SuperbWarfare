@@ -13,7 +13,6 @@ import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
-import net.minecraft.world.item.Rarity
 import net.minecraft.world.item.TooltipFlag
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
@@ -30,7 +29,7 @@ import net.minecraftforge.api.distmarker.OnlyIn
  * ПКМ в воздухе включает режим управления.
  * Отключение монитора аппарат не уничтожает.
  */
-class WingDroneMonitorItem : Item(Properties().stacksTo(1).rarity(Rarity.UNCOMMON)) {
+class WingDroneMonitorItem : Item(Properties().stacksTo(1)) {
 
     /**
      * Как у FPV-монитора, use() выполняется и на клиенте, и на сервере: флаг Using (а с ним камера и HUD) переключается

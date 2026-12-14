@@ -9,7 +9,7 @@ import net.minecraft.world.item.TooltipFlag
 import net.minecraft.world.level.Level
 
 /** Беспилотник «Wing Drone». Кладётся на направляющую пусковой правым кликом по развёрнутой установке. */
-class WingDroneItem : Item(Properties().stacksTo(4).rarity(Rarity.RARE)) {
+class WingDroneItem : Item(Properties().stacksTo(4).rarity(Rarity.UNCOMMON)) {
     override fun appendHoverText(
         pStack: ItemStack,
         pLevel: Level?,
