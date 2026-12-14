@@ -1,11 +1,12 @@
 package com.atsuishio.superbwarfare.client
 
+import com.atsuishio.superbwarfare.client.sound.WingDroneFlybySoundInstance
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
 import com.atsuishio.superbwarfare.init.ModItems
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
 import com.atsuishio.superbwarfare.tools.localPlayer
-import net.minecraft.sounds.SoundSource
+import net.minecraft.client.Minecraft
 import net.minecraft.util.Mth
 
 /**
@@ -36,10 +37,12 @@ object WingDroneFlybyClient {
         val speed = drone.deltaMovement.length()
         if (distance < FLYBY_RANGE && distance < previous && speed > 0.3) {
             drone.flybyCooldown = FLYBY_COOLDOWN_TICKS
-            drone.level().playLocalSound(
-                drone.x, drone.y, drone.z,
-                ModSounds.WING_DRONE_FLYBY.get(), SoundSource.NEUTRAL,
-                2f, Mth.clamp(0.85f + speed.toFloat() * 0.3f, 0.9f, 1.15f), false
+            // Звук привязан к аппарату: после взрыва или удаления он обрывается, а не доигрывает файл до конца
+            Minecraft.getInstance().soundManager.play(
+                WingDroneFlybySoundInstance(
+                    drone, ModSounds.WING_DRONE_FLYBY.get(),
+                    2f, Mth.clamp(0.85f + speed.toFloat() * 0.3f, 0.9f, 1.15f)
+                )
             )
         }
     }

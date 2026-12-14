@@ -13,13 +13,34 @@ import net.minecraftforge.fml.common.Mod
 @Mod.EventBusSubscriber(value = [Dist.CLIENT])
 object WingDroneControlClient {
     private var lastKeys: Short = -1
+
+    /** Авто-выравнивание включено (по умолчанию да). Переключается клавишей AUTO_LEVEL; читает и HUD. */
+    @JvmStatic
+    var autoLevelEnabled = true
+        private set
+    private var levelKeyWasDown = false
+
+    /** Автопилот (держать высоту и курс) включён. Переключается клавишей AUTOPILOT, снимается ручным управлением; читают камера и HUD. */
+    @JvmStatic
+    var autopilotEnabled = false
+        private set
+    private var autopilotKeyWasDown = false
+
+    /** Облёт точки включён. Переключается клавишей ORBIT, снимается ручным управлением или автопилотом; читают камера и HUD. */
+    @JvmStatic
+    var orbitEnabled = false
+        private set
+    private var orbitKeyWasDown = false
     private var tickCounter = 0
 
     @SubscribeEvent
     fun onClientTick(event: TickEvent.ClientTickEvent) {
         if (event.phase != TickEvent.Phase.END) return
         val mc = Minecraft.getInstance()
-        val player = mc.player ?: run { lastKeys = -1; return }
+        val player = mc.player ?: run {
+            lastKeys = -1; autoLevelEnabled = true; levelKeyWasDown = false; autopilotEnabled = false; autopilotKeyWasDown = false
+            orbitEnabled = false; orbitKeyWasDown = false; return
+        }
         val stack = player.mainHandItem
         val tag = stack.tag
         if (stack.item !== ModItems.WING_DRONE_MONITOR.get() || tag == null ||
@@ -37,6 +58,13 @@ object WingDroneControlClient {
                 lastKeys = railKeys
                 return
             }
+            // Управление дроном не идёт: выравнивание снова по умолчанию включено
+            autoLevelEnabled = true
+            levelKeyWasDown = false
+            autopilotEnabled = false
+            autopilotKeyWasDown = false
+            orbitEnabled = false
+            orbitKeyWasDown = false
             if (lastKeys != 0.toShort()) {
                 sendPacketToServer(WingDroneMovementMessage(0, 0f, 0f))
                 lastKeys = 0
@@ -52,6 +80,28 @@ object WingDroneControlClient {
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.PITCH_DOWN)) keys = (keys.toInt() or 8).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) keys = (keys.toInt() or 16).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) keys = (keys.toInt() or 32).toShort()
+        // Клавиша выравнивания переключает режим по нажатию (не по удержанию). Бит 128 = выравнивание ВЫКЛючено.
+        val levelDown = WingDroneKeyMappings.isHeld(WingDroneKeyMappings.AUTO_LEVEL)
+        if (levelDown && !levelKeyWasDown) autoLevelEnabled = !autoLevelEnabled
+        levelKeyWasDown = levelDown
+        if (!autoLevelEnabled) keys = (keys.toInt() or 128).toShort()
+        // Автопилот: клавиша переключает; любая ручная клавиша тангажа или крена (W/S/A/D) его снимает, мышь на это не влияет
+        // (пока он включён, мышь двигает камеру, а не рулит). Бит 256 = автопилот включён.
+        val autopilotDown = WingDroneKeyMappings.isHeld(WingDroneKeyMappings.AUTOPILOT)
+        if (autopilotDown && !autopilotKeyWasDown) autopilotEnabled = !autopilotEnabled
+        autopilotKeyWasDown = autopilotDown
+        if (autopilotEnabled && (keys.toInt() and 15) != 0) autopilotEnabled = false
+        // Облёт точки: клавиша переключает; автопилот и облёт взаимно исключают друг друга; W/S/A/D снимают облёт. Бит 512 = облёт включён.
+        val orbitDown = WingDroneKeyMappings.isHeld(WingDroneKeyMappings.ORBIT)
+        if (orbitDown && !orbitKeyWasDown) {
+            orbitEnabled = !orbitEnabled
+            if (orbitEnabled) autopilotEnabled = false
+        }
+        orbitKeyWasDown = orbitDown
+        if (autopilotEnabled && orbitEnabled) orbitEnabled = false
+        if (orbitEnabled && (keys.toInt() and 15) != 0) orbitEnabled = false
+        if (autopilotEnabled) keys = (keys.toInt() or 256).toShort()
+        if (orbitEnabled) keys = (keys.toInt() or 512).toShort()
         // Отправляем состояние ввода каждый клиентский тик (20 Гц):
         // редкая отправка раз в 5 тиков давала задержку реакции до 250 мс.
         tickCounter++

@@ -103,10 +103,30 @@ object WingDroneCameraClient {
         if (!isActive(player)) return false
         val stack = player.mainHandItem
         if (WingDroneMonitorItem.findWingDrone(player.level(), stack) != null) return true
-        val launcherId = stack.tag?.getString(WingDroneMonitorItem.LINKED_LAUNCHER) ?: return false
-        val launcher = EntityFindUtil.findEntity(player.level(), launcherId) as? WingDroneLauncherEntity ?: return false
-        return launcher.hasDrone()
+        val launcherId = stack.tag?.getString(WingDroneMonitorItem.LINKED_LAUNCHER)
+        val launcher = launcherId?.let { EntityFindUtil.findEntity(player.level(), it) } as? WingDroneLauncherEntity
+        return launcher?.hasDrone() == true || handoffView() != null
     }
+
+    /** Последний кадр камеры на направляющей. */
+    class RailView(val yaw: Float, val pitch: Float, val position: Vec3, val nanos: Long)
+
+    private var railView: RailView? = null
+
+    /** Сколько держать кадр направляющей, пока клиент не получил новый аппарат и новую привязку монитора. */
+    private const val HANDOFF_NANOS = 300_000_000L
+
+    @JvmStatic
+    fun rememberRailView(yaw: Float, pitch: Float, position: Vec3) {
+        railView = RailView(yaw, pitch, position, System.nanoTime())
+    }
+
+    /**
+     * В момент пуска пусковая, аппарат и предмет-монитор синхронизируются разными пакетами. В этом промежутке камера
+     * возвращалась к игроку и в кадр попадала его рука с монитором (тёмная вспышка). Пока он длится, держим вид с рельсы.
+     */
+    @JvmStatic
+    fun handoffView(): RailView? = railView?.takeIf { System.nanoTime() - it.nanos < HANDOFF_NANOS }
 
     private fun isActive(player: LocalPlayer): Boolean {
         val stack = player.mainHandItem
@@ -126,7 +146,10 @@ object WingDroneCameraClient {
     fun isOperatorView(wingDrone: WingDroneEntity): Boolean {
         val player = Minecraft.getInstance().player ?: return false
         if (!isActive(player) || !firstPersonCamera()) return false
-        return player.mainHandItem.tag?.getString(WingDroneMonitorItem.LINKED_WING_DRONE) == wingDrone.stringUUID
+        if (player.mainHandItem.tag?.getString(WingDroneMonitorItem.LINKED_WING_DRONE) == wingDrone.stringUUID) return true
+        // Пуск: аппарат уже появился, а привязка монитора ещё не пришла. Камера стоит внутри него, фюзеляж скрываем
+        val held = handoffView() ?: return false
+        return wingDrone.position().distanceToSqr(held.position) < 4.0
     }
 
     /** Локальный игрок смотрит от первого лица через камеру аппарата, лежащего на рельсе именно этой пусковой. */
@@ -223,7 +246,7 @@ object WingDroneCameraClient {
         val dy = Mth.wrapDegrees(player.yRot - anchorYaw)
         val dp = player.xRot - anchorPitch
         val flying = flyingDrone(player)
-        val steering = flying && !WingDroneKeyMappings.isHeld(WingDroneKeyMappings.FREE_LOOK)
+        val steering = flying && !WingDroneKeyMappings.isHeld(WingDroneKeyMappings.FREE_LOOK) && !WingDroneControlClient.autopilotEnabled && !WingDroneControlClient.orbitEnabled
         // Без клавиши обзора камера в полёте плавно возвращается по курсу аппарата
         val now = System.nanoTime()
         val dt = ((now - lastRecenterNanos) / 1_000_000_000.0).coerceIn(0.0, 0.05)

@@ -90,6 +90,27 @@ object WingDroneKeyMappings {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, ModKeyMappings.CATEGORY
     )
 
+    /** Авто-выравнивание носа: переключатель вкл/выкл (по умолчанию G). */
+    @JvmField
+    val AUTO_LEVEL = KeyMapping(
+        "key.superbwarfare.wing_drone_auto_level", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, ModKeyMappings.CATEGORY
+    )
+
+    /** Автопилот: держать текущие высоту и курс, пока мышь свободна для камеры (по умолчанию B). */
+    @JvmField
+    val AUTOPILOT = KeyMapping(
+        "key.superbwarfare.wing_drone_autopilot", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, ModKeyMappings.CATEGORY
+    )
+
+    /** Облёт точки: кружить вокруг точки, на которую смотрит камера (по умолчанию L). */
+    @JvmField
+    val ORBIT = KeyMapping(
+        "key.superbwarfare.wing_drone_orbit", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_L, ModKeyMappings.CATEGORY
+    )
+
     @SubscribeEvent
     fun register(event: RegisterKeyMappingsEvent) {
         event.register(YAW_LEFT)
@@ -101,6 +122,9 @@ object WingDroneKeyMappings {
         event.register(LAUNCH)
         event.register(FREE_LOOK)
         event.register(THERMAL)
+        event.register(AUTO_LEVEL)
+        event.register(AUTOPILOT)
+        event.register(ORBIT)
     }
 
     /**

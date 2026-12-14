@@ -13,7 +13,6 @@ import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.event.TickEvent
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod
-import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -31,6 +30,7 @@ object WingDroneWarningClient {
     @JvmStatic var lowAltitude = false; private set
     @JvmStatic var stalling = false; private set
     @JvmStatic var stallNear = false; private set
+    @JvmStatic var lowPower = false; private set
 
     private var ticks = 0
 
@@ -43,6 +43,7 @@ object WingDroneWarningClient {
         lowAltitude = false
         stalling = false
         stallNear = false
+        lowPower = false
     }
 
     @SubscribeEvent
@@ -73,13 +74,16 @@ object WingDroneWarningClient {
         lowAltitude = !crashing && lowAltitudeLimit > 0.0 && heightAboveGround in 0.0..lowAltitudeLimit
         stalling = !crashing && drone.getStallPercent() > 0
         stallNear = !crashing && !stalling && drone.isStallNear()
+        lowPower = drone.getLowPowerState() > 0
         if (!WingDroneClientConfig.WARNING_SOUND.get()) return
 
         // Предупреждение о дальности («ПОТЕРЯ СИГНАЛА», за 48 блоков до предела) без звука, как у FPV: пока оно показывается,
         // никакие писки не играют (условие то же, что у красной надписи в WingDroneHudOverlay)
         val controlRange = drone.entityData.get(WingDroneEntity.CONTROL_RANGE).toDouble()
-        val serverDistance = max(abs(player.x - drone.x), abs(player.z - drone.z))
+        val serverDistance = Math.hypot(player.x - drone.x, player.z - drone.z)
+        val ceiling = drone.entityData.get(WingDroneEntity.MAX_ALTITUDE)
         val rangeWarning = drone.entityData.get(WingDroneEntity.SIGNAL_STATE) != 0 ||
+            (ceiling > 0 && drone.y > ceiling - WingDroneEntity.ALTITUDE_WARNING_MARGIN) ||
             (controlRange > 0.0 && serverDistance > controlRange - 48)
         if (rangeWarning) return
 
@@ -91,6 +95,11 @@ object WingDroneWarningClient {
         // Приближение срыва: редкий сигнал пониже, чтобы отличался от самого срыва
         if (stallNear && ticks % 10 == 0) {
             mc.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BIT.value(), 1.5f, 0.4f))
+        }
+
+        // Низкая мощность: ровный сигнал раз в 8 тиков, пока мощность ниже порога (и пока аппарат падает из-за неё)
+        if (lowPower && ticks % 8 == 0) {
+            mc.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BIT.value(), 1.2f, 0.5f))
         }
 
         // Зуммер только на низкой высоте; у потери сигнала, как у FPV Drone, звука нет
