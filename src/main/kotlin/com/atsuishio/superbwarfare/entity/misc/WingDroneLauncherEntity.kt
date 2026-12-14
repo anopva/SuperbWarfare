@@ -254,8 +254,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         return !this.isRemoved
     }
 
-    /** Обычная коробка сущности не твёрдая: твёрдость даёт общая система OBB транспорта (см. [getOBBs]). */
-    override fun canBeCollidedWith(): Boolean = false
+    /**
+     * Твёрдость как у миномёта: обычная коробка сущности 0.8 x 1.4 (см. [refreshLauncherCollisionBox]), а не выталкивание из OBB.
+     * Игроки и мобы упираются в неё и встают на неё обычной ванильной коллизией, без подёргиваний.
+     */
+    override fun canBeCollidedWith(): Boolean = !this.isRemoved
 
     /** Установку нельзя сдвинуть толчком: она стоит на месте, как миномёт на опорной плите. */
     override fun isPushable(): Boolean = false
@@ -287,6 +290,24 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     /** Пустой бак аппарата на рельсе (клиент и сервер): топливо включено, а энергии нет. */
     fun isTankEmpty(): Boolean = hasDrone() && this.entityData.get(DRONE_CAPACITY) > 0 && this.entityData.get(DRONE_ENERGY) <= 0
+
+    /** Доля топлива в баке аппарата на рельсе, 0..100 (целых процентов), для сообщений. */
+    private fun fuelPercent(): Int {
+        val capacity = this.entityData.get(DRONE_CAPACITY)
+        if (capacity <= 0) return 100
+        return (this.entityData.get(DRONE_ENERGY).toLong() * 100L / capacity).toInt()
+    }
+
+    /**
+     * Топлива слишком мало, чтобы завести двигатель: бак пуст или в нём меньше [WingDroneConfig.MIN_START_FUEL_PERCENT] процентов.
+     * Не действует, если топливо отключено (MaxEnergy = 0) или аппарата нет. Работающий двигатель не глохнет из-за этого порога.
+     */
+    fun isFuelTooLowToStart(): Boolean {
+        val capacity = this.entityData.get(DRONE_CAPACITY)
+        if (!hasDrone() || capacity <= 0) return false
+        val energy = this.entityData.get(DRONE_ENERGY)
+        return energy <= 0 || energy.toLong() * 100L < capacity.toLong() * WingDroneConfig.MIN_START_FUEL_PERCENT.get()
+    }
 
     private fun setRailPower(value: Double) {
         railPowerExact = value.coerceIn(0.0, if (isTankEmpty()) NO_ENERGY_POWER_CAP else 100.0)
@@ -660,7 +681,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     override fun supportEntities() {
         supportObbs.clear()
-        supportObbs.add(solidBlockObb)
+        // Сама установка твёрдая обычной коробкой сущности (canBeCollidedWith), как миномёт; опорой по OBB остаётся только аппарат на рельсе
         for (i in launcherCollisionObbs.size until allObbs.size) supportObbs.add(allObbs[i])
         // Соседние установки (одна поставлена на другую) опора вытесняет вбок: сохраняем их положение и возвращаем по горизонтали.
         // По вертикали опора остаётся: установка на установке стоит сверху, как на блоке.
@@ -842,6 +863,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * Пересчитать общую коробку сущности и OBB по модели: коробка охватывает основание, рельсу, сошки и аппарат и не уходит
      * ниже земли (по ней идёт выбор предмета в руке и обычные запросы мира), твёрдость даёт список OBB.
      */
+    /** Коробка, охватывающая основание, рельсу, сошки и аппарат (раньше это была коробка сущности). Нужна для поиска наступивших на аппарат. */
+    private var partsBox: AABB = AABB(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
     private fun refreshLauncherCollisionBox() {
         val boxes = computePartBoxes()
         var union = boxes[0]
@@ -853,7 +877,13 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             for (b in droneBoxes) all = all.minmax(b)
             union = union.minmax(AABB(all.minX, this.y, all.minZ, all.maxX, maxOf(all.maxY, this.y + MIN_SOLID_HEIGHT), all.maxZ))
         }
-        this.boundingBox = union
+        partsBox = union
+        // Коробка сущности как у миномёта (0.8 x 1.4 от земли по центру): по ней идёт обычная ванильная коллизия.
+        // Попадания, прицел и клик идут по OBB (общая система базы), им коробка частей не нужна.
+        this.boundingBox = AABB(
+            this.x - SOLID_BLOCK_HALF, this.y, this.z - SOLID_BLOCK_HALF,
+            this.x + SOLID_BLOCK_HALF, this.y + LAUNCHER_SOLID_HEIGHT, this.z + SOLID_BLOCK_HALF
+        )
         computeModelObbs()
     }
 
@@ -867,7 +897,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val droneObbs = allObbs.drop(launcherCollisionObbs.size)
         if (droneObbs.isEmpty()) return
         val candidates = this.level().getEntitiesOfClass(
-            net.minecraft.world.entity.LivingEntity::class.java, this.boundingBox.inflate(0.1, 0.4, 0.1)
+            net.minecraft.world.entity.LivingEntity::class.java, partsBox.inflate(0.1, 0.4, 0.1)
         ) { it.isAlive && !it.isSpectator && it.onGround() }
         for (entity in candidates) {
             val feet = entity.boundingBox
@@ -1181,7 +1211,23 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (level.gameTime - railInputTime > 5L) railThrottleInput = 0
         val up = (railThrottleInput and 16) != 0
         val down = (railThrottleInput and 32) != 0
-        if (up != down) setRailPower(railPowerExact + if (up) RAIL_POWER_STEP else -RAIL_POWER_STEP)
+
+        // Рычаг не держится, мощность сама сходит к нулю, даже если оператор в мониторе и жмёт Ctrl, когда: бак пуст (мощность при
+        // этом и так не выше NO_ENERGY_POWER_CAP), либо двигатель не заведён и завестись не может (мало топлива или заглох без топлива)
+        val cannotStart = isTankEmpty() || (!isEngineRunning() && (isFuelTooLowToStart() || engineDiedNoEnergy))
+        if (cannotStart) {
+            if (up && level.gameTime >= noEnergyHintTick) {
+                noEnergyHintTick = level.gameTime + 60L
+                controller!!.displayClientMessage(
+                    Component.translatable(
+                        "tips.superbwarfare.wing_drone_launcher.low_fuel", fuelPercent(), WingDroneConfig.MIN_START_FUEL_PERCENT.get()
+                    ).withStyle(ChatFormatting.RED), true
+                )
+            }
+            if (railPowerExact > 0.0) setRailPower(railPowerExact - RAIL_POWER_IDLE_DECAY)
+        } else if (up != down) {
+            setRailPower(railPowerExact + if (up) RAIL_POWER_STEP else -RAIL_POWER_STEP)
+        }
 
         // Пустой бак (нет батареи или она села): мощность не выше 10%, двигатель покашляет и глохнет
         val noEnergy = isTankEmpty()
@@ -1199,7 +1245,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (railPowerExact <= 0.0) engineDiedNoEnergy = false
 
         // Двигатель заводится сам, когда есть мощность, и глохнет на нуле
-        if (railPowerExact > 0.0 && !isEngineRunning() && !engineDiedNoEnergy) startEngine()
+        if (railPowerExact > 0.0 && !isEngineRunning() && !engineDiedNoEnergy && !isFuelTooLowToStart()) startEngine()
         else if (railPowerExact <= 0.0 && isEngineRunning()) stopEngine(true)
         else if (noEnergy && isEngineRunning() && getEngineTicks() >= NO_ENERGY_STALL_TICKS) {
             // Без энергии двигатель не держится: звук остановки, винт выбегает по инерции. Завести снова можно, только вернув рычаг на 0
