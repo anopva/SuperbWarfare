@@ -72,15 +72,18 @@ class WingDroneLauncherModel : GeoModel<WingDroneLauncherEntity>() {
         // чтобы оставаться плоской), поэтому её опускают вместе с концом ножки сдвигом вдоль оси развала.
         val splayRad = Math.toRadians(LEG_SPLAY)
         val legAxisY = LEG_GEO_LENGTH * cos(splayRad)
-        val legScale = (1.0 + (attachHeight - FOOT_DROP) / legAxisY).toFloat().coerceIn(0.1f, 4f)
-        animationProcessor.getBone("leg_right_splay")?.scaleY = legScale
-        animationProcessor.getBone("leg_left_splay")?.scaleY = legScale
+        // Каждая ножка тянется до земли под своей пяткой: на краю блока или над ямой она длиннее (getLegDropPx), на ступеньке короче
+        applyLeg("leg_right", attachHeight + animatable.getLegDropPx(true), legAxisY, splayRad, 1.0)
+        applyLeg("leg_left", attachHeight + animatable.getLegDropPx(false), legAxisY, splayRad, -1.0)
+    }
 
+    private fun applyLeg(name: String, height: Double, legAxisY: Double, splayRad: Double, side: Double) {
+        val legScale = (1.0 + (height - FOOT_DROP) / legAxisY).toFloat().coerceIn(0.1f, MAX_LEG_SCALE)
+        animationProcessor.getBone(name + "_splay")?.scaleY = legScale
         val extra = LEG_GEO_LENGTH * (legScale - 1.0)
         val footDy = (-extra * cos(splayRad)).toFloat()
-        val footDx = (extra * sin(splayRad)).toFloat() * FOOT_X_SIGN
-        animationProcessor.getBone("leg_right_foot")?.let { it.posX = footDx; it.posY = footDy }
-        animationProcessor.getBone("leg_left_foot")?.let { it.posX = -footDx; it.posY = footDy }
+        val footDx = (extra * sin(splayRad)).toFloat() * FOOT_X_SIGN * side.toFloat()
+        animationProcessor.getBone(name + "_foot")?.let { it.posX = footDx; it.posY = footDy }
     }
 
     private fun foldLeg(name: String, seconds: Float, start: Float, side: Float) {
@@ -94,6 +97,8 @@ class WingDroneLauncherModel : GeoModel<WingDroneLauncherEntity>() {
 
     companion object {
         private const val LEG_UNFOLD_SECONDS = 0.65f
+        // Предел удлинения ножки (раньше 4): до 3 блоков глубины ямы под пяткой
+        private const val MAX_LEG_SCALE = 14f
         private const val LEG_FOLD_X = 70f
         private const val LEG_FOLD_Z = 16f
         // Если в игре платформа крутится в обратную сторону, поменяйте YAW_SIGN на 1f.
