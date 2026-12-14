@@ -19,7 +19,7 @@ import software.bernie.geckolib.renderer.GeoEntityRenderer
 /**
  * Wing Drone body rendering follows the original FPV Drone renderer:
  * apply body yaw, pitch and roll to the pose stack, then always render the
- * main aircraft model. The onboard-camera view must not hide the aircraft.
+ * whole aircraft model. The onboard-camera view must not hide the aircraft.
  */
 class WingDroneRenderer(context: EntityRendererProvider.Context) :
     GeoEntityRenderer<WingDroneEntity>(context, WingDroneModel()) {
@@ -34,28 +34,6 @@ class WingDroneRenderer(context: EntityRendererProvider.Context) :
         partialTick: Float
     ): RenderType = RenderType.entityCutout(getTextureLocation(animatable))
 
-    /**
-     * Из бортовой камеры (вид оператора от первого лица) корпус-фюзеляж не рисуется: камера стоит вплотную под ним, а он собран
-     * из множества перекрывающихся кубов, и изнутри / при срезе ближней плоскостью видна «пустая» начинка. Подвес, крылья,
-     * двигатель и винт остаются, снаружи (F5, другие игроки) модель рисуется целиком.
-     */
-    private var hideBodyCubes = false
-
-    override fun renderCubesOfBone(
-        poseStack: PoseStack,
-        bone: GeoBone,
-        buffer: VertexConsumer,
-        packedLight: Int,
-        packedOverlay: Int,
-        red: Float,
-        green: Float,
-        blue: Float,
-        alpha: Float
-    ) {
-        if (hideBodyCubes && bone.name == "body") return
-        super.renderCubesOfBone(poseStack, bone, buffer, packedLight, packedOverlay, red, green, blue, alpha)
-    }
-
     override fun render(
         entity: WingDroneEntity,
         entityYaw: Float,
@@ -64,7 +42,6 @@ class WingDroneRenderer(context: EntityRendererProvider.Context) :
         buffer: MultiBufferSource,
         packedLight: Int
     ) {
-        hideBodyCubes = WingDroneCameraClient.isOperatorView(entity)
         poseStack.pushPose()
         // Начало координат сущности (до масштаба и поворотов): от него снимаем положение трубы для дыма
         baseMatrix = Matrix4f(poseStack.last().pose())
@@ -124,9 +101,11 @@ class WingDroneRenderer(context: EntityRendererProvider.Context) :
             animatable.setRenderedExhaust(offset, back)
             animatable.emitExhaustFromRender(partialTick)
         }
+        // Нулевая прозрачность: entityCutout отбрасывает такие пиксели, корпус не виден, а расчёт трубы выше выполнен
+        val bodyAlpha = if (WingDroneCameraClient.hideOwnBody(animatable)) 0f else alpha
         super.renderRecursively(
             poseStack, animatable, bone, renderType, bufferSource, buffer,
-            isReRender, partialTick, packedLight, packedOverlay, red, green, blue, alpha
+            isReRender, partialTick, packedLight, packedOverlay, red, green, blue, bodyAlpha
         )
     }
 
