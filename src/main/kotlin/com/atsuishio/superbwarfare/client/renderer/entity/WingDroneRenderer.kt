@@ -111,6 +111,14 @@ class WingDroneRenderer(context: EntityRendererProvider.Context) :
         blue: Float,
         alpha: Float
     ) {
+        // Масштаб корня модели 0.5 задан и в анимациях, но у только что появившегося аппарата GeckoLib 6 тиков плавно
+        // переходит к первой анимации из исходной позы (масштаб 1): при сходе с пусковой модель на 0,3 с становилась
+        // вдвое крупнее, «прыгала» и проезжала частями перед бортовой камерой. Поэтому ставим масштаб прямо перед отрисовкой.
+        if (bone.name == "geran") {
+            bone.scaleX = ROOT_BONE_SCALE
+            bone.scaleY = ROOT_BONE_SCALE
+            bone.scaleZ = ROOT_BONE_SCALE
+        }
         if (bone.name == "propeller" && !isReRender) {
             val (offset, back) = WingDroneExhaustClient.captureTube(baseMatrix, poseStack.last().pose())
             animatable.setRenderedExhaust(offset, back)
@@ -128,5 +136,7 @@ class WingDroneRenderer(context: EntityRendererProvider.Context) :
 
     companion object {
         private const val MODEL_SCALE = 1.2f
+        /** То же значение, что "scale" кости geran в wing_drone.animation.json. */
+        private const val ROOT_BONE_SCALE = 0.5f
     }
 }

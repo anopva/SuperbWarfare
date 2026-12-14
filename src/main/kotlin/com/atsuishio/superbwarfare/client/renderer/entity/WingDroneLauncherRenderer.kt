@@ -229,7 +229,7 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
          * Пересчитано под масштаб 0.6 (Stage 40 увеличил его с 0.5, а позицию тогда не пересчитали, и аппарат
          * «повисал»: задняя часть с винтом уходила за упор рельсы, крюки не попадали на упоры).
          * По Y: нижние штифты крюков (y 7.7 в модели аппарата) садятся на площадку упоров рельсы (верх на 6.1):
-         * DRONE_Y = 6.1 - (12 + 0.6 * (7.7 - 12)) = -3.32.
+         * посадка ровно на 6.1 дала бы DRONE_Y = -3.3, но тогда лопасти проходят сквозь рельсу; аппарат и упоры подняты на 2.5: DRONE_Y = -0.8.
          * По Z: винт (задний край модели z 38.4) останавливается перед задним упором рельсы (z 16.8):
          * DRONE_Z = 0.6 - 0.6 * 38.4 = -22.44; крюки (z -4..0 и 10..14) ложатся на упоры, смещённые в геометрии рельсы
          * (кость drone_mount: z -24.7 и -16.2; в модели до этапа 102 ось была на 16 пикселей дальше, и значения были -6.4, -8.7 и -0.2).
@@ -238,7 +238,7 @@ class WingDroneLauncherRenderer(context: EntityRendererProvider.Context) :
          * При смене этих чисел меняйте вместе с ними DRONE_REL_Y и DRONE_REL_F в WingDroneLauncherEntity.
          */
         private const val DRONE_X = 0.0
-        private const val DRONE_Y = -3.3
+        private const val DRONE_Y = -0.8
         private const val DRONE_Z = -22.4
 
         private const val DRONE_PIVOT_Y = 12.0
