@@ -528,6 +528,10 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             currentLauncher()?.let { renderOnRail(it) }
             return
         }
+        // Связь пропала и идёт отсчёт до потери (SIGNAL_STATE > 0: вне дальности, выше потолка, нет монитора): экран мигает, как у FPV
+        // за пределом дальности: HUD и ЭЛТ-полосы видны вспышкой раз в 5 тиков, между вспышками чистая картинка камеры.
+        // После окончательной потери (SIGNAL_STATE < 0) мигания нет: аппарат падает, экран как раньше.
+        if (wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE) > 0 && !WingDroneWarningClient.signalBlinkOn()) return
         renderFpvFrame()
         renderAttitude(wingDrone)
         renderKeyHints(12)
@@ -728,7 +732,11 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         // Повреждённые рули: «РУЛИ ПОВРЕЖДЕНЫ» оранжевым, постоянно (аппарат ещё управляем); над строкой повреждения двигателя и срыва
         if (wingDrone.areControlsDamaged() && !wingDrone.isShotUp() && !wingDrone.isCrashing()) {
             val label = Component.translatable("hud.superbwarfare.wing_drone.controls_damaged")
-            graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 99, 0xFF6B00, false)
+            // На 5 px ниже прежнего, чтобы не касаться подписи курса компаса. Пока на строке между ней и «ДВИГАТЕЛЬ ПОВРЕЖДЁН»
+            // горит «СРЫВ»/«УГРОЗА СРЫВА» (не мигая, чтобы надпись не прыгала), остаётся прежняя высота: иначе строки наложились бы
+            val stallRowBusy = (wingDrone.getStallPercent() > 0 && !wingDrone.isCrashing()) || WingDroneWarningClient.stallNear
+            val controlsY = centerY - if (stallRowBusy) 99 else 94
+            graphics.drawString(font, label, centerX - font.width(label) / 2, controlsY, 0xFF6B00, false)
         }
         // Срыв потока: «СРЫВ» мигает, оранжевый в начале срыва, красный при глубоком (от 50%); строка над предупреждением о повреждении
         val stallPercent = wingDrone.getStallPercent()
