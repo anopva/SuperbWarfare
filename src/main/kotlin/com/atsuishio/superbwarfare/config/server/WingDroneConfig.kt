@@ -141,16 +141,16 @@ object WingDroneConfig {
     val EXPLOSION_DAMAGE = buildServerConfig {
         push("explosion")
 
-        comment("Explosion damage on impact")
-        comment("Урон взрыва при ударе")
-        defineInRange("explosion_damage", 80.0, 0.0, 10000.0)
+        comment("Explosion damage when the drone is destroyed (impact, shot down, any crash). Default 250: between the RPG (80) and the TM-62 tank mine (450)")
+        comment("Урон взрыва при уничтожении аппарата (удар, сбит, любое падение). По умолчанию 250: между РПГ (80) и танковой миной ТМ-62 (450)")
+        defineInRange("explosion_damage", 250.0, 0.0, 10000.0)
     }
 
     @JvmField
     val EXPLOSION_RADIUS = buildServerConfig {
-        comment("Explosion radius on impact, blocks")
-        comment("Радиус взрыва при ударе, блоков")
-        defineInRange("explosion_radius", 5.0, 0.0, 50.0)
+        comment("Explosion radius, blocks. Default 8: between the RPG (5) and the TM-62 tank mine (13)")
+        comment("Радиус взрыва, блоков. По умолчанию 8: между РПГ (5) и танковой миной ТМ-62 (13)")
+        defineInRange("explosion_radius", 8.0, 0.0, 50.0)
     }
 
     @JvmField
@@ -166,7 +166,7 @@ object WingDroneConfig {
 
         comment("Seconds without the monitor in hand (or out of range) before the link is lost for good")
         comment("Сколько секунд без монитора в руке (или вне зоны) до окончательной потери связи")
-        defineInRange("signal_loss_seconds", 3.0, 0.5, 120.0)
+        defineInRange("signal_loss_seconds", 5.0, 0.5, 120.0)
     }
 
     @JvmField
@@ -242,6 +242,13 @@ object WingDroneConfig {
     }
 
     @JvmField
+    val MIN_START_FUEL_PERCENT = buildServerConfig {
+        comment("The engine on the launcher will not start when the drone tank holds less than this percent of fuel (an empty tank never starts it). While it cannot start, the rail power falls to zero even if the operator is in the monitor. An engine that is already running is not affected. 0 = only an empty tank blocks the start")
+        comment("Двигатель на пусковой не заведётся, если в баке аппарата меньше этого процента топлива (пустой бак не заводит его никогда). Пока двигатель не может завестись, мощность на рельсе сходит к нулю, даже если оператор в мониторе. Уже работающий двигатель это не касается. 0 = блокирует запуск только пустой бак")
+        defineInRange("min_start_fuel_percent", 20, 0, 100)
+    }
+
+    @JvmField
     val START_FULL = buildServerConfig {
         comment("false (default): a drone put on the launcher starts with an empty tank and is charged by right-clicking the launcher with any item that stores energy (battery, battery pack), like the A-10. true: a drone item without saved energy gets a full tank when installed")
         comment("false (по умолчанию): аппарат на пусковой стоит с пустым баком, его заряжают правым кликом по пусковой любым предметом с энергией (батарея, батарейный блок), как A-10. true: аппарат без сохранённой энергии получает полный бак при установке")
@@ -259,9 +266,9 @@ object WingDroneConfig {
 
     @JvmField
     val DAMAGED_MAX_SPEED_PERCENT = buildServerConfig {
-        comment("Top speed with a damaged engine, percent of the normal top speed (in the non-easy flight modes it limits the throttle). 100 = no loss")
-        comment("Максимальная скорость с повреждённым двигателем, процент от обычной (в неупрощённых режимах ограничивает мощность). 100 = без потери")
-        defineInRange("damaged_speed_limit_percent", 45, 20, 100)
+        comment("Top speed with a damaged engine, percent of the normal top speed (in the non-easy flight modes it limits the throttle). Default 34 = about 38 km/h in easy flight (113 km/h * 0.34). 100 = no loss")
+        comment("Максимальная скорость с повреждённым двигателем, процент от обычной (в неупрощённых режимах ограничивает мощность). По умолчанию 34 = около 38 км/ч в упрощённом полёте (113 км/ч * 0.34). 100 = без потери")
+        defineInRange("damaged_speed_limit_percent", 34, 20, 100)
     }
 
     @JvmField
@@ -286,9 +293,16 @@ object WingDroneConfig {
     }
 
     @JvmField
+    val DAMAGED_CONTROLS_KICK_PERCENT = buildServerConfig {
+        comment("Initial roll pull at the moment the control surfaces get damaged, percent of full roll: the drone banks to a random side, then it fades to the constant drift above in about 3-5 s. Keep it below damaged_controls_authority_percent so the pilot can still level out. 0 = no initial pull")
+        comment("Начальный увод в момент повреждения рулей, процент от полного крена: аппарат заметно кренится в случайную сторону, затем увод за 3-5 с спадает до постоянного (см. выше). Держи ниже damaged_controls_authority_percent, чтобы оператор мог выровнять. 0 = без начального увода")
+        defineInRange("damaged_controls_kick_percent", 40, 0, 100)
+    }
+
+    @JvmField
     val LOW_POWER_PERCENT = buildServerConfig {
-        comment("Low power system: when the throttle is below this percent the HUD shows LOW ENGINE POWER and, if it is not raised in time (low_power_fall_seconds), the drone loses thrust and falls like a shot-up one. It is also the throttle at which easy flight gives its minimum speed (21 km/h; 113 km/h at 100%). Not used with an empty tank (the drone glides as before). 0 = system off")
-        comment("Система низкой мощности: когда мощность ниже этого процента, на HUD пишется НИЗКАЯ МОЩНОСТЬ и, если её не поднять вовремя (low_power_fall_seconds), аппарат теряет тягу и падает как подбитый. Это же мощность, при которой упрощённый полёт даёт минимальную скорость (21 км/ч; 113 км/ч при 100%). При пустом баке не действует (аппарат планирует как раньше). 0 = система выключена")
+        comment("Low power system: when the throttle is below this percent the HUD shows LOW ENGINE POWER and, if it is not raised in time (low_power_fall_seconds), the drone loses thrust and falls like a shot-up one. It is also the throttle at which easy flight gives its minimum speed (34 km/h; 113 km/h at 100%). Not used with an empty tank (the drone glides as before). 0 = system off")
+        comment("Система низкой мощности: когда мощность ниже этого процента, на HUD пишется НИЗКАЯ МОЩНОСТЬ и, если её не поднять вовремя (low_power_fall_seconds), аппарат теряет тягу и падает как подбитый. Это же мощность, при которой упрощённый полёт даёт минимальную скорость (34 км/ч; 113 км/ч при 100%). При пустом баке не действует (аппарат планирует как раньше). 0 = система выключена")
         defineInRange("low_power_percent", 10, 0, 50)
     }
 
