@@ -141,6 +141,24 @@ object WingDroneCameraClient {
         return type == net.minecraft.client.CameraType.FIRST_PERSON
     }
 
+    /**
+     * Корпус аппарата скрывается от его же бортовой камеры, только когда камера отстала от штатной точки.
+     * Камера стоит на сглаживающей пружине; на подвисаниях кадра (включение тепловизора) и на паузе (камера заморожена,
+     * а модель продолжает рисоваться по текущей интерполяции) она оказывается сбоку от корпуса, и тёмный нос
+     * закрывает экран чёрной глыбой. В штатном положении (и при свободном обзоре, он только поворачивает взгляд)
+     * отставание около нуля, и корпус виден как обычно. Модель «рисуется» с нулевой прозрачностью, поэтому дым из трубы работает.
+     */
+    @JvmStatic
+    fun hideOwnBody(wingDrone: WingDroneEntity): Boolean {
+        if (!isOperatorView(wingDrone)) return false
+        return cameraLagEntityId == wingDrone.id && cameraLag > OWN_BODY_HIDE_LAG
+    }
+
+    /** Отставание сглаженной позиции камеры от несглаженной, блоков: выше порога корпус скрывается. */
+    private const val OWN_BODY_HIDE_LAG = 0.35
+    private var cameraLag = 0.0
+    private var cameraLagEntityId = -1
+
     /** Локальный игрок смотрит через камеру именно этого летящего аппарата от первого лица. */
     @JvmStatic
     fun isOperatorView(wingDrone: WingDroneEntity): Boolean {
@@ -497,6 +515,13 @@ object WingDroneCameraClient {
      */
     @JvmStatic
     fun smoothCameraPosition(drone: WingDroneEntity, target: Vec3): Vec3 {
+        val result = smoothCameraPositionImpl(drone, target)
+        cameraLag = result.distanceTo(target)
+        cameraLagEntityId = drone.id
+        return result
+    }
+
+    private fun smoothCameraPositionImpl(drone: WingDroneEntity, target: Vec3): Vec3 {
         // Второй вызов в том же кадре (другой мод, второй проход камеры) не должен продвигать spring ещё раз:
         // отдаём уже посчитанную для этого кадра позицию.
         val frame = Minecraft.getInstance().player?.let { frameKey(it) } ?: Double.NaN

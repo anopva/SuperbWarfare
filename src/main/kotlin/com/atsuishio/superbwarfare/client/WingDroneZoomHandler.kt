@@ -62,7 +62,6 @@ object WingDroneZoomHandler {
     @SubscribeEvent(priority = EventPriority.LOW)
     fun onComputeFov(event: ViewportEvent.ComputeFov) {
         if (!isMonitorActive()) {
-            zoom = MIN_ZOOM
             zoomLerp = MIN_ZOOM
             lastFovNanos = 0L
             return

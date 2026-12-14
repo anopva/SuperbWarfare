@@ -1,8 +1,8 @@
 package com.atsuishio.superbwarfare.client
 
+import com.atsuishio.superbwarfare.client.overlay.WingDroneThermalFade
 import com.atsuishio.superbwarfare.config.client.WingDroneClientConfig
 import com.atsuishio.superbwarfare.event.ClientEventHandler
-import com.atsuishio.superbwarfare.init.ModSounds
 import net.minecraft.client.Minecraft
 import net.minecraft.client.player.LocalPlayer
 import net.minecraftforge.api.distmarker.Dist
@@ -26,6 +26,8 @@ object WingDroneThermalClient {
     @Volatile
     private var enabled = false
     private var wasHeld = false
+    /** Выбор оператора: после возврата в монитор тепловизор включается снова. */
+    private var wanted = false
 
     /** Режим дрона включён: читают миксин на ClientEventHandler.hasThermalImagingGoggles и HUD. */
     @JvmStatic
@@ -34,15 +36,14 @@ object WingDroneThermalClient {
     private fun turnOn(player: LocalPlayer) {
         enabled = true
         ClientEventHandler.activeThermalImaging = true
-        player.playSound(ModSounds.NIGHT_VISION_ACTIVATE.get())
     }
 
-    private fun turnOff(player: LocalPlayer?, sound: Boolean) {
+    private fun turnOff(player: LocalPlayer?, fade: Boolean) {
         if (!enabled) return
+        if (fade) WingDroneThermalFade.capture()
         enabled = false
         // Штатный обработчик на следующем тике выключит шейдер сам, как только hasThermalImagingGoggles вернёт false
         ClientEventHandler.activeThermalImaging = false
-        if (sound) player?.playSound(ModSounds.CANNON_ZOOM_OUT.get())
     }
 
     /** После штатного обработчика тика (приоритет LOWEST): состояние клавиши читается уже после его сброса. */
@@ -55,13 +56,22 @@ object WingDroneThermalClient {
             || !WingDroneClientConfig.THERMAL_IMAGER.get()
         ) {
             wasHeld = false
+            if (player == null) wanted = false
             // Монитор закрыт, мир выгружен или режим выключен в конфиге: тепловизор гасится без звука
-            turnOff(player, sound = false)
+            turnOff(player, fade = false)
             return
         }
         val held = WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THERMAL)
         if (held && !wasHeld) {
-            if (enabled) turnOff(player, sound = true) else turnOn(player)
+            wanted = !enabled
+            // Звуков при переключении нет: щелчок накладывался на звук двигателя и «дёргал» его. Переход скрывает плавное затухание кадра
+            if (enabled) turnOff(player, fade = true) else {
+                WingDroneThermalFade.capture()
+                turnOn(player)
+            }
+        } else if (wanted && !enabled) {
+            enabled = true
+            ClientEventHandler.activeThermalImaging = true
         }
         wasHeld = held
     }

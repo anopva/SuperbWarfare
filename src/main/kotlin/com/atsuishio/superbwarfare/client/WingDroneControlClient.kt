@@ -14,9 +14,9 @@ import net.minecraftforge.fml.common.Mod
 object WingDroneControlClient {
     private var lastKeys: Short = -1
 
-    /** Авто-выравнивание включено (по умолчанию да). Переключается клавишей AUTO_LEVEL; читает и HUD. */
+    /** Авто-выравнивание включено (по умолчанию нет). Переключается клавишей AUTO_LEVEL; читает и HUD. */
     @JvmStatic
-    var autoLevelEnabled = true
+    var autoLevelEnabled = false
         private set
     private var levelKeyWasDown = false
 
@@ -33,13 +33,29 @@ object WingDroneControlClient {
     private var orbitKeyWasDown = false
     private var tickCounter = 0
 
+    /** Режимы, выбранные для каждого аппарата: выход из монитора их не сбрасывает. */
+    private class Modes(val autoLevel: Boolean = false, val autopilot: Boolean = false, val orbit: Boolean = false)
+    private val savedModes = HashMap<String, Modes>()
+    private var modesDrone = ""
+
+    private fun selectDrone(id: String) {
+        if (id == modesDrone) return
+        if (modesDrone.isNotEmpty()) savedModes[modesDrone] = Modes(autoLevelEnabled, autopilotEnabled, orbitEnabled)
+        val modes = savedModes[id] ?: Modes()
+        autoLevelEnabled = modes.autoLevel
+        autopilotEnabled = modes.autopilot
+        orbitEnabled = modes.orbit
+        modesDrone = id
+    }
+
     @SubscribeEvent
     fun onClientTick(event: TickEvent.ClientTickEvent) {
         if (event.phase != TickEvent.Phase.END) return
         val mc = Minecraft.getInstance()
         val player = mc.player ?: run {
-            lastKeys = -1; autoLevelEnabled = true; levelKeyWasDown = false; autopilotEnabled = false; autopilotKeyWasDown = false
-            orbitEnabled = false; orbitKeyWasDown = false; return
+            lastKeys = -1; autoLevelEnabled = false; levelKeyWasDown = false; autopilotEnabled = false; autopilotKeyWasDown = false
+            orbitEnabled = false; orbitKeyWasDown = false
+            savedModes.clear(); modesDrone = ""; return
         }
         val stack = player.mainHandItem
         val tag = stack.tag
@@ -58,12 +74,9 @@ object WingDroneControlClient {
                 lastKeys = railKeys
                 return
             }
-            // Управление дроном не идёт: выравнивание снова по умолчанию включено
-            autoLevelEnabled = true
+            // Управление дроном не идёт: режимы остаются, как их выбрал оператор
             levelKeyWasDown = false
-            autopilotEnabled = false
             autopilotKeyWasDown = false
-            orbitEnabled = false
             orbitKeyWasDown = false
             if (lastKeys != 0.toShort()) {
                 sendPacketToServer(WingDroneMovementMessage(0, 0f, 0f))
@@ -71,6 +84,7 @@ object WingDroneControlClient {
             }
             return
         }
+        selectDrone(tag.getString(WingDroneMonitorItem.LINKED_WING_DRONE))
         var keys: Short = 0
         // Мышь рулит аппаратом (камера свободна только с клавишей обзора). Клавиши тоже работают: S/W - тангаж (нос вверх/вниз), A/D - крен и поворот,
         // Ctrl/Shift - мощность больше/меньше. Клавиши читаются напрямую и не конфликтуют с блокировкой ходьбы игрока.
