@@ -9,17 +9,10 @@ import com.atsuishio.superbwarfare.config.buildServerConfig
  */
 object WingDroneConfig {
     @JvmField
-    val SPEED_SCALE = buildServerConfig {
+    val INCREMENT = buildServerConfig {
         push("wing_drone")
         push("flight")
 
-        comment("World speed as a fraction of A-10 flight speeds. The flight model is the A-10 one (same formulas), only the movement through the world is scaled: 1.0 = A-10 speed (about 2.9 blocks per tick), 0.4 = about 1.16")
-        comment("Скорость в мире как доля от скоростей A-10. Модель полёта та же, что у A-10 (те же формулы), масштабируется только перемещение в мире: 1.0 = скорость A-10 (около 2.9 блока в тик), 0.4 = около 1.16")
-        defineInRange("world_speed_scale", 0.4, 0.02, 1.0)
-    }
-
-    @JvmField
-    val INCREMENT = buildServerConfig {
         comment("Throttle gain multiplier (A-10 EngineInfo.Increment)")
         comment("Множитель набора тяги (EngineInfo.Increment у A-10)")
         defineInRange("increment", 1.0, 0.1, 5.0)
@@ -86,6 +79,13 @@ object WingDroneConfig {
         comment("true: simplified controls. No stall, altitude is held when the stick is released, the drone levels itself, fuel burns 1.5 times faster. Overrides aero_lift")
         comment("true: упрощённое управление. Нет срыва, при отпущенной ручке держится высота, аппарат сам выравнивается, топливо расходуется в 1,5 раза быстрее. Важнее aero_lift")
         define("easy_flight", true)
+    }
+
+    @JvmField
+    val ORBIT_RADIUS = buildServerConfig {
+        comment("Orbit (loiter) radius in blocks: the drone circles the point the camera looked at when the orbit key was pressed. It is raised automatically when the current speed cannot turn that tight")
+        comment("Радиус облёта точки в блоках: аппарат кружит вокруг точки, на которую смотрела камера в момент нажатия клавиши облёта. Увеличивается сам, если на текущей скорости так круто не повернуть")
+        defineInRange("orbit_radius", 80, 20, 400)
     }
 
     @JvmField
@@ -161,15 +161,6 @@ object WingDroneConfig {
     }
 
     @JvmField
-    val LAUNCHER_MAX_HEALTH = buildServerConfig {
-        push("durability")
-
-        comment("Wing Drone Launcher health. Any damage, including bare hands, reduces it; at 0 it breaks like the mortar and drops its item, and a drone on the rail explodes. The crowbar dismantles it safely instead")
-        comment("Здоровье пусковой «Wing Drone». Любой урон, в том числе руками, отнимает здоровье; при нуле она ломается как миномёт и выпадает предметом, а аппарат на рельсе взрывается. Лом разбирает её безопасно")
-        defineInRange("launcher_max_health", 40.0, 1.0, 1000.0).also { pop() }
-    }
-
-    @JvmField
     val SIGNAL_LOSS_SECONDS = buildServerConfig {
         push("link")
 
@@ -197,6 +188,13 @@ object WingDroneConfig {
         comment("Automatic control range as a multiple of the FPV drone range ((view-distance - 1) chunks). 1.0 = same as FPV")
         comment("Автоматическая дальность управления в долях от дальности FPV ((view-distance - 1) чанков). 1.0 = как у FPV")
         defineInRange("control_range_multiplier", 2.5, 1.0, 50.0)
+    }
+
+    @JvmField
+    val MAX_ALTITUDE = buildServerConfig {
+        comment("Maximum flight altitude (Y coordinate, as shown on the HUD). Above it the signal is lost like out of range: the warning shows 20 blocks before, then signal_loss_seconds to descend, then the drone falls. 0 = no limit")
+        comment("Максимальная высота полёта (координата Y, как на HUD). Выше неё связь теряется как за пределом дальности: предупреждение за 20 блоков до неё, затем signal_loss_seconds на снижение, затем аппарат падает. 0 = без ограничения")
+        defineInRange("max_altitude", 220, 0, 10000)
     }
 
     @JvmField
@@ -251,19 +249,54 @@ object WingDroneConfig {
     }
 
     @JvmField
-    val ENGINE_DAMAGE_HEALTH_PERCENT = buildServerConfig {
+    val ENGINE_DAMAGE_HEALTH = buildServerConfig {
         push("damage")
 
-        comment("Engine damage instead of instant death, as on the A-10 (damaged main engine: power *= 0.96 every tick, smoke). When the drone health falls to this percent of MaxHealth the engine is damaged: it smokes and loses thrust, the throttle bleeds off every tick (see damaged_engine_thrust_decay). 0 = never")
-        comment("Повреждение двигателя вместо мгновенной смерти, как у A-10 (повреждённый двигатель: power *= 0.96 каждый тик, дым). Когда здоровье аппарата падает до этого процента от MaxHealth, двигатель повреждён: дымит и теряет тягу, рычаг мощности сходит на нет каждый тик (см. damaged_engine_thrust_decay). 0 = никогда")
-        defineInRange("engine_damage_health_percent", 50, 0, 100)
+        comment("The engine is damaged when the drone has this much health left or less (MaxHealth is 12): smoke and fire from the engine, lower top speed. 0 = never")
+        comment("Двигатель повреждён, когда у аппарата остаётся столько хп или меньше (всего 12): дым и огонь из двигателя, меньше максимальная скорость. 0 = никогда")
+        defineInRange("engine_damage_health", 4.0, 0.0, 10000.0)
     }
 
     @JvmField
-    val DAMAGED_ENGINE_THRUST_DECAY = buildServerConfig {
-        comment("Throttle multiplier applied every tick while the engine is damaged. The A-10 uses 0.96. With the climb key held the throttle levels off near 0.006 * increment / (1 - decay): 0.985 = about 40%, 0.96 = about 15%, 1.0 = no loss")
-        comment("Множитель мощности каждый тик при повреждённом двигателе. У A-10 0.96. При зажатой клавише набора мощность устанавливается около 0.006 * increment / (1 - значение): 0.985 = около 40%, 0.96 = около 15%, 1.0 = без потери")
-        defineInRange("damaged_engine_thrust_decay", 0.985, 0.8, 1.0)
+    val DAMAGED_MAX_SPEED_PERCENT = buildServerConfig {
+        comment("Top speed with a damaged engine, percent of the normal top speed (in the non-easy flight modes it limits the throttle). 100 = no loss")
+        comment("Максимальная скорость с повреждённым двигателем, процент от обычной (в неупрощённых режимах ограничивает мощность). 100 = без потери")
+        defineInRange("damaged_speed_limit_percent", 45, 20, 100)
+    }
+
+    @JvmField
+    val CONTROLS_DAMAGE_HEALTH = buildServerConfig {
+        comment("The control surfaces are damaged when the drone has this much health left or less (MaxHealth is 12): it answers the controls weaker and drifts to one side, but keeps flying. Higher than engine_damage_health, so the controls go first. 0 = never")
+        comment("Рули повреждены, когда у аппарата остаётся столько хп или меньше (всего 12): он слабее слушается управления и уводит в сторону, но летит. Выше engine_damage_health, поэтому рули страдают раньше двигателя. 0 = никогда")
+        defineInRange("controls_damage_health", 5.0, 0.0, 10000.0)
+    }
+
+    @JvmField
+    val DAMAGED_CONTROLS_AUTHORITY_PERCENT = buildServerConfig {
+        comment("How much of the normal control authority is left with damaged control surfaces (pitch and roll commands are scaled by this percent). 100 = no loss")
+        comment("Сколько обычной силы управления остаётся с повреждёнными рулями (команды тангажа и крена умножаются на этот процент). 100 = без потери")
+        defineInRange("damaged_controls_authority_percent", 50, 10, 100)
+    }
+
+    @JvmField
+    val DAMAGED_CONTROLS_DRIFT_PERCENT = buildServerConfig {
+        comment("Constant roll command added with damaged control surfaces, percent of full roll: the drone slowly pulls to one side (the side is random per drone). 0 = no drift")
+        comment("Постоянная команда крена с повреждёнными рулями, процент от полного: аппарат понемногу уводит в одну сторону (сторона случайная для каждого аппарата). 0 = без увода")
+        defineInRange("damaged_controls_drift_percent", 8, 0, 50)
+    }
+
+    @JvmField
+    val LOW_POWER_PERCENT = buildServerConfig {
+        comment("Low power system: when the throttle is below this percent the HUD shows LOW ENGINE POWER and, if it is not raised in time (low_power_fall_seconds), the drone loses thrust and falls like a shot-up one. It is also the throttle at which easy flight gives its minimum speed (21 km/h; 113 km/h at 100%). Not used with an empty tank (the drone glides as before). 0 = system off")
+        comment("Система низкой мощности: когда мощность ниже этого процента, на HUD пишется НИЗКАЯ МОЩНОСТЬ и, если её не поднять вовремя (low_power_fall_seconds), аппарат теряет тягу и падает как подбитый. Это же мощность, при которой упрощённый полёт даёт минимальную скорость (21 км/ч; 113 км/ч при 100%). При пустом баке не действует (аппарат планирует как раньше). 0 = система выключена")
+        defineInRange("low_power_percent", 10, 0, 50)
+    }
+
+    @JvmField
+    val LOW_POWER_FALL_SECONDS = buildServerConfig {
+        comment("Seconds the throttle may stay below low_power_percent before the drone falls. Raising the throttle back in time cancels it")
+        comment("Сколько секунд мощность может быть ниже low_power_percent, прежде чем аппарат упадёт. Если вовремя поднять мощность, падение отменяется")
+        defineInRange("low_power_fall_seconds", 2.0, 0.0, 30.0)
     }
 
     @JvmField
