@@ -36,14 +36,25 @@ object WingDroneThermalClient {
     private fun turnOn(player: LocalPlayer) {
         enabled = true
         ClientEventHandler.activeThermalImaging = true
+        applyShaderNow()
+    }
+
+    /**
+     * Шейдер включается сразу, в тот же кадр, что и выравнивание света. Раньше это делал штатный handleThermalImaging
+     * на следующем тике (до 50 мс спустя): сначала менялся свет на старой картинке, потом шейдер включался рывком
+     * уже посреди затухания снимка, и переключение выглядело дёрганым.
+     */
+    private fun applyShaderNow() {
+        if (Minecraft.getInstance().gameRenderer.currentEffect() == null) ClientEventHandler.turnOnThermalImaging()
     }
 
     private fun turnOff(player: LocalPlayer?, fade: Boolean) {
         if (!enabled) return
         if (fade) WingDroneThermalFade.capture()
         enabled = false
-        // Штатный обработчик на следующем тике выключит шейдер сам, как только hasThermalImagingGoggles вернёт false
         ClientEventHandler.activeThermalImaging = false
+        // Шейдер гасится сразу же, а не на следующем тике штатного обработчика (см. applyShaderNow)
+        ClientEventHandler.turnOffThermalImaging()
     }
 
     /** После штатного обработчика тика (приоритет LOWEST): состояние клавиши читается уже после его сброса. */
@@ -72,6 +83,7 @@ object WingDroneThermalClient {
         } else if (wanted && !enabled) {
             enabled = true
             ClientEventHandler.activeThermalImaging = true
+            applyShaderNow()
         }
         wasHeld = held
     }
