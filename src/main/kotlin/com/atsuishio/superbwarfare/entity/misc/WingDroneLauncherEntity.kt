@@ -818,6 +818,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         partsBox = box
     }
 
+    /** Стоит ли аппарат на рельсе окончательно: только тогда он твёрдый (во время посадки он ещё «растёт» и опускается). */
+    private fun dronePartsActive(): Boolean =
+        hasDrone() && this.entityData.get(DRONE_TICKS) >= DRONE_SETTLE_TICKS
+
     /** Ровная (по осям мира) коробка вокруг всех частей модели; низ не выше основания, высота не меньше [MIN_SOLID_HEIGHT]. */
     private fun enclosingBox(obbs: List<OBB>): AABB {
         var minX = Double.MAX_VALUE; var minY = this.y; var minZ = Double.MAX_VALUE
