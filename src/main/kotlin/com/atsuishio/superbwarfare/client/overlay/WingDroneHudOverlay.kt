@@ -528,43 +528,84 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             return
         }
         renderMain(wingDrone)
-        // Связь пропала и идёт отсчёт до потери (SIGNAL_STATE > 0: вне дальности, выше потолка, нет монитора): вместо мигания
-        // на картинку и HUD накладываются сильные помехи. После окончательной потери (SIGNAL_STATE < 0) помех нет: аппарат падает.
-        if (wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE) > 0) renderInterference()
+        // Помехи нарастают плавно: за INTERFERENCE_RAMP_BLOCKS до предела дальности (или потолка высоты) они только появляются
+        // и усиливаются до полной силы у самого предела. Связь пропала и идёт отсчёт до потери (SIGNAL_STATE > 0: вне дальности,
+        // выше потолка, нет монитора): полная сила. После окончательной потери (SIGNAL_STATE < 0) помех нет: аппарат падает.
+        val strength = interferenceStrength(wingDrone)
+        if (strength > 0.01f) renderInterference(strength)
     }
 
-    /** Сильные помехи analog-видео: снег, рваные горизонтальные полосы, сдвиг строк и бегущая тёмная полоса. Кадр меняется ~25 раз в секунду. */
-    private fun RenderContext.renderInterference() {
+    /** Сила помех 0..1: 0 вне зоны предупреждения, 1 у предела связи и во время отсчёта потери. */
+    private fun interferenceStrength(wingDrone: WingDroneEntity): Float {
+        val state = wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE)
+        if (state < 0) return 0f
+        if (state > 0) return 1f
+        val player = mc.player ?: return 0f
+        var k = 0.0
+        val controlRange = wingDrone.entityData.get(WingDroneEntity.CONTROL_RANGE).toDouble()
+        if (controlRange > 0.0) {
+            val left = controlRange - Math.hypot(player.x - wingDrone.x, player.z - wingDrone.z)
+            k = maxOf(k, (INTERFERENCE_RAMP_BLOCKS - left) / INTERFERENCE_RAMP_BLOCKS)
+        }
+        val ceiling = wingDrone.entityData.get(WingDroneEntity.MAX_ALTITUDE)
+        if (ceiling > 0) {
+            val left = ceiling - wingDrone.y
+            k = maxOf(k, (INTERFERENCE_RAMP_BLOCKS - left) / INTERFERENCE_RAMP_BLOCKS)
+        }
+        val t = k.coerceIn(0.0, 1.0)
+        // smoothstep: мягкое начало и мягкий выход на полную силу
+        return (t * t * (3.0 - 2.0 * t)).toFloat()
+    }
+
+    /**
+     * Серо-белые помехи analog-видео: снег, рваные полосы, сдвиг строк и бегущие тёмные полосы. Кадр меняется ~25 раз в секунду.
+     * [k] от 0 до 1: количество снега и полос, непрозрачность налёта и частота вспышек растут вместе с ним.
+     */
+    private fun RenderContext.renderInterference(k: Float) {
         val g = guiGraphics
         val w = screenWidth
         val h = screenHeight
         val rnd = java.util.Random(System.nanoTime() / 40_000_000L)
+        fun alpha(max: Int) = (max * k).toInt().coerceIn(0, 255)
         // Общий серый налёт
-        g.fill(0, 0, w, h, 0x38A0A0A0)
+        g.fill(0, 0, w, h, (alpha(0xA0) shl 24) or 0x909090)
         // Снег
-        val flakes = (w * h) / 450
-        for (k in 0 until flakes) {
+        val flakes = (((w * h) / 45) * k).toInt().coerceAtMost(9000)
+        for (i in 0 until flakes) {
             val fx = rnd.nextInt(w)
             val fy = rnd.nextInt(h)
-            val c = 90 + rnd.nextInt(166)
-            val size = if (rnd.nextInt(6) == 0) 3 else 2
-            g.fill(fx, fy, fx + size, fy + 1, (0x90 shl 24) or (c shl 16) or (c shl 8) or c)
+            val c = 70 + rnd.nextInt(186)
+            val size = 2 + rnd.nextInt(if (rnd.nextInt(4) == 0) 5 else 2)
+            val a = (0xD0 + rnd.nextInt(0x30)).coerceAtMost(255)
+            g.fill(fx, fy, fx + size, fy + 1 + rnd.nextInt(3), (a shl 24) or (c shl 16) or (c shl 8) or c)
         }
-        // Рваные полосы: светлые и тёмные, разной высоты и со сдвигом по горизонтали
-        for (k in 0 until 14) {
+        // Рваные полосы: серо-белые и тёмно-серые, разной высоты и со сдвигом по горизонтали
+        val bands = (80 * k).toInt()
+        for (i in 0 until bands) {
             val by = rnd.nextInt(h)
-            val bh = 1 + rnd.nextInt(if (rnd.nextInt(4) == 0) 14 else 4)
-            val shift = rnd.nextInt(w / 6) - w / 12
-            val c = if (rnd.nextBoolean()) 255 else 20
-            val a = 0x50 + rnd.nextInt(0x70)
+            val bh = 1 + rnd.nextInt(if (rnd.nextInt(3) == 0) 22 else 5)
+            val shift = ((rnd.nextInt(w / 2) - w / 4) * (0.4f + 0.6f * k)).toInt()
+            val a = ((0xA0 + rnd.nextInt(0x60)) * (0.5f + 0.5f * k)).toInt().coerceIn(0, 255)
+            val c = when (rnd.nextInt(4)) {
+                0 -> 255
+                1 -> 200 + rnd.nextInt(40)
+                2 -> 120 + rnd.nextInt(40)
+                else -> 16 + rnd.nextInt(24)
+            }
             g.fill(shift.coerceAtLeast(0), by, (w + shift).coerceAtMost(w), by + bh, (a shl 24) or (c shl 16) or (c shl 8) or c)
         }
-        // Бегущая вниз тёмная полоса (потеря кадровой синхронизации)
-        val rollY = ((System.nanoTime() / 6_000_000L) % (h + 80)).toInt() - 80
-        g.fill(0, rollY, w, rollY + 60, 0x70000000)
-        g.fill(0, rollY + 60, w, rollY + 66, 0x50FFFFFF)
-        // Редкие полные вспышки статики
-        if (rnd.nextInt(7) == 0) g.fill(0, 0, w, h, 0x40FFFFFF)
+        // Бегущие вниз тёмные полосы (потеря кадровой синхронизации) появляются со второй трети нарастания
+        if (k > 0.3f) {
+            val r = ((k - 0.3f) / 0.7f).coerceIn(0f, 1f)
+            val rollY = ((System.nanoTime() / 4_000_000L) % (h + 120)).toInt() - 120
+            g.fill(0, rollY, w, rollY + 90, ((0xC8 * r).toInt() shl 24))
+            g.fill(0, rollY + 90, w, rollY + 100, ((0x80 * r).toInt() shl 24) or 0xFFFFFF)
+            val rollY2 = ((System.nanoTime() / 9_000_000L + h / 2) % (h + 60)).toInt() - 60
+            g.fill(0, rollY2, w, rollY2 + 30, ((0x80 * r).toInt() shl 24))
+        }
+        // Вспышки статики и провалы в чёрный: чем сильнее помехи, тем чаще
+        if (rnd.nextFloat() < 0.5f * k * k) g.fill(0, 0, w, h, (alpha(0x80) shl 24) or 0xFFFFFF)
+        if (rnd.nextFloat() < 0.2f * k * k) g.fill(0, 0, w, h, alpha(0xD0) shl 24)
     }
 
     private fun RenderContext.renderMain(wingDrone: WingDroneEntity) {
@@ -784,3 +825,6 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         }
     }
 }
+
+/** За сколько блоков до предела связи (дальности или потолка высоты) начинают нарастать помехи. */
+private const val INTERFERENCE_RAMP_BLOCKS = 20.0
