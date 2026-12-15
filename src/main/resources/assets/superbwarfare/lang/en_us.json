@@ -1511,17 +1511,17 @@
   "key.superbwarfare.wing_drone_yaw_left": "Wing Drone: bank and turn left",
   "key.superbwarfare.wing_drone_yaw_right": "Wing Drone: bank and turn right",
   "tips.superbwarfare.wing_drone_launcher.no_space": "Not enough space: the launcher would clip into blocks",
-  "key.superbwarfare.wing_drone_autopilot": "Wing Drone: autopilot, hold altitude and heading",
+  "key.superbwarfare.wing_drone_autopilot": "Wing Drone: hold altitude and heading",
   "key.superbwarfare.wing_drone_auto_level": "Wing Drone: auto-level on/off",
   "key.superbwarfare.wing_drone_thermal": "Wing Drone: thermal imager",
   "hud.superbwarfare.wing_drone.controls_damaged": "CONTROLS DAMAGED",
-  "hud.superbwarfare.wing_drone.autopilot_on": "AUTOPILOT: ON [%1$s]  %2$sm  %3$s°",
-  "hud.superbwarfare.wing_drone.autopilot_off": "AUTOPILOT: OFF [%1$s]",
+  "hud.superbwarfare.wing_drone.autopilot_on": "HOLD: ON [%1$s]  %2$sm  %3$s°",
+  "hud.superbwarfare.wing_drone.autopilot_off": "HOLD: OFF [%1$s]",
   "hud.superbwarfare.wing_drone.auto_level_on": "AUTO-LEVEL: ON [%1$s]",
   "hud.superbwarfare.wing_drone.auto_level_off": "AUTO-LEVEL: OFF [%1$s]",
   "hud.superbwarfare.wing_drone.thermal": "CAM: THERMAL [%1$s]",
   "hud.superbwarfare.wing_drone.keys.free_look": "Look",
   "hud.superbwarfare.wing_drone.keys.thermal": "Thermal",
   "hud.superbwarfare.wing_drone.keys.auto_level": "Level",
-  "hud.superbwarfare.wing_drone.keys.autopilot": "Autopilot"
+  "hud.superbwarfare.wing_drone.keys.autopilot": "Hold"
 }

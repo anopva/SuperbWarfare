@@ -1463,17 +1463,17 @@
   "key.superbwarfare.wing_drone_yaw_left": "Крылатый дрон: крен и поворот влево",
   "key.superbwarfare.wing_drone_yaw_right": "Крылатый дрон: крен и поворот вправо",
   "tips.superbwarfare.wing_drone_launcher.no_space": "Недостаточно места: пусковая установка упрётся в блоки",
-  "key.superbwarfare.wing_drone_autopilot": "Крылатый дрон: автопилот, держать высоту и курс",
+  "key.superbwarfare.wing_drone_autopilot": "Крылатый дрон: удержание высоты и курса",
   "key.superbwarfare.wing_drone_auto_level": "Крылатый дрон: выравнивание вкл/выкл",
   "key.superbwarfare.wing_drone_thermal": "Крылатый дрон: тепловизор",
   "hud.superbwarfare.wing_drone.controls_damaged": "РУЛИ ПОВРЕЖДЕНЫ",
-  "hud.superbwarfare.wing_drone.autopilot_on": "АВТОПИЛОТ: ВКЛ [%1$s]  %2$sм  %3$s°",
-  "hud.superbwarfare.wing_drone.autopilot_off": "АВТОПИЛОТ: ВЫКЛ [%1$s]",
+  "hud.superbwarfare.wing_drone.autopilot_on": "УДЕРЖАНИЕ: ВКЛ [%1$s]  %2$sм  %3$s°",
+  "hud.superbwarfare.wing_drone.autopilot_off": "УДЕРЖАНИЕ: ВЫКЛ [%1$s]",
   "hud.superbwarfare.wing_drone.auto_level_on": "ВЫРАВНИВАНИЕ: ВКЛ [%1$s]",
   "hud.superbwarfare.wing_drone.auto_level_off": "ВЫРАВНИВАНИЕ: ВЫКЛ [%1$s]",
   "hud.superbwarfare.wing_drone.thermal": "КАМЕРА: ТЕПЛОВИЗОР [%1$s]",
   "hud.superbwarfare.wing_drone.keys.free_look": "Обзор",
   "hud.superbwarfare.wing_drone.keys.thermal": "Тепловиз.",
   "hud.superbwarfare.wing_drone.keys.auto_level": "Выравн.",
-  "hud.superbwarfare.wing_drone.keys.autopilot": "Автопил."
+  "hud.superbwarfare.wing_drone.keys.autopilot": "Удерж."
 }
