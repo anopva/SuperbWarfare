@@ -82,8 +82,9 @@ object ModEntities {
         // Hitbox (picking, bullets, other entities). Real collision with blocks after launch uses the model shape points
         // (WingDroneEntity.COLLISION_POINTS), so this box no longer has to enclose the aircraft at every yaw.
         // The model is about 1.8 wide (span) and 2.7 long; a 2.4 square covers the full span at any yaw and most of the length.
-        // Height stays 1.2 because the model centre sits 0.9 above the entity origin (model y is 0.6..1.2).
-        vehicle(::WingDroneEntity).sized(2.4f, 1.2f)
+        // Height 1.8: the model centre sits 0.9 above the entity origin, so the box is symmetric around it (0..1.8) and the wing tips
+        // stay inside when the drone banks (up to 37.5 degrees in easy flight, the tip rises to about 1.45).
+        vehicle(::WingDroneEntity).sized(2.4f, 1.8f)
     )
 
     @JvmField
