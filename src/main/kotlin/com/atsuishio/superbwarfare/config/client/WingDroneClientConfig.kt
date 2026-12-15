@@ -74,4 +74,14 @@ object WingDroneClientConfig {
         comment("Дым из выхлопной трубы на пусковой и в полёте. Дым при повреждении и падении не затрагивается")
         define("exhaust_smoke", false).also { pop(); pop() }
     }
+
+    @JvmField
+    val INTERFERENCE_INTENSITY = buildClientConfig {
+        push("wing_drone")
+        push("effects")
+
+        comment("Strength of the picture distortion (blur, shifted lines, colour split) near the end of the signal range. 0 = no interference, 1 = full")
+        comment("Сила искажения картинки (размытие, сдвиг строк, цветовое расслоение) у предела связи. 0 = без помех, 1 = полная")
+        defineInRange("interference_intensity", 1.0, 0.0, 1.0).also { pop(); pop() }
+    }
 }
