@@ -77,10 +77,10 @@ object WingDroneConfig {
     }
 
     @JvmField
-    val EXPLOSION_BREAK_CUBE = buildServerConfig {
-        comment("true: every breakable block in the 5x5x5 cube around the explosion center is destroyed with drops, however hard (steel, lead, other mods' blocks), like the TM-62 mine. Unbreakable blocks (bedrock) stay. Needs explosion_destroy_blocks")
-        comment("true: все разрушаемые блоки в кубе 5x5x5 вокруг центра взрыва ломаются с выпадением предметов, какими бы твёрдыми ни были (сталь, свинец, блоки других модов), как у мины ТМ-62. Неразрушимые (бедрок) остаются. Нужен explosion_destroy_blocks")
-        define("explosion_break_cube", true)
+    val EXPLOSION_BREAK_SPHERE_RADIUS = buildServerConfig {
+        comment("Radius (blocks) of the sphere around the explosion center in which every breakable block is destroyed, however hard (steel, lead, other mods' blocks). Unbreakable blocks (bedrock) stay. 0 = off. Needs explosion_destroy_blocks")
+        comment("Радиус (в блоках) шара вокруг центра взрыва, в котором ломаются все разрушаемые блоки, какими бы твёрдыми ни были (сталь, свинец, блоки других модов). Неразрушимые (бедрок) остаются. 0 = выключено. Нужен explosion_destroy_blocks")
+        defineInRange("explosion_break_sphere_radius", 3.2, 0.0, 20.0)
     }
 
     @JvmField
