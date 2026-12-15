@@ -1737,19 +1737,26 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
          * Взрыв «Wing Drone» в точке (сервер): в точности взрыв снаряда РПГ (RpgRocketStandardEntity -> FastThrowableProjectile.buildExplosion).
          * Тот же CustomExplosion.Builder: тип урона CUSTOM_EXPLOSION с виновником [attacker] (оператор), тот же расчёт урона и блоков
          * (в том числе общий конфиг взрывов мода), и тот же набор частиц, звуков и тряски экрана по радиусу (ParticleTool.spawnExplosionParticles).
-         * Отличаются только числа: урон и радиус составляют долю explosion_tm62_factor (по умолчанию 0.6) от значений танковой мины ТМ-62 (450 и 13); при факторе 0 берутся explosion_damage и explosion_radius. Дополнительно ломается куб блоков 5x5x5 (explosion_break_cube). Один взрыв для удара, сбитого
+         * Отличаются только числа: урон и радиус составляют долю explosion_tm62_factor (по умолчанию 0.6) от значений танковой мины ТМ-62 (450 и 13); при факторе 0 берутся explosion_damage и explosion_radius. Один взрыв для удара, сбитого
          * аппарата, аппарата на пусковой и сломанной пусковой. [source] нужен взрыву как прямой источник: сам аппарат или пусковая.
          */
         @JvmStatic
         @JvmOverloads
-        fun detonate(level: Level, source: Entity, x: Double, y: Double, z: Double, attacker: Entity? = null) {
+        /**
+         * [keep]: блоки, которые взрыв не трогает (например, земля под опорами пусковой, чтобы она не проваливалась в воронку
+         * после взрыва своего аппарата на рельсе). Для обычного взрыва не задаётся.
+         */
+        fun detonate(
+            level: Level, source: Entity, x: Double, y: Double, z: Double, attacker: Entity? = null,
+            keep: ((BlockPos) -> Boolean)? = null
+        ) {
             if (level.isClientSide) return
             // То же, что CustomExplosion.Builder.explode(), но с калькулятором NoDropBlockCalculator: блоки ломаются без выпадения предметов.
             val radius = explosionRadius().toFloat()
             val damageSource = com.atsuishio.superbwarfare.init.ModDamageTypes.causeCustomExplosionDamage(level.registryAccess(), source, attacker)
             val destroy = com.atsuishio.superbwarfare.config.server.ExplosionConfig.EXPLOSION_DESTROY.get() && WingDroneConfig.EXPLOSION_DESTROY_BLOCKS.get()
             val explosion = CustomExplosion(
-                level, source, damageSource, NoDropBlockCalculator, explosionDamage(),
+                level, source, damageSource, NoDropBlockCalculator(keep), explosionDamage(),
                 x, y, z, radius,
                 if (destroy) net.minecraft.world.level.Explosion.BlockInteraction.DESTROY else net.minecraft.world.level.Explosion.BlockInteraction.KEEP
             ).setBeast(false)
@@ -1759,15 +1766,15 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             com.atsuishio.superbwarfare.tools.ParticleTool.spawnExplosionParticles(
                 com.atsuishio.superbwarfare.tools.ParticleTool.particleTypeForRadius(radius), level, Vec3(x, y, z)
             )
-            if (WingDroneConfig.EXPLOSION_BREAK_CUBE.get()) breakCubeLikeTm62(level, source, x, y, z, attacker)
-            breakMetalBlocks(level, source, x, y, z, attacker)
+            breakSphere(level, source, x, y, z, attacker, keep)
+            breakMetalBlocks(level, source, x, y, z, attacker, keep)
         }
 
         /**
          * Калькулятор взрыва без дропа: блок, который должен разрушиться, убирается сразу (removeBlock, без выпадения предметов),
          * а взрыву возвращается false, поэтому CustomExplosion не считает дроп этого блока (его processBlockList приватный).
          */
-        private object NoDropBlockCalculator : net.minecraft.world.level.ExplosionDamageCalculator() {
+        private class NoDropBlockCalculator(private val keep: ((BlockPos) -> Boolean)?) : net.minecraft.world.level.ExplosionDamageCalculator() {
             override fun shouldBlockExplode(
                 explosion: net.minecraft.world.level.Explosion,
                 getter: net.minecraft.world.level.BlockGetter,
@@ -1775,6 +1782,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
                 state: net.minecraft.world.level.block.state.BlockState,
                 power: Float
             ): Boolean {
+                // Защищённые блоки (земля под пусковой) остаются на месте и взрывом не считаются
+                if (keep != null && keep(pos)) return false
                 if (getter is Level && !getter.isClientSide) getter.removeBlock(pos, false)
                 return false
             }
@@ -1797,22 +1806,36 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         }
 
         /**
-         * Дополнительный эффект ТМ-62 (Tm62Entity.touchEntity): все разрушаемые блоки (твёрдость не -1) в кубе 5x5x5 вокруг центра
-         * ломаются с выпадением предметов. Ломает и сталь, и свинец, и любые твёрдые блоки других модов, без вероятностей.
+         * Шар разрушения: все разрушаемые блоки (твёрдость не -1) в радиусе explosion_break_sphere_radius от центра взрыва
+         * ломаются без выпадения предметов, какими бы твёрдыми ни были. Форма - шар, а не куб, поэтому воронка круглая.
          */
-        private fun breakCubeLikeTm62(level: Level, source: Entity, x: Double, y: Double, z: Double, attacker: Entity?) {
+        private fun breakSphere(level: Level, source: Entity, x: Double, y: Double, z: Double, attacker: Entity?, keep: ((BlockPos) -> Boolean)?) {
             if (!WingDroneConfig.EXPLOSION_DESTROY_BLOCKS.get()) return
             if (!com.atsuishio.superbwarfare.config.server.ExplosionConfig.EXPLOSION_DESTROY.get()) return
-            val cube = AABB(Vec3(x, y, z), Vec3(x, y, z)).inflate(2.0)
-            for (pos in BlockPos.betweenClosed(
-                Mth.floor(cube.minX), Mth.floor(cube.minY), Mth.floor(cube.minZ),
-                Mth.floor(cube.maxX), Mth.floor(cube.maxY), Mth.floor(cube.maxZ)
-            )) {
-                if (!level.isInWorldBounds(pos)) continue
-                val state = level.getBlockState(pos)
-                if (state.isAir) continue
-                if (state.getDestroySpeed(level, pos) < 0f) continue
-                level.destroyBlock(pos.immutable(), false, attacker ?: source)
+            val r = WingDroneConfig.EXPLOSION_BREAK_SPHERE_RADIUS.get()
+            if (r <= 0.0) return
+            val rSqr = r * r
+            val reach = Mth.ceil(r)
+            val cx = Mth.floor(x)
+            val cy = Mth.floor(y)
+            val cz = Mth.floor(z)
+            val pos = BlockPos.MutableBlockPos()
+            for (bx in cx - reach..cx + reach) {
+                for (by in cy - reach..cy + reach) {
+                    for (bz in cz - reach..cz + reach) {
+                        val dx = bx + 0.5 - x
+                        val dy = by + 0.5 - y
+                        val dz = bz + 0.5 - z
+                        if (dx * dx + dy * dy + dz * dz > rSqr) continue
+                        pos.set(bx, by, bz)
+                        if (!level.isInWorldBounds(pos)) continue
+                        val state = level.getBlockState(pos)
+                        if (state.isAir) continue
+                        if (state.getDestroySpeed(level, pos) < 0f) continue
+                        if (keep != null && keep(pos)) continue
+                        level.destroyBlock(pos.immutable(), false, attacker ?: source)
+                    }
+                }
             }
         }
 
@@ -1823,7 +1846,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
          * Здесь они разрушаются в той же сплюснутой области ядра взрыва (0,4 радиуса * 1,2), у края с убывающей вероятностью.
          * Неразрушимые (твёрдость < 0) и твёрже порога конфига не трогаем. Уважаем общий конфиг взрывов мода.
          */
-        private fun breakMetalBlocks(level: Level, source: Entity, x: Double, y: Double, z: Double, attacker: Entity?) {
+        private fun breakMetalBlocks(level: Level, source: Entity, x: Double, y: Double, z: Double, attacker: Entity?, keep: ((BlockPos) -> Boolean)?) {
             if (!WingDroneConfig.EXPLOSION_DESTROY_BLOCKS.get()) return
             val breakMetal = WingDroneConfig.EXPLOSION_BREAK_METAL.get()
             // Список из конфига: "modid:*" (все блоки мода), "modid:block", "#modid:tag"
@@ -1858,6 +1881,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
                         if (!level.isInWorldBounds(pos)) continue
                         val state = level.getBlockState(pos)
                         if (state.isAir) continue
+                        if (keep != null && keep(pos)) continue
                         val sound = state.soundType
                         var wanted = breakMetal && (sound === SoundType.METAL || sound === SoundType.COPPER || sound === SoundType.NETHERITE_BLOCK)
                         if (!wanted) {
@@ -1942,8 +1966,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
 
         /** Упрощённый полёт: пределы крена и тангажа (градусы), разворот (градусов за тик), отклик за тик. */
         private const val EASY_MAX_BANK = 25f
-        /** Прибавка предельного крена на полной мощности: 0,3 = до 32,5 градуса вместо 25. Разворот растёт вместе с креном. */
-        private const val EASY_BANK_POWER_GAIN = 0.3f
+        /** Прибавка предельного крена на полной мощности: 0,5 = до 37,5 градуса вместо 25. Разворот растёт вместе с креном. */
+        private const val EASY_BANK_POWER_GAIN = 0.5f
         /** Автопилот: усиление по высоте (на блок ошибки), гашение вертикальной скорости, усиление по курсу (на градус), гашение крена. */
         private const val AUTOPILOT_ALT_GAIN = 0.04
         private const val AUTOPILOT_VY_DAMP = 0.8
@@ -2153,8 +2177,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             return if (probe.hasEnergyStorage()) probe.maxEnergy else 0
         }
 
-        /** Минимальная тяга на пусковой: 40% (ниже подъёмная сила A-10 не держит аппарат). */
-        private const val THROTTLE_MIN = 0.40
+        /** Минимальная тяга на пусковой: 30% (ниже подъёмная сила A-10 не держит аппарат). */
+        private const val THROTTLE_MIN = 0.30
 
         @JvmField
         val ENGINE_STATE: EntityDataAccessor<Int> =
