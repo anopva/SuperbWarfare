@@ -108,6 +108,7 @@ object ClientRenderHandler {
         event.registerBelowAll(WingDroneLauncherInfoOverlay.ID, WingDroneLauncherInfoOverlay)
         event.registerBelowAll(WingDroneHudOverlay.ID, WingDroneHudOverlay)
         event.registerBelowAll(WingDroneThermalFade.ID, WingDroneThermalFade)
+        event.registerBelowAll(WingDroneSignalGlitch.ID, WingDroneSignalGlitch)
         event.registerBelowAll(Type63InfoOverlay.ID, Type63InfoOverlay)
         event.registerBelowAll(SodayoRocketInfoOverlay.ID, SodayoRocketInfoOverlay)
     }
