@@ -138,7 +138,7 @@ object WingDroneConfig {
     val MAX_ALTITUDE = buildServerConfig {
         comment("Maximum flight altitude (Y coordinate, as shown on the HUD). Above it the signal is lost like out of range: the warning shows 20 blocks before, then signal_loss_seconds to descend, then the drone falls. 0 = no limit")
         comment("Максимальная высота полёта (координата Y, как на HUD). Выше неё связь теряется как за пределом дальности: предупреждение за 20 блоков до неё, затем signal_loss_seconds на снижение, затем аппарат падает. 0 = без ограничения")
-        defineInRange("max_altitude", 220, 0, 10000)
+        defineInRange("max_altitude", 245, 0, 10000)
     }
 
     @JvmField
@@ -238,8 +238,8 @@ object WingDroneConfig {
 
     @JvmField
     val LOW_POWER_PERCENT = buildServerConfig {
-        comment("Low power system: when the throttle is below this percent the HUD shows LOW ENGINE POWER and, if it is not raised in time (low_power_fall_seconds), the drone loses thrust and falls like a shot-up one. It is also the throttle at which easy flight gives its minimum speed (34 km/h; 113 km/h at 100%). Not used with an empty tank (the drone glides as before). 0 = system off")
-        comment("Система низкой мощности: когда мощность ниже этого процента, на HUD пишется НИЗКАЯ МОЩНОСТЬ и, если её не поднять вовремя (low_power_fall_seconds), аппарат теряет тягу и падает как подбитый. Это же мощность, при которой упрощённый полёт даёт минимальную скорость (34 км/ч; 113 км/ч при 100%). При пустом баке не действует (аппарат планирует как раньше). 0 = система выключена")
+        comment("Low power system: when the throttle is below this percent the HUD shows LOW ENGINE POWER and, if it is not raised in time (low_power_fall_seconds), the drone loses thrust and falls like a shot-up one. It is also the throttle at which easy flight gives its minimum speed (41 km/h; 113 km/h at 100%). Not used with an empty tank (the drone glides as before). 0 = system off")
+        comment("Система низкой мощности: когда мощность ниже этого процента, на HUD пишется НИЗКАЯ МОЩНОСТЬ и, если её не поднять вовремя (low_power_fall_seconds), аппарат теряет тягу и падает как подбитый. Это же мощность, при которой упрощённый полёт даёт минимальную скорость (41 км/ч; 113 км/ч при 100%). При пустом баке не действует (аппарат планирует как раньше). 0 = система выключена")
         defineInRange("low_power_percent", 10, 0, 50)
     }
 
