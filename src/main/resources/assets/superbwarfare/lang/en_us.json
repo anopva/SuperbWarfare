@@ -1488,7 +1488,6 @@
   "tips.superbwarfare.wing_drone_launcher.charged": "Charged: %s%%",
   "tips.superbwarfare.wing_drone_launcher.fuel_full": "The fuel tank is full",
   "tips.superbwarfare.wing_drone_launcher.battery_empty": "The battery is empty. Fuel: %s%%",
-  "tips.superbwarfare.wing_drone_launcher.low_fuel": "Not enough fuel to start the engine (%s%%, need at least %s%%). Charge the launcher",
   "tips.superbwarfare.wing_drone_launcher.no_energy": "No fuel. Put a battery into the launcher inventory (Shift+E) or right-click the launcher with a battery",
   "des.superbwarfare.wing_drone.energy": "Stored energy: %s FE",
   "hud.superbwarfare.wing_drone.engine_damaged": "ENGINE DAMAGED",
@@ -1512,13 +1511,10 @@
   "key.superbwarfare.wing_drone_yaw_left": "Wing Drone: bank and turn left",
   "key.superbwarfare.wing_drone_yaw_right": "Wing Drone: bank and turn right",
   "tips.superbwarfare.wing_drone_launcher.no_space": "Not enough space: the launcher would clip into blocks",
-  "key.superbwarfare.wing_drone_orbit": "Wing Drone: orbit the point the camera looks at",
   "key.superbwarfare.wing_drone_autopilot": "Wing Drone: autopilot, hold altitude and heading",
   "key.superbwarfare.wing_drone_auto_level": "Wing Drone: auto-level on/off",
   "key.superbwarfare.wing_drone_thermal": "Wing Drone: thermal imager",
   "hud.superbwarfare.wing_drone.controls_damaged": "CONTROLS DAMAGED",
-  "hud.superbwarfare.wing_drone.orbit_on": "ORBIT: ON [%1$s]  R%2$sm  %3$sm",
-  "hud.superbwarfare.wing_drone.orbit_off": "ORBIT: OFF [%1$s]",
   "hud.superbwarfare.wing_drone.autopilot_on": "AUTOPILOT: ON [%1$s]  %2$sm  %3$s°",
   "hud.superbwarfare.wing_drone.autopilot_off": "AUTOPILOT: OFF [%1$s]",
   "hud.superbwarfare.wing_drone.auto_level_on": "AUTO-LEVEL: ON [%1$s]",
@@ -1527,6 +1523,5 @@
   "hud.superbwarfare.wing_drone.keys.free_look": "Look",
   "hud.superbwarfare.wing_drone.keys.thermal": "Thermal",
   "hud.superbwarfare.wing_drone.keys.auto_level": "Level",
-  "hud.superbwarfare.wing_drone.keys.autopilot": "Autopilot",
-  "hud.superbwarfare.wing_drone.keys.orbit": "Orbit"
+  "hud.superbwarfare.wing_drone.keys.autopilot": "Autopilot"
 }
