@@ -55,6 +55,10 @@ class WingDroneRenderer(context: EntityRendererProvider.Context) :
             Mth.rotLerp(partialTicks, entity.yRotO, entity.yRot), Mth.lerp(partialTicks, entity.xRotO, entity.xRot)
         )
         poseStack.translate(launch.x, launch.y, launch.z)
+        // От первого лица оператора модель стоит в той же сглаженной точке, что и бортовая камера: иначе при взгляде назад
+        // камера (пружина) и модель (обычная интерполяция) расходятся и аппарат трясётся и дёргается
+        val bodyOffset = WingDroneCameraClient.operatorBodyOffset(entity)
+        poseStack.translate(bodyOffset.x, bodyOffset.y, bodyOffset.z)
         poseStack.translate(0.0, WingDroneCameraClient.MODEL_CENTER_Y, 0.0)
         poseStack.scale(MODEL_SCALE, MODEL_SCALE, MODEL_SCALE)
         // Same transform order and signs as DroneRenderer in Superb Warfare 0.8.9.2.
