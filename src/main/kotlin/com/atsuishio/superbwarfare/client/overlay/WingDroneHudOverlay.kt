@@ -378,8 +378,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             Hint("free_look", WingDroneKeyMappings.FREE_LOOK),
             Hint("thermal", WingDroneKeyMappings.THERMAL, WingDroneThermalClient.isOn()),
             Hint("auto_level", WingDroneKeyMappings.AUTO_LEVEL, WingDroneControlClient.autoLevelEnabled),
-            Hint("autopilot", WingDroneKeyMappings.AUTOPILOT, WingDroneControlClient.autopilotEnabled),
-            Hint("orbit", WingDroneKeyMappings.ORBIT, WingDroneControlClient.orbitEnabled)
+            Hint("autopilot", WingDroneKeyMappings.AUTOPILOT, WingDroneControlClient.autopilotEnabled)
         )
         var line = startY
         for (h in hints) {
@@ -528,10 +527,47 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             currentLauncher()?.let { renderOnRail(it) }
             return
         }
-        // Связь пропала и идёт отсчёт до потери (SIGNAL_STATE > 0: вне дальности, выше потолка, нет монитора): экран мигает, как у FPV
-        // за пределом дальности: HUD и ЭЛТ-полосы видны вспышкой раз в 5 тиков, между вспышками чистая картинка камеры.
-        // После окончательной потери (SIGNAL_STATE < 0) мигания нет: аппарат падает, экран как раньше.
-        if (wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE) > 0 && !WingDroneWarningClient.signalBlinkOn()) return
+        renderMain(wingDrone)
+        // Связь пропала и идёт отсчёт до потери (SIGNAL_STATE > 0: вне дальности, выше потолка, нет монитора): вместо мигания
+        // на картинку и HUD накладываются сильные помехи. После окончательной потери (SIGNAL_STATE < 0) помех нет: аппарат падает.
+        if (wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE) > 0) renderInterference()
+    }
+
+    /** Сильные помехи analog-видео: снег, рваные горизонтальные полосы, сдвиг строк и бегущая тёмная полоса. Кадр меняется ~25 раз в секунду. */
+    private fun RenderContext.renderInterference() {
+        val g = guiGraphics
+        val w = screenWidth
+        val h = screenHeight
+        val rnd = java.util.Random(System.nanoTime() / 40_000_000L)
+        // Общий серый налёт
+        g.fill(0, 0, w, h, 0x38A0A0A0)
+        // Снег
+        val flakes = (w * h) / 450
+        for (k in 0 until flakes) {
+            val fx = rnd.nextInt(w)
+            val fy = rnd.nextInt(h)
+            val c = 90 + rnd.nextInt(166)
+            val size = if (rnd.nextInt(6) == 0) 3 else 2
+            g.fill(fx, fy, fx + size, fy + 1, (0x90 shl 24) or (c shl 16) or (c shl 8) or c)
+        }
+        // Рваные полосы: светлые и тёмные, разной высоты и со сдвигом по горизонтали
+        for (k in 0 until 14) {
+            val by = rnd.nextInt(h)
+            val bh = 1 + rnd.nextInt(if (rnd.nextInt(4) == 0) 14 else 4)
+            val shift = rnd.nextInt(w / 6) - w / 12
+            val c = if (rnd.nextBoolean()) 255 else 20
+            val a = 0x50 + rnd.nextInt(0x70)
+            g.fill(shift.coerceAtLeast(0), by, (w + shift).coerceAtMost(w), by + bh, (a shl 24) or (c shl 16) or (c shl 8) or c)
+        }
+        // Бегущая вниз тёмная полоса (потеря кадровой синхронизации)
+        val rollY = ((System.nanoTime() / 6_000_000L) % (h + 80)).toInt() - 80
+        g.fill(0, rollY, w, rollY + 60, 0x70000000)
+        g.fill(0, rollY + 60, w, rollY + 66, 0x50FFFFFF)
+        // Редкие полные вспышки статики
+        if (rnd.nextInt(7) == 0) g.fill(0, 0, w, h, 0x40FFFFFF)
+    }
+
+    private fun RenderContext.renderMain(wingDrone: WingDroneEntity) {
         renderFpvFrame()
         renderAttitude(wingDrone)
         renderKeyHints(12)
@@ -678,21 +714,6 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             graphics.drawString(font, line, x, y + 54, if (autopilotOn) 0x55FF55 else white, false)
         } else {
             autopilotWasOn = false
-        }
-
-        // Облёт точки: ВКЛ с радиусом круга и расстоянием до центра или ВЫКЛ с подсказкой клавиши. Состояние с сервера (isOrbiting), клавиша из настроек
-        if (!wingDrone.isCrashing()) {
-            val orbitKey = WingDroneKeyMappings.ORBIT.translatedKeyMessage.string
-            val orbiting = wingDrone.isOrbiting()
-            val orbitLine = if (orbiting) {
-                Component.translatable(
-                    "hud.superbwarfare.wing_drone.orbit_on", orbitKey,
-                    wingDrone.getOrbitRadius().toString(), format0DSafe(wingDrone.position().distanceTo(wingDrone.getOrbitCenter()))
-                )
-            } else {
-                Component.translatable("hud.superbwarfare.wing_drone.orbit_off", orbitKey)
-            }
-            graphics.drawString(font, orbitLine, x, y + 63, if (orbiting) 0x55FF55 else white, false)
         }
 
         val ground = WingDroneWarningClient.heightAboveGround
