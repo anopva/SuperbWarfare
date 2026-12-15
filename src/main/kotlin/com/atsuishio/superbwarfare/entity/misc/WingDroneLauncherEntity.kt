@@ -30,6 +30,8 @@ import net.minecraft.world.entity.MoverType
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
+import net.minecraft.world.phys.shapes.Shapes
+import net.minecraft.world.phys.shapes.VoxelShape
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
@@ -74,29 +76,14 @@ import kotlin.math.abs
  */
 open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>, level: Level) : GeoVehicleEntity(type, level) {
 
-    // OBB для попаданий снарядов и наведения прицела: основание, рельса (с наклоном) и сошки.
-    // Размеры и положение берутся из wing_drone_launcher.geo.json (пиксели / 16), см. getOBBs().
-    // Основание для прицела и попаданий: вся плита 14 x 14 пикселей и столб над ней высотой 1.4 блока, как коробка миномёта
-    // (0.8 x 1.4): навестись на установку и повернуть её можно по всей площади плиты.
-    private val baseCollisionObb = OBB(Vector3d(), Vector3d(7.0 / 16, PAD_HALF_HEIGHT, 7.0 / 16), Quaterniond(), OBB.Part.BODY)
-    private val railCollisionObb = OBB(Vector3d(), Vector3d(RAIL_HALF_W / 16, 2.2 / 16, 19.7 / 16), Quaterniond(), OBB.Part.BODY)
-    private val bipodCollisionObb = OBB(Vector3d(), Vector3d(BIPOD_HALF_W / 16, 0.3, 1.5 / 16), Quaterniond(), OBB.Part.BODY)
-    private val launcherCollisionObbs = mutableListOf(baseCollisionObb, railCollisionObb, bipodCollisionObb)
-
-    // Невидимый твёрдый блок установки ТОЛЬКО для ног игроков и мобов (supportEntities), как коробка миномёта 0.8 x 1.4: прямой, без
-    // поворота и наклона, от земли. Высота чуть меняется с углом возвышения направляющей (см. updateSolidBlock). В попадания,
-    // прицел и клик не входит: они идут по настоящим OBB.
-    private val solidBlockObb = OBB(Vector3d(), Vector3d(SOLID_BLOCK_HALF, LAUNCHER_SOLID_HEIGHT / 2.0, SOLID_BLOCK_HALF), Quaterniond(), OBB.Part.BODY)
-
-    // OBB самого аппарата на рельсе (по одному на каждую коробку DRONE_SOLID_BOXES): по ним клик монитором и прицел попадают
-    // в крылья и фюзеляж, а не только в рельсу под ними.
-    private val droneCollisionObbs: List<OBB> = List(DRONE_PART_COUNT) {
-        OBB(Vector3d(), Vector3d(0.1, 0.1, 0.1), Quaterniond(), OBB.Part.BODY)
-    }
-    private val allObbs = ArrayList<OBB>()
-
-    // Твёрдость даёт общая система OBB транспорта: getOBBs() не пуст, поэтому VehicleEntity.supportEntities() выталкивает из этих OBB
-    // игроков и мобов и держит их на верхних гранях (так стоят на любом транспорте с OBB). Отдельных PartEntity больше нет.
+    // Хитбокс и коллизия: одна ровная коробка вокруг всей модели (основание, платформа, рельса, сошки, аппарат), как у миномёта.
+    // Части по кубам wing_drone_launcher.geo.json нужны только для расчёта её размеров и для аппарата (droneObbs).
+    // Твёрдой её делает WingDroneLauncherCollisionMixin обычной ванильной коллизией.
+    private var allObbs = ArrayList<OBB>()
+    private var droneObbs: List<OBB> = emptyList()
+    private var solidBoxes: List<AABB> = emptyList()
+    private var solidShapes: List<VoxelShape> = emptyList()
+    private var poseKey: List<Long> = emptyList()
 
     // Текущие углы платформы по состоянию на конец прошлого тика (для плавной отрисовки)
     private var aimYawO = 0f
@@ -119,6 +106,14 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     // Клиент: запущен ли цикл звука двигателя
     @JvmField
     var engineSoundPlaying = false
+
+    init {
+        // Коробка сущности нарочно маленькая (0.8 x 1.4, по ней идёт коллизия), а модель с рельсой и аппаратом занимает около 3 блоков
+        // и ещё наклоняется/поворачивается. Ванильное отсечение по обзору (frustum culling) судит по этой маленькой коробке (+0.5) и
+        // перестаёт рисовать модель, хотя сущность на месте: коллизия и выбор мышью остаются, а модели нет. Как у остальной
+        // стационарной техники мода (AutoAimableEntity), отсечение выключаем.
+        this.noCulling = true
+    }
 
     constructor(level: Level, yRot: Float) : this(ModEntities.WING_DRONE_LAUNCHER.get(), level) {
         this.yRot = yRot
@@ -254,11 +249,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         return !this.isRemoved
     }
 
-    /**
-     * Твёрдость как у миномёта: обычная коробка сущности 0.8 x 1.4 (см. [refreshLauncherCollisionBox]), а не выталкивание из OBB.
-     * Игроки и мобы упираются в неё и встают на неё обычной ванильной коллизией, без подёргиваний.
-     */
-    override fun canBeCollidedWith(): Boolean = !this.isRemoved
+    /** Обычная коробка сущности в коллизии не участвует: твёрдую форму по модели добавляет [appendCollisionShapes]. */
+    override fun canBeCollidedWith(): Boolean = false
 
     /** Установку нельзя сдвинуть толчком: она стоит на месте, как миномёт на опорной плите. */
     override fun isPushable(): Boolean = false
@@ -296,17 +288,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val capacity = this.entityData.get(DRONE_CAPACITY)
         if (capacity <= 0) return 100
         return (this.entityData.get(DRONE_ENERGY).toLong() * 100L / capacity).toInt()
-    }
-
-    /**
-     * Топлива слишком мало, чтобы завести двигатель: бак пуст или в нём меньше [WingDroneConfig.MIN_START_FUEL_PERCENT] процентов.
-     * Не действует, если топливо отключено (MaxEnergy = 0) или аппарата нет. Работающий двигатель не глохнет из-за этого порога.
-     */
-    fun isFuelTooLowToStart(): Boolean {
-        val capacity = this.entityData.get(DRONE_CAPACITY)
-        if (!hasDrone() || capacity <= 0) return false
-        val energy = this.entityData.get(DRONE_ENERGY)
-        return energy <= 0 || energy.toLong() * 100L < capacity.toLong() * WingDroneConfig.MIN_START_FUEL_PERCENT.get()
     }
 
     private fun setRailPower(value: Double) {
@@ -590,9 +571,15 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         )
     }
 
+    /**
+     * Курс основания с точностью сетевого пакета (256 шагов на оборот). Клиент получает именно такое значение, и если сервер
+     * считает коллизию по точному курсу, формы расходятся, а сервер откатывает (выталкивает) игрока.
+     */
+    private fun baseShapeYaw(): Double = Mth.floor(this.yRot * 256f / 360f + 1.0e-3f) * 360.0 / 256.0
+
     /** Точка модели основания (пиксели геометрии base) в мире: основание повёрнуто только по курсу сущности. */
     private fun basePoint(px: Double, py: Double, pz: Double): Vec3 {
-        val b = Math.toRadians(this.yRot.toDouble())
+        val b = Math.toRadians(baseShapeYaw())
         return Vec3(
             this.x + (kotlin.math.sin(b) * pz + kotlin.math.cos(b) * px) / 16.0,
             this.y + py / 16.0,
@@ -663,45 +650,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         return true
     }
 
-    /**
-     * Настоящие OBB установки (список не пуст, поэтому enableAABB = false и работает общая система OBB базы):
-     * попадания снарядов, прицел, а главное твёрдость: VehicleEntity.supportEntities() не пускает игроков и мобов сквозь OBB
-     * и держит их на верхних гранях. Список пересчитывается в [refreshLauncherCollisionBox].
-     *
-     * OBB следуют настоящей геометрии: основание по курсу сущности, рельса по курсу платформы и углу подъёма
-     * вокруг оси на блок позади центра, сошки под рельсой до земли, аппарат на рельсе по коробкам DRONE_SOLID_BOXES.
-     */
-    override fun getOBBs(): MutableList<OBB> = if (supportPass) supportObbs else allObbs
+    override fun getOBBs(): MutableList<OBB> = allObbs
 
-    // Опора под ногами только на ровном основании (одна плоская верхняя грань, как коробка миномёта) и на аппарате (на него
-    // нельзя наступать, см. tickStepOnDrone). Наклонная рельса и сошки в опору не входят: на них игрок ощущал отдельные
-    // подъёмы и ступени. Попадания снарядов, прицел и клик монитором по-прежнему идут по полному списку OBB.
-    private var supportPass = false
-    private val supportObbs = ArrayList<OBB>()
-
-    override fun supportEntities() {
-        supportObbs.clear()
-        // Сама установка твёрдая обычной коробкой сущности (canBeCollidedWith), как миномёт; опорой по OBB остаётся только аппарат на рельсе
-        for (i in launcherCollisionObbs.size until allObbs.size) supportObbs.add(allObbs[i])
-        // Соседние установки (одна поставлена на другую) опора вытесняет вбок: сохраняем их положение и возвращаем по горизонтали.
-        // По вертикали опора остаётся: установка на установке стоит сверху, как на блоке.
-        val others = if (this.level().isClientSide) emptyList() else
-            this.level().getEntitiesOfClass(WingDroneLauncherEntity::class.java, this.boundingBox.inflate(3.0)) { it !== this }
-        val saved = others.map { Vec3(it.x, it.y, it.z) }
-        supportPass = true
-        try {
-            super.supportEntities()
-        } finally {
-            supportPass = false
-        }
-        for ((i, other) in others.withIndex()) {
-            val was = saved[i]
-            if (other.x != was.x || other.z != was.z) {
-                other.setPos(was.x, other.y, was.z)
-                other.deltaMovement = Vec3(0.0, other.deltaMovement.y, 0.0)
-            }
-        }
-    }
+    /** Выталкивание по OBB (из-за него дёргало) не нужно: всё твёрдое идёт обычной коллизией, как блок. */
+    override fun supportEntities() {}
 
     /** Установка не сдвигается ничем: ни толчком других транспортных средств и аппарата, ни опорой, как блок. */
     override fun push(pX: Double, pY: Double, pZ: Double) {}
@@ -762,129 +714,139 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         anchorY = this.y
     }
 
-    /**
-     * Невидимый блок установки (см. [solidBlockObb]): основание 0.8 x 0.8 по центру сущности, от земли. Высота 1.4 при базовом угле
-     * возвышения [BASE_ELEVATION], выше угол: блок чуть вырастает, ниже: чуть понижается ([SOLID_BLOCK_PER_DEGREE] блока на градус,
-     * в пределах [SOLID_BLOCK_MIN_HEIGHT]..[SOLID_BLOCK_MAX_HEIGHT]).
-     */
-    private fun updateSolidBlock(elev: Double) {
-        val height = (LAUNCHER_SOLID_HEIGHT + (elev - BASE_ELEVATION) * SOLID_BLOCK_PER_DEGREE)
-            .coerceIn(SOLID_BLOCK_MIN_HEIGHT, SOLID_BLOCK_MAX_HEIGHT)
-        solidBlockObb.setCenter(Vector3d(this.x, this.y + height / 2.0, this.z))
-        solidBlockObb.setExtents(Vector3d(SOLID_BLOCK_HALF, height / 2.0, SOLID_BLOCK_HALF))
-        solidBlockObb.updateRotation(Quaterniond())
-    }
+    /** OBB по кубу модели. [c] центр в мире, [hx], [hy], [hz] полуразмеры в пикселях модели. */
+    private fun modelObb(c: Vec3, hx: Double, hy: Double, hz: Double, rot: Quaterniond) =
+        OBB(Vector3d(c.x, c.y, c.z), Vector3d(hx / 16, hy / 16, hz / 16), rot, OBB.Part.BODY)
 
-    /** Пересчёт OBB по модели (вызывается из [refreshLauncherCollisionBox]). */
-    private fun computeModelObbs(): MutableList<OBB> {
+    /** Пересчёт хитбокса и твёрдой формы, только когда изменились положение, курс, угол, аппарат или земля под ножками. */
+    private fun updateModelShapes() {
         val aim = getAimYaw(1f).toDouble()
         val elev = collisionElevation()
-        val baseYawRad = Math.toRadians(-yRot.toDouble())
-        val aimRad = Math.toRadians(-aim)
+        val drone = dronePartsActive()
 
-        val bc = basePoint(0.0, PAD_HALF_HEIGHT * 16.0, 0.0)
-        baseCollisionObb.setCenter(Vector3d(bc.x, bc.y, bc.z))
-        baseCollisionObb.updateRotation(Quaterniond().rotateY(baseYawRad))
-
-        val rc = railPoint(0.0, 4.6, (RAIL_REAR_Z + RAIL_FRONT_Z) / 2.0, aim, elev)
-        railCollisionObb.setCenter(Vector3d(rc.x, rc.y, rc.z))
-        railCollisionObb.updateRotation(Quaterniond().rotateY(aimRad).rotateX(-Math.toRadians(elev)))
-
+        // Пятки сошек: стоят на земле под собой, как у модели (см. tickLegGround)
         val attach = railPoint(0.0, 1.9, -27.6, aim, elev)
-        val legHalf = ((attach.y - this.y) / 2.0).coerceAtLeast(0.05)
-        bipodCollisionObb.setCenter(Vector3d(attach.x, this.y + legHalf, attach.z))
-        bipodCollisionObb.setExtents(Vector3d(BIPOD_HALF_W / 16, legHalf, 1.5 / 16))
-        bipodCollisionObb.updateRotation(Quaterniond().rotateY(aimRad))
+        val aimCos = kotlin.math.cos(Math.toRadians(aim))
+        val aimSin = kotlin.math.sin(Math.toRadians(aim))
+        val grounds = DoubleArray(2) { i ->
+            val x = if (i == 0) LEG_FOOT_X_PX / 16 else -LEG_FOOT_X_PX / 16
+            groundTopAt(attach.x + aimCos * x, attach.z + aimSin * x, this.y + LEG_SEARCH_UP)
+        }
 
-        updateSolidBlock(elev)
+        val key = listOf(x, y, z, yRot.toDouble(), aim, elev, grounds[0], grounds[1], if (drone) 1.0 else 0.0)
+            .map { Math.round(it * 200.0) }
+        if (key == poseKey) return
+        poseKey = key
 
-        allObbs.clear()
-        allObbs.addAll(launcherCollisionObbs)
-        if (hasDrone() && this.entityData.get(DRONE_TICKS) >= DRONE_SETTLE_TICKS) {
-            // Те же коробки, что у твёрдых частей аппарата, но в системе рельсы: они наклоняются вместе с ней
-            val rot = Quaterniond().rotateY(aimRad).rotateX(-Math.toRadians(elev))
-            var n = 0
+        val obbs = ArrayList<OBB>()
+        val baseRot = Quaterniond().rotateY(Math.toRadians(-baseShapeYaw()))
+        val yawRot = Quaterniond().rotateY(Math.toRadians(-aim))
+        val railRot = Quaterniond(yawRot).rotateX(-Math.toRadians(elev))
+
+        // b: x0, x1, y0, y1, z0, z1 в пикселях модели
+        for (b in BASE_CUBES) obbs.add(
+            modelObb(basePoint((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2),
+                (b[1] - b[0]) / 2, (b[3] - b[2]) / 2, (b[5] - b[4]) / 2, Quaterniond(baseRot))
+        )
+        fun addCube(b: DoubleArray, angle: Double, rot: Quaterniond) = obbs.add(
+            modelObb(railPoint((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2, aim, angle),
+                (b[1] - b[0]) / 2, (b[3] - b[2]) / 2, (b[5] - b[4]) / 2, Quaterniond(rot))
+        )
+        addCube(PLATFORM_CUBE, 0.0, yawRot)
+        for (b in RAIL_CUBES) addCube(b, elev, railRot)
+
+        // Сошки: перекладина всегда горизонтальна, ножки с развалом 16 градусов до земли, плоские пятки
+        obbs.add(modelObb(attach, 5.4, 0.5, 0.6, Quaterniond(yawRot)))
+        val splay = Math.toRadians(LEG_SPLAY_DEG)
+        for ((i, side) in doubleArrayOf(1.0, -1.0).withIndex()) {
+            val length = (attach.y - grounds[i]).coerceAtLeast(0.1)
+            val topX = side * 3.5 / 16
+            val bottomX = topX + side * length * kotlin.math.tan(splay)
+            val midX = (topX + bottomX) / 2
+            obbs.add(
+                modelObb(
+                    Vec3(attach.x + aimCos * midX, attach.y - length / 2, attach.z + aimSin * midX),
+                    0.5, length * 8 / kotlin.math.cos(splay), 0.6, Quaterniond(yawRot).rotateZ(side * splay)
+                )
+            )
+            obbs.add(
+                modelObb(
+                    Vec3(attach.x + aimCos * bottomX, grounds[i] + 0.25 / 16, attach.z + aimSin * bottomX),
+                    1.5, 0.25, 1.5, Quaterniond(yawRot)
+                )
+            )
+        }
+
+        val droneObbStart = obbs.size
+        if (drone) {
             for (b in DRONE_SOLID_BOXES) {
                 val mirrors = if (b[0] <= 0.0 && b[1] >= 0.0) doubleArrayOf(1.0) else doubleArrayOf(1.0, -1.0)
                 for (m in mirrors) {
                     val xa = b[0] * m
                     val xb = b[1] * m
-                    // Центр и полуразмеры в пикселях рельсы; тонкое крыло утолщаем, чтобы в него было легко попасть
-                    val cx = DRONE_SCALE * (xa + xb) / 2.0
-                    val cy = PIVOT_HEIGHT_PX + DRONE_REL_Y + DRONE_SCALE * (b[2] + b[3]) / 2.0
-                    val cz = PIVOT_BACK_PX - DRONE_REL_F + DRONE_SCALE * (b[4] + b[5]) / 2.0
-                    val hx = DRONE_SCALE * kotlin.math.abs(xb - xa) / 2.0
-                    val hy = maxOf(DRONE_SCALE * (b[3] - b[2]) / 2.0, DRONE_OBB_MIN_HALF_HEIGHT_PX)
-                    val hz = DRONE_SCALE * (b[5] - b[4]) / 2.0
-                    val c = railPoint(cx, cy, cz, aim, elev)
-                    val obb = droneCollisionObbs[n++]
-                    obb.setCenter(Vector3d(c.x, c.y, c.z))
-                    obb.setExtents(Vector3d(hx / 16, hy / 16, hz / 16))
-                    obb.updateRotation(rot)
-                    allObbs.add(obb)
+                    val c = railPoint(
+                        DRONE_SCALE * (xa + xb) / 2.0,
+                        PIVOT_HEIGHT_PX + DRONE_REL_Y + DRONE_SCALE * (b[2] + b[3]) / 2.0,
+                        PIVOT_BACK_PX - DRONE_REL_F + DRONE_SCALE * (b[4] + b[5]) / 2.0,
+                        aim, elev
+                    )
+                    obbs.add(
+                        modelObb(
+                            c, DRONE_SCALE * abs(xb - xa) / 2.0,
+                            maxOf(DRONE_SCALE * (b[3] - b[2]) / 2.0, DRONE_OBB_MIN_HALF_HEIGHT_PX),
+                            DRONE_SCALE * (b[5] - b[4]) / 2.0, Quaterniond(railRot)
+                        )
+                    )
                 }
             }
         }
-        return allObbs
+        droneObbs = obbs.drop(droneObbStart)
+
+        // Один ровный блок вокруг всей модели, как у миномёта: плоский верх и плоские бока. Высота меняется с углом,
+        // длина и ширина с направлением. Он же хитбокс: то, что видно (F3+B), то и твёрдое, и кликается.
+        val box = enclosingBox(obbs)
+        val center = box.center
+        allObbs = arrayListOf(
+            OBB(
+                Vector3d(center.x, center.y, center.z),
+                Vector3d(box.xsize / 2, box.ysize / 2, box.zsize / 2),
+                Quaterniond(), OBB.Part.BODY
+            )
+        )
+        solidBoxes = listOf(box)
+        solidShapes = listOf(Shapes.create(box))
+        partsBox = box
     }
 
-    /** Стоит ли аппарат на рельсе окончательно: только тогда он твёрдый (во время посадки он ещё «растёт» и опускается). */
-    private fun dronePartsActive(): Boolean =
-        hasDrone() && this.entityData.get(DRONE_TICKS) >= DRONE_SETTLE_TICKS
-
-    /**
-     * Мировые коробки твёрдых частей самого аппарата на рельсе (крылья, фюзеляж, шайбы): из таблицы [DRONE_SOLID_BOXES]
-     * в пикселях модели аппарата (масштаб 0.6 вокруг y = 12, положение на рельсе как в рендерере), зеркально по обеим сторонам.
-     * Каждая коробка охватывает 8 точек в системе рельсы, поэтому следует за поворотом платформы и подъёмом направляющей.
-     */
-    private fun computeDroneBoxes(
-        aim: Double = getAimYaw(1f).toDouble(),
-        elev: Double = collisionElevation()
-    ): List<AABB> {
-        val boxes = ArrayList<AABB>(DRONE_PART_COUNT)
-        for (b in DRONE_SOLID_BOXES) {
-            val mirrors = if (b[0] <= 0.0 && b[1] >= 0.0) doubleArrayOf(1.0) else doubleArrayOf(1.0, -1.0)
-            for (m in mirrors) {
-                val xa = b[0] * m
-                val xb = b[1] * m
-                val pts = ArrayList<Vec3>(8)
-                for (mx in doubleArrayOf(xa, xb)) for (my in doubleArrayOf(b[2], b[3])) for (mz in doubleArrayOf(b[4], b[5])) {
-                    // Точка модели аппарата -> система рельсы (см. DRONE_REL_F / DRONE_REL_Y: z рельсы = 16 - REL_F + 0.6 z, y = 5 + REL_Y + 0.6 y)
-                    pts.add(railPoint(DRONE_SCALE * mx, PIVOT_HEIGHT_PX + DRONE_REL_Y + DRONE_SCALE * my,
-                        PIVOT_BACK_PX - DRONE_REL_F + DRONE_SCALE * mz, aim, elev))
-                }
-                boxes.add(solidBox(pts))
+    /** Ровная (по осям мира) коробка вокруг всех частей модели; низ не выше основания, высота не меньше [MIN_SOLID_HEIGHT]. */
+    private fun enclosingBox(obbs: List<OBB>): AABB {
+        var minX = Double.MAX_VALUE; var minY = this.y; var minZ = Double.MAX_VALUE
+        var maxX = -Double.MAX_VALUE; var maxY = this.y + MIN_SOLID_HEIGHT; var maxZ = -Double.MAX_VALUE
+        val p = Vector3d()
+        val signs = doubleArrayOf(-1.0, 1.0)
+        for (obb in obbs) {
+            for (sx in signs) for (sy in signs) for (sz in signs) {
+                p.set(obb.extents.x * sx, obb.extents.y * sy, obb.extents.z * sz)
+                obb.rotation.transform(p)
+                p.add(obb.center.x, obb.center.y, obb.center.z)
+                minX = minOf(minX, p.x); minY = minOf(minY, p.y); minZ = minOf(minZ, p.z)
+                maxX = maxOf(maxX, p.x); maxY = maxOf(maxY, p.y); maxZ = maxOf(maxZ, p.z)
             }
         }
-        return boxes
+        return AABB(minX, minY, minZ, maxX, maxY, maxZ)
     }
 
-    /**
-     * Пересчитать общую коробку сущности и OBB по модели: коробка охватывает основание, рельсу, сошки и аппарат и не уходит
-     * ниже земли (по ней идёт выбор предмета в руке и обычные запросы мира), твёрдость даёт список OBB.
-     */
-    /** Коробка, охватывающая основание, рельсу, сошки и аппарат (раньше это была коробка сущности). Нужна для поиска наступивших на аппарат. */
+    /** Коробка вокруг всей твёрдой формы. Нужна для поиска наступивших и стоящих на установке. */
     private var partsBox: AABB = AABB(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
     private fun refreshLauncherCollisionBox() {
-        val boxes = computePartBoxes()
-        var union = boxes[0]
-        for (b in boxes) union = union.minmax(b)
-        // Аппарат на рельсе: коробка от земли до верха аппарата (не ниже MIN_SOLID_HEIGHT)
-        if (dronePartsActive()) {
-            val droneBoxes = computeDroneBoxes()
-            var all = droneBoxes[0]
-            for (b in droneBoxes) all = all.minmax(b)
-            union = union.minmax(AABB(all.minX, this.y, all.minZ, all.maxX, maxOf(all.maxY, this.y + MIN_SOLID_HEIGHT), all.maxZ))
-        }
-        partsBox = union
-        // Коробка сущности как у миномёта (0.8 x 1.4 от земли по центру): по ней идёт обычная ванильная коллизия.
-        // Попадания, прицел и клик идут по OBB (общая система базы), им коробка частей не нужна.
+        // Коробка самой сущности только по плите основания: по ней идёт падение и стояние на земле.
+        // Хитбокс (попадания, прицел, клик) это OBB по модели, коллизия это solidShapes.
         this.boundingBox = AABB(
-            this.x - SOLID_BLOCK_HALF, this.y, this.z - SOLID_BLOCK_HALF,
-            this.x + SOLID_BLOCK_HALF, this.y + LAUNCHER_SOLID_HEIGHT, this.z + SOLID_BLOCK_HALF
+            this.x - PAD_HALF, this.y, this.z - PAD_HALF,
+            this.x + PAD_HALF, this.y + PAD_TOP, this.z + PAD_HALF
         )
-        computeModelObbs()
+        updateModelShapes()
     }
 
     /**
@@ -894,14 +856,15 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      */
     private fun tickStepOnDrone() {
         if (!dronePartsActive()) return
-        val droneObbs = allObbs.drop(launcherCollisionObbs.size)
         if (droneObbs.isEmpty()) return
         val candidates = this.level().getEntitiesOfClass(
             net.minecraft.world.entity.LivingEntity::class.java, partsBox.inflate(0.1, 0.4, 0.1)
         ) { it.isAlive && !it.isSpectator && it.onGround() }
         for (entity in candidates) {
             val feet = entity.boundingBox
-            val probe = AABB(feet.minX, feet.minY - STEP_ON_TOLERANCE, feet.minZ, feet.maxX, feet.minY + 0.01, feet.maxZ)
+            // Только тот, кто стоит на верхней грани блока, и именно над аппаратом (крылья или корпус)
+            if (abs(feet.minY - partsBox.maxY) > STEP_ON_TOLERANCE) continue
+            val probe = AABB(feet.minX, partsBox.minY, feet.minZ, feet.maxX, feet.minY, feet.maxZ)
             if (droneObbs.any { OBB.isColliding(it, probe) }) {
                 explodeDroneOnRail()
                 return
@@ -1212,16 +1175,13 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val up = (railThrottleInput and 16) != 0
         val down = (railThrottleInput and 32) != 0
 
-        // Рычаг не держится, мощность сама сходит к нулю, даже если оператор в мониторе и жмёт Ctrl, когда: бак пуст (мощность при
-        // этом и так не выше NO_ENERGY_POWER_CAP), либо двигатель не заведён и завестись не может (мало топлива или заглох без топлива)
-        val cannotStart = isTankEmpty() || (!isEngineRunning() && (isFuelTooLowToStart() || engineDiedNoEnergy))
-        if (cannotStart) {
+        // Двигатель заглох без топлива: рычаг не держится, мощность сама сходит к нулю, даже если оператор в мониторе и жмёт Ctrl.
+        // Заводить двигатель с пустым баком можно (он покашляет и заглохнет), выше NO_ENERGY_POWER_CAP мощность не поднимается.
+        if (engineDiedNoEnergy) {
             if (up && level.gameTime >= noEnergyHintTick) {
                 noEnergyHintTick = level.gameTime + 60L
                 controller!!.displayClientMessage(
-                    Component.translatable(
-                        "tips.superbwarfare.wing_drone_launcher.low_fuel", fuelPercent(), WingDroneConfig.MIN_START_FUEL_PERCENT.get()
-                    ).withStyle(ChatFormatting.RED), true
+                    Component.translatable("tips.superbwarfare.wing_drone_launcher.no_energy").withStyle(ChatFormatting.RED), true
                 )
             }
             if (railPowerExact > 0.0) setRailPower(railPowerExact - RAIL_POWER_IDLE_DECAY)
@@ -1242,10 +1202,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         } else {
             engineDiedNoEnergy = false
         }
-        if (railPowerExact <= 0.0) engineDiedNoEnergy = false
+        if (railPowerExact <= 0.0 && !up) engineDiedNoEnergy = false
 
         // Двигатель заводится сам, когда есть мощность, и глохнет на нуле
-        if (railPowerExact > 0.0 && !isEngineRunning() && !engineDiedNoEnergy && !isFuelTooLowToStart()) startEngine()
+        if (railPowerExact > 0.0 && !isEngineRunning() && !engineDiedNoEnergy) startEngine()
         else if (railPowerExact <= 0.0 && isEngineRunning()) stopEngine(true)
         else if (noEnergy && isEngineRunning() && getEngineTicks() >= NO_ENERGY_STALL_TICKS) {
             // Без энергии двигатель не держится: звук остановки, винт выбегает по инерции. Завести снова можно, только вернув рычаг на 0
@@ -1365,8 +1325,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     /**
-     * Свободен ли путь запуска: коридор длиной [LAUNCH_LENGTH_BLOCKS] блока (4) от точки старта вдоль рельсы и шириной в три блока:
-     * центральный плюс [LAUNCH_SIDE_BLOCKS] (1) блок слева и 1 справа. Высота ячейки равна высоте хитбокса аппарата.
+     * Свободен ли путь запуска: коридор длиной [LAUNCH_LENGTH_BLOCKS] блока (3: блок прямо перед пусковой и ещё 2 за ним) от точки старта вдоль рельсы и шириной в один блок:
+     * только центральная линия, боковые блоки ([LAUNCH_SIDE_BLOCKS] = 0) не проверяются. Высота ячейки равна высоте хитбокса аппарата.
      * Проверяются только блоки (листва по конфигу не мешает); сущности (оператор, части самой пусковой) не учитываются,
      * иначе твёрдый корпус пусковой блокировал бы собственный запуск. Длина разбега по мощности больше не проверяется.
      */
@@ -1758,13 +1718,60 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         private const val LEG_MAX_DROP = 3.0
         private const val LEG_FOOT_X_PX = 6.0
         private const val LEG_FOLLOW = 0.35
-        /** Невидимый твёрдый блок: полуширина (0.8 / 2, как у миномёта), блоков на градус угла и пределы высоты. */
-        private const val SOLID_BLOCK_HALF = 0.4
-        private const val SOLID_BLOCK_PER_DEGREE = 0.01
-        private const val SOLID_BLOCK_MIN_HEIGHT = 1.1
-        private const val SOLID_BLOCK_MAX_HEIGHT = 1.7
-        /** Половина высоты бокса прицела над плитой, блоков: полная высота 1.4, как у миномёта. */
-        private const val PAD_HALF_HEIGHT = 0.7
+        /** Коробка сущности по плите основания: полуширина 7 пикселей, высота 3.2 пикселя. */
+        private const val PAD_HALF = 7.0 / 16
+        private const val PAD_TOP = 3.2 / 16
+
+        private const val LEG_SPLAY_DEG = 16.0
+
+        // Кубы модели wing_drone_launcher.geo.json: x0, x1, y0, y1, z0, z1 (мелкие соседние объединены)
+        private val BASE_CUBES = arrayOf(
+            doubleArrayOf(-7.0, 7.0, 0.0, 1.4, -7.0, 7.0),
+            doubleArrayOf(-5.6, 5.6, 1.4, 3.2, -5.6, 5.6)
+        )
+        private val PLATFORM_CUBE = doubleArrayOf(-6.1, 6.1, 2.8, 6.6, -1.7, 1.3)
+        /** Система рельсы до наклона (поворот вокруг оси y = 5). */
+        private val RAIL_CUBES = arrayOf(
+            doubleArrayOf(-4.7, 4.7, 4.6, 6.8, -36.0, 2.0), // направляющая с бортами
+            doubleArrayOf(-3.7, 3.7, 4.0, 7.6, 0.8, 3.4),   // задний упор
+            doubleArrayOf(-2.3, 2.3, 1.5, 5.0, -25.0, -8.0), // киль
+            doubleArrayOf(-3.9, 3.9, 2.4, 5.0, -34.0, -25.0), // передний узел
+            doubleArrayOf(-3.9, 3.9, 3.4, 4.6, -22.0, -20.4),
+            doubleArrayOf(-3.9, 3.9, 3.4, 4.6, -11.0, -9.4),
+            doubleArrayOf(-2.6, 2.6, 5.6, 9.6, -24.9, -22.5), // ложементы аппарата
+            doubleArrayOf(-2.4, 2.4, 5.6, 9.6, -16.2, -14.2)
+        )
+
+        /**
+         * Добавляет к коллизиям мира составные «невидимые блоки» установок (вызывает WingDroneLauncherCollisionMixin).
+         * Так их учитывают и ходьба, и приседание на краю, и серверная проверка движения.
+         */
+        @JvmStatic
+        fun appendCollisionShapes(level: Level, entity: Entity?, box: AABB, original: List<VoxelShape>): List<VoxelShape> {
+            if (box.size < 1.0E-7) return original
+            val launchers = level.getEntitiesOfClass(WingDroneLauncherEntity::class.java, box.inflate(4.0)) {
+                it !== entity && !it.isRemoved
+            }
+            if (launchers.isEmpty()) return original
+            // Аппарат с установкой не сталкивается никогда (как в WingDroneEntity.canCollideWith)
+            if (entity is WingDroneEntity) return original
+            val result = ArrayList<VoxelShape>(original)
+            for (launcher in launchers) {
+                // Другая установка (падение, постановка сверху) опирается на коробку высотой 1.4, как раньше
+                if (entity is WingDroneLauncherEntity) {
+                    result.add(Shapes.create(launcher.boundingBox.setMaxY(launcher.y + LAUNCHER_SOLID_HEIGHT)))
+                    continue
+                }
+                // Коробки, внутри которых существо уже оказалось (рельса повернулась в него), не учитываются:
+                // иначе игра считает, что ему негде стоять, и заставляет ползти
+                val inside = entity?.boundingBox?.deflate(1.0E-3)
+                for (i in launcher.solidBoxes.indices) {
+                    val solid = launcher.solidBoxes[i]
+                    if (solid.intersects(box) && (inside == null || !solid.intersects(inside))) result.add(launcher.solidShapes[i])
+                }
+            }
+            return result
+        }
 
         /**
          * Установка по результату прицеливания: сама сущность или любая её твёрдая часть. Прицел мода не отбрасывает части
@@ -1809,8 +1816,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             doubleArrayOf(18.0, 20.0, 4.6, 19.4, 8.2, 32.4)
         )
 
-        /** Фюзеляж 4 части + 5 полос крыла на каждую из двух сторон. */
-        private const val DRONE_PART_COUNT = 4 + 5 * 2
         /** Твёрдые части не ниже этого (блоков над землёй): выше шага игрока 0.6, на установку нельзя «шагнуть». */
         private const val MIN_SOLID_HEIGHT = 0.65
         /**
@@ -1824,8 +1829,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         /** Сколько блоков после конца рельсы путь должен быть свободен для взлёта. */
         /** Коридор запуска (3 в ширину = хитбокс аппарата 3,0, 4 в длину = модель 2,6 + рельса 1 + запас): длина (блоков), блоков свободно с каждой стороны от центральной линии и половина ширины ячейки проверки (чуть больше 0,5: ячейки перекрываются на диагонали). */
-        private const val LAUNCH_LENGTH_BLOCKS = 4
-        private const val LAUNCH_SIDE_BLOCKS = 1
+        private const val LAUNCH_LENGTH_BLOCKS = 3
+        private const val LAUNCH_SIDE_BLOCKS = 0
         private const val LAUNCH_CELL_HALF = 0.55
 
         /** 1,6 с анимации deploy плюс запас, чтобы не обрезать последние кадры. */
