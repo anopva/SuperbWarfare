@@ -30,8 +30,6 @@ import net.minecraft.world.entity.MoverType
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
-import net.minecraft.world.phys.shapes.Shapes
-import net.minecraft.world.phys.shapes.VoxelShape
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
@@ -78,11 +76,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     // Хитбокс и коллизия: одна ровная коробка вокруг всей модели (основание, платформа, рельса, сошки, аппарат), как у миномёта.
     // Части по кубам wing_drone_launcher.geo.json нужны только для расчёта её размеров и для аппарата (droneObbs).
-    // Твёрдой её делает WingDroneLauncherCollisionMixin обычной ванильной коллизией.
+    // Твёрдой её делает сама сущность: после каждого тика её коробка равна этому блоку, а canBeCollidedWith() = true (как у миномёта).
     private var allObbs = ArrayList<OBB>()
     private var droneObbs: List<OBB> = emptyList()
-    private var solidBoxes: List<AABB> = emptyList()
-    private var solidShapes: List<VoxelShape> = emptyList()
     private var poseKey: List<Long> = emptyList()
 
     // Текущие углы платформы по состоянию на конец прошлого тика (для плавной отрисовки)
@@ -249,8 +245,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         return !this.isRemoved
     }
 
-    /** Обычная коробка сущности в коллизии не участвует: твёрдую форму по модели добавляет [appendCollisionShapes]. */
-    override fun canBeCollidedWith(): Boolean = false
+    /**
+     * Установка твёрдая как миномёт: обычная ванильная коллизия по коробке сущности. После каждого тика эта коробка равна
+     * невидимому блоку вокруг всей модели (см. конец [tick]), поэтому в неё упираются игроки и мобы, и на неё можно встать.
+     */
+    override fun canBeCollidedWith(): Boolean = !this.isRemoved
 
     /** Установку нельзя сдвинуть толчком: она стоит на месте, как миномёт на опорной плите. */
     override fun isPushable(): Boolean = false
@@ -258,7 +257,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Взрывы не считают установку целью, пока идёт взрыв её собственного аппарата (см. [selfBlastUntil]). */
     override fun ignoreExplosion(): Boolean = this.level().gameTime < selfBlastUntil || super.ignoreExplosion()
 
-    override fun canCollideWith(other: Entity): Boolean = !this.isRemoved && other.isPushable
+    override fun canCollideWith(other: Entity): Boolean = !this.isRemoved && (other.isPushable || other is WingDroneLauncherEntity)
 
     fun isDeployed(): Boolean = this.entityData.get(DEPLOY_TICKS) >= DEPLOY_DURATION
 
@@ -665,6 +664,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * падение вниз (своя гравитация).
      */
     override fun setDeltaMovement(motion: Vec3) {
+        // Клиент своей скорости у установки не имеет: позицию ей даёт только сервер (см. move)
+        if (this.level().isClientSide) {
+            super.setDeltaMovement(Vec3.ZERO)
+            return
+        }
         super.setDeltaMovement(if (motion.x == 0.0 && motion.z == 0.0 && motion.y <= 0.0) motion else Vec3(0.0, minOf(motion.y, 0.0), 0.0))
     }
 
@@ -813,8 +817,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
                 Quaterniond(), OBB.Part.BODY
             )
         )
-        solidBoxes = listOf(box)
-        solidShapes = listOf(Shapes.create(box))
         partsBox = box
     }
 
@@ -845,7 +847,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     private fun refreshLauncherCollisionBox() {
         // Коробка самой сущности только по плите основания: по ней идёт падение и стояние на земле.
-        // Хитбокс (попадания, прицел, клик) это OBB по модели, коллизия это solidShapes.
+        // Хитбокс (попадания, прицел, клик) это OBB по модели, коллизия это коробка сущности (см. конец tick).
         this.boundingBox = AABB(
             this.x - PAD_HALF, this.y, this.z - PAD_HALF,
             this.x + PAD_HALF, this.y + PAD_TOP, this.z + PAD_HALF
@@ -970,6 +972,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             this.aimPitch = syncedPitch
         }
         refreshLauncherCollisionBox()
+        // Итоговая коробка сущности на время между тиками: весь невидимый блок (плоский верх и бока, как у миномёта).
+        // Внутри тика (движение, падение, проверки блоков) коробка остаётся плитой основания, её возвращает refreshLauncherCollisionBox().
+        this.boundingBox = partsBox
     }
 
     /** Положение трубы относительно пусковой, снятое с реальной отрисовки (только клиент), и тик снимка. */
@@ -1623,6 +1628,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     override fun move(movementType: MoverType, movement: Vec3) {
         // Поршни, шалкеры и любые внешние перемещения установку не двигают, как миномёт; своё движение (гравитация) идёт как SELF
         if (movementType != MoverType.SELF) return
+        // Клиент установку не двигает. Общая физика транспорта (гравитация + move) идёт и на клиенте, и если под установкой на клиенте
+        // нет чанка (центр чанков ушёл на аппарат, чанки досылаются заново, аппарат только что запущен), она проваливалась под землю
+        // вместе с хитбоксом, а потом возвращалась по пакету позиции с сервера. Настоящее падение (убрали блок) приходит пакетами позиции.
+        if (this.level().isClientSide) return
         this.boundingBox = this.getDimensions(this.pose).makeBoundingBox(this.x, this.y, this.z)
         this.collisionCoolDown = 2
         super.move(movementType, movement)
@@ -1745,37 +1754,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             doubleArrayOf(-2.6, 2.6, 5.6, 9.6, -24.9, -22.5), // ложементы аппарата
             doubleArrayOf(-2.4, 2.4, 5.6, 9.6, -16.2, -14.2)
         )
-
-        /**
-         * Добавляет к коллизиям мира составные «невидимые блоки» установок (вызывает WingDroneLauncherCollisionMixin).
-         * Так их учитывают и ходьба, и приседание на краю, и серверная проверка движения.
-         */
-        @JvmStatic
-        fun appendCollisionShapes(level: Level, entity: Entity?, box: AABB, original: List<VoxelShape>): List<VoxelShape> {
-            if (box.size < 1.0E-7) return original
-            val launchers = level.getEntitiesOfClass(WingDroneLauncherEntity::class.java, box.inflate(4.0)) {
-                it !== entity && !it.isRemoved
-            }
-            if (launchers.isEmpty()) return original
-            // Аппарат с установкой не сталкивается никогда (как в WingDroneEntity.canCollideWith)
-            if (entity is WingDroneEntity) return original
-            val result = ArrayList<VoxelShape>(original)
-            for (launcher in launchers) {
-                // Другая установка (падение, постановка сверху) опирается на коробку высотой 1.4, как раньше
-                if (entity is WingDroneLauncherEntity) {
-                    result.add(Shapes.create(launcher.boundingBox.setMaxY(launcher.y + LAUNCHER_SOLID_HEIGHT)))
-                    continue
-                }
-                // Коробки, внутри которых существо уже оказалось (рельса повернулась в него), не учитываются:
-                // иначе игра считает, что ему негде стоять, и заставляет ползти
-                val inside = entity?.boundingBox?.deflate(1.0E-3)
-                for (i in launcher.solidBoxes.indices) {
-                    val solid = launcher.solidBoxes[i]
-                    if (solid.intersects(box) && (inside == null || !solid.intersects(inside))) result.add(launcher.solidShapes[i])
-                }
-            }
-            return result
-        }
 
         /**
          * Установка по результату прицеливания: сама сущность или любая её твёрдая часть. Прицел мода не отбрасывает части
