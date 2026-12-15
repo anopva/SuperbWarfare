@@ -531,17 +531,16 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         // HUD плывёт, расслаивается и рвётся так же, как картинка мира. Помехи нарастают с каждым блоком: за INTERFERENCE_RAMP_BLOCKS
         // до предела дальности (или потолка высоты) они только появляются и линейно усиливаются до максимума у самого предела.
         // Связь пропала и идёт отсчёт до потери (SIGNAL_STATE > 0: вне дальности, выше потолка, нет монитора): максимум.
-        // После окончательной потери (SIGNAL_STATE < 0) помех нет: аппарат падает.
+        // После окончательной потери (SIGNAL_STATE < 0) помехи тоже идут на полную силу: они сопровождают падение до удара.
         renderMain(wingDrone)
         val strength = interferenceStrength(wingDrone) * WingDroneClientConfig.INTERFERENCE_INTENSITY.get().toFloat()
         if (strength > 0.005f) WingDroneSignalGlitch.draw(guiGraphics, screenWidth, screenHeight, strength.coerceIn(0f, 1f))
     }
 
-    /** Сила помех 0..1: 0 вне зоны предупреждения, 1 у предела связи и во время отсчёта потери. */
+    /** Сила помех 0..1: 0 вне зоны предупреждения, 1 у предела связи, во время отсчёта потери и при падении после неё. */
     private fun interferenceStrength(wingDrone: WingDroneEntity): Float {
         val state = wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE)
-        if (state < 0) return 0f
-        if (state > 0) return 1f
+        if (state != 0) return 1f
         val player = mc.player ?: return 0f
         var k = 0.0
         val controlRange = wingDrone.entityData.get(WingDroneEntity.CONTROL_RANGE).toDouble()

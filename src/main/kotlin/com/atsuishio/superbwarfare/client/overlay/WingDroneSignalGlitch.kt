@@ -21,10 +21,10 @@ import java.util.Random
 import kotlin.math.sin
 
 /**
- * Помехи при слабом сигнале как в реальном цифровом/аналоговом видеоканале: сама картинка расплывается и «рвётся», а не
+ * Помехи при слабом сигнале как в обычном аналоговом видеоканале: сама картинка расплывается и «рвётся», а не
  * закрывается серым или чёрным. Кадр мира копируется в текстуру и рисуется заново полосами с горизонтальным сдвигом строк,
- * красный и сине-зелёный каналы разъезжаются (цветовое расслоение), поверх идёт мягкое двоение (размытие) и редкие цветные
- * штрихи. Рисуется ПОСЛЕ HUD дрона и искажает готовый кадр целиком, поэтому HUD плывёт вместе с картинкой мира.
+ * поверх идёт мягкое двоение (размытие) и редкие белые штрихи и точки. Цвета не искажаются: красно-голубого разъезда каналов
+ * и цветных вставок нет. Рисуется ПОСЛЕ HUD дрона и искажает готовый кадр целиком, поэтому HUD плывёт вместе с картинкой мира.
  *
  * Сила [draw] от 0 до 1 растёт линейно с каждым блоком за 20 блоков до предела связи (см. WingDroneHudOverlay).
  * Это же IGuiOverlay, который каждый кадр следит, рисовались ли помехи, и освобождает текстуру кадра, когда они не нужны.
@@ -36,6 +36,9 @@ object WingDroneSignalGlitch : IGuiOverlay {
     /** Высота полосы сдвига строк в пикселях интерфейса. */
     private const val BAND = 3
 
+    /** Сила помех, с которой включается двоение (ниже оно с alpha < 0,06 почти не видно). */
+    private const val GHOST_MIN_STRENGTH = 0.18f
+
     /** Через сколько кадров без помех освободить текстуру кадра. */
     private const val IDLE_FRAMES_BEFORE_RELEASE = 90
 
@@ -43,8 +46,11 @@ object WingDroneSignalGlitch : IGuiOverlay {
     private var usedThisFrame = false
     private var idleFrames = 0
 
-    // Сдвиги полос пересчитываются ~25 раз в секунду, а не каждый кадр, чтобы картинка не мельтешила на высоком FPS
+    // Случайная часть (рябь, рваные блоки) пересчитывается ~25 раз в секунду, чтобы картинка не мельтешила на высоком FPS.
+    // Плавная волна «плавания» считается каждый кадр от реального времени, поэтому движение не рывками, а ровное.
     private var shifts = FloatArray(0)
+    private var ripple = FloatArray(0)
+    private var tearDir = FloatArray(0)
     private var tears = BooleanArray(0)
     private var seedStep = Long.MIN_VALUE
 
@@ -87,36 +93,49 @@ object WingDroneSignalGlitch : IGuiOverlay {
         }
     }
 
-    /** Пересчитывает сдвиги полос для текущего «кадра помех» (~25 в секунду). [k] от 0 до 1. */
+    /**
+     * Сдвиги полос на этот кадр. [k] от 0 до 1. Случайная часть (рябь, рваные блоки) меняется ~25 раз в секунду (по шагу времени),
+     * волна считается каждый кадр от реального времени. Сила [k] применяется каждый кадр, поэтому помехи нарастают плавно.
+     */
     private fun updateShifts(bands: Int, w: Int, k: Float) {
-        val step = System.nanoTime() / 40_000_000L
-        if (step == seedStep && shifts.size == bands) return
-        seedStep = step
+        val now = System.nanoTime()
+        val step = now / 40_000_000L
         if (shifts.size != bands) {
             shifts = FloatArray(bands)
+            ripple = FloatArray(bands)
+            tearDir = FloatArray(bands)
             tears = BooleanArray(bands)
+            seedStep = Long.MIN_VALUE
         }
-        val rnd = Random(step)
-        val t = step * 0.04
-        var tearLeft = 0
-        var tearShift = 0f
+        if (step != seedStep) {
+            seedStep = step
+            val rnd = Random(step)
+            var tearLeft = 0
+            var dir = 0f
+            for (i in 0 until bands) {
+                ripple[i] = rnd.nextGaussian().toFloat() * 1.3f
+                // Рваные блоки: несколько соседних полос уезжают вбок целиком (вероятность растёт быстрее силы)
+                if (tearLeft == 0 && rnd.nextFloat() < 0.02f + 0.07f * k) {
+                    tearLeft = 1 + rnd.nextInt(5)
+                    dir = (rnd.nextFloat() - 0.5f) * 2f
+                }
+                if (tearLeft > 0) {
+                    tears[i] = true
+                    tearDir[i] = dir
+                    tearLeft--
+                } else {
+                    tears[i] = false
+                    tearDir[i] = 0f
+                }
+            }
+        }
+        val t = now * 1.0e-9
+        val tearScale = w * 0.07f * k
         for (i in 0 until bands) {
-            // Лёгкая волна по вертикали: картинка «плывёт»
+            // Лёгкая волна по вертикали: картинка «плывёт» (плавно, каждый кадр)
             var s = (sin(i * 0.21 + t * 5.0) * 3.2 * k + sin(i * 0.07 - t * 2.3) * 2.3 * k).toFloat()
-            // Мелкая рябь построчно
-            s += (rnd.nextGaussian() * 1.3 * k).toFloat()
-            // Рваные блоки: несколько соседних полос уезжают вбок целиком (вероятность растёт быстрее силы)
-            if (tearLeft == 0 && rnd.nextFloat() < 0.02f + 0.07f * k) {
-                tearLeft = 1 + rnd.nextInt(5)
-                tearShift = ((rnd.nextFloat() - 0.5f) * 2f) * w * 0.07f * k
-            }
-            if (tearLeft > 0) {
-                s += tearShift
-                tears[i] = true
-                tearLeft--
-            } else {
-                tears[i] = false
-            }
+            s += ripple[i] * k
+            s += tearDir[i] * tearScale
             shifts[i] = s
         }
     }
@@ -139,35 +158,27 @@ object WingDroneSignalGlitch : IGuiOverlay {
         val m = g.pose().last().pose()
         val wf = w.toFloat()
         val hf = h.toFloat()
-        // Разъезд каналов: у слабых помех заметен слегка, у сильных около 7 px интерфейса
-        val split = 0.8f + 6f * k
-
         RenderSystem.disableDepthTest()
         RenderSystem.setShader { GameRenderer.getPositionTexShader() }
         RenderSystem.setShaderTexture(0, target.colorTextureId)
         RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
-        try {
-            // Проход 1: красный канал со сдвигом влево. Смешивание выключено, канал просто перезаписывается
-            RenderSystem.disableBlend()
-            RenderSystem.colorMask(true, false, false, false)
-            drawBands(m, wf, hf, -split, 1f)
-            // Проход 2: сине-зелёный (голубой) канал со сдвигом вправо
-            RenderSystem.colorMask(false, true, true, false)
-            drawBands(m, wf, hf, split, 1f)
-        } finally {
-            RenderSystem.colorMask(true, true, true, true)
-        }
+        // Один обычный проход: кадр полосами со сдвигом строк, цвета не трогаем. Смешивание выключено, кадр просто перезаписывается
+        RenderSystem.disableBlend()
+        drawBands(m, wf, hf, 0f, 1f)
 
-        // Мягкое двоение по горизонтали: изображение «размазывается», как при плохом приёме
-        RenderSystem.enableBlend()
-        RenderSystem.defaultBlendFunc()
-        val ghost = 0.32f * k
-        val spread = 2f + 8f * k
-        RenderSystem.setShaderColor(1f, 1f, 1f, ghost)
-        drawBands(m, wf, hf, -spread, 0.5f)
-        RenderSystem.setShaderColor(1f, 1f, 1f, ghost)
-        drawBands(m, wf, hf, spread, 0.5f)
-        RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
+        // Мягкое двоение по горизонтали: изображение «размазывается», как при плохом приёме.
+        // При слабых помехах оно почти прозрачно (alpha = 0,32k), поэтому два дорогих полноэкранных прохода со смешиванием пропускаем.
+        if (k >= GHOST_MIN_STRENGTH) {
+            RenderSystem.enableBlend()
+            RenderSystem.defaultBlendFunc()
+            val ghost = 0.32f * k
+            val spread = 2f + 8f * k
+            RenderSystem.setShaderColor(1f, 1f, 1f, ghost)
+            drawBands(m, wf, hf, -spread, 0.5f)
+            RenderSystem.setShaderColor(1f, 1f, 1f, ghost)
+            drawBands(m, wf, hf, spread, 0.5f)
+            RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
+        }
 
         drawStreaks(g, w, h, k)
     }
@@ -179,7 +190,6 @@ object WingDroneSignalGlitch : IGuiOverlay {
         for (i in shifts.indices) {
             val y0 = (i * BAND).toFloat()
             val y1 = minOf(y0 + BAND, h)
-            // В рваных блоках каналы разъезжаются сильнее
             val s = shifts[i] * factor + if (tears[i]) extra * 2.2f else extra
             val dx0 = maxOf(0f, s)
             val dx1 = minOf(w, w + s)
@@ -197,25 +207,25 @@ object WingDroneSignalGlitch : IGuiOverlay {
         BufferUploader.drawWithShader(buf.end())
     }
 
-    /** Редкие тонкие голубые штрихи и красные точки, как в цифровых артефактах. Прозрачные, чёрного и серого нет. */
+    /** Редкие тонкие белые штрихи и светлые/тёмные точки, как обычная рябь на экране. Прозрачные, цветных вставок нет. */
     private fun drawStreaks(g: GuiGraphics, w: Int, h: Int, k: Float) {
         val rnd = Random(seedStep * 31L + 7L)
-        val streaks = (2 + 10 * k).toInt()
+        val streaks = (2 + 8 * k).toInt()
         for (i in 0 until streaks) {
             val y = rnd.nextInt(h)
             val len = (w * (0.06f + rnd.nextFloat() * 0.3f * k)).toInt().coerceAtLeast(8)
             val x = rnd.nextInt(w)
             val a = (0x30 + rnd.nextInt(0x40)) * (0.4f + 0.6f * k)
-            g.fill(x, y, minOf(w, x + len), y + 1 + rnd.nextInt(2), (a.toInt().coerceIn(0, 255) shl 24) or 0x3CD8E6)
+            g.fill(x, y, minOf(w, x + len), y + 1 + rnd.nextInt(2), (a.toInt().coerceIn(0, 255) shl 24) or 0xFFFFFF)
         }
-        val specks = (60 * k + 120 * k * k).toInt()
+        val specks = (40 * k + 70 * k * k).toInt()
         for (i in 0 until specks) {
             val x = rnd.nextInt(w)
             val y = rnd.nextInt(h)
             val len = 1 + rnd.nextInt(4)
-            val red = rnd.nextInt(3) != 0
+            val light = rnd.nextInt(3) != 0
             val a = 0x50 + rnd.nextInt(0x50)
-            g.fill(x, y, minOf(w, x + len), y + 1, (a shl 24) or if (red) 0xE03030 else 0x30C8D8)
+            g.fill(x, y, minOf(w, x + len), y + 1, (a shl 24) or if (light) 0xF0F0F0 else 0x202020)
         }
         g.flush()
     }

@@ -46,7 +46,9 @@ object WingDroneThermalFade : IGuiOverlay {
             GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target.frameBufferId)
             GL30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST)
             main.bindWrite(false)
-            startNanos = System.nanoTime()
+            // Отсчёт затухания начинается с первого нарисованного кадра после переключения (см. render): долгий кадр,
+            // в котором создаётся шейдерная цепочка, не съедает начало перехода
+            startNanos = 0L
             fading = true
         } catch (_: Throwable) {
             fading = false
@@ -56,7 +58,9 @@ object WingDroneThermalFade : IGuiOverlay {
     override fun render(gui: ForgeGui, guiGraphics: GuiGraphics, partialTick: Float, screenWidth: Int, screenHeight: Int) {
         val target = snapshot ?: return
         if (!fading) return
-        val p = (System.nanoTime() - startNanos) / 1_000_000.0 / DURATION_MS
+        val now = System.nanoTime()
+        if (startNanos == 0L) startNanos = now
+        val p = (now - startNanos) / 1_000_000.0 / DURATION_MS
         if (p >= 1.0) {
             fading = false
             target.destroyBuffers()
