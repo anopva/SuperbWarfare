@@ -47,6 +47,14 @@
       }
     ]
   },
+  "wing_drone_refuel": {
+    "sounds": [
+      {
+        "name": "superbwarfare:wing_drone_refuel",
+        "stream": false
+      }
+    ]
+  },
   "wing_drone_launcher_release": {
     "sounds": [
       {
