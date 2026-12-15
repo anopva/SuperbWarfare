@@ -150,9 +150,28 @@ object WingDroneCameraClient {
      */
     @JvmStatic
     fun hideOwnBody(wingDrone: WingDroneEntity): Boolean {
-        if (!isOperatorView(wingDrone)) return false
-        return cameraLagEntityId == wingDrone.id && cameraLag > OWN_BODY_HIDE_LAG
+        // Модель в виде оператора рисуется ровно в сглаженной точке камеры (см. [operatorBodyOffset]), поэтому камера
+        // не может оказаться сбоку от корпуса, и прятать его не нужно. Раньше корпус пропадал и появлялся при превышении
+        // отставания, что тоже читалось как рывок при взгляде назад.
+        return false
     }
+
+    /**
+     * Смещение, на которое нужно сдвинуть модель при рисовании от первого лица оператора, чтобы она стояла в той же
+     * сглаженной точке, что и бортовая камера. Камера стоит на пружине ([smoothCameraPosition]), а модель по умолчанию
+     * рисуется по обычной интерполяции позиции сущности. Это две разные траектории, и при свободном обзоре назад разница
+     * между ними была видна как тряска и рывки аппарата. Со смещением камера и модель двигаются как одно целое.
+     * Физика, хитбокс и серверная позиция не меняются.
+     */
+    @JvmStatic
+    fun operatorBodyOffset(wingDrone: WingDroneEntity): Vec3 {
+        if (cameraLagEntityId != wingDrone.id) return Vec3.ZERO
+        if (!isOperatorView(wingDrone)) return Vec3.ZERO
+        return cameraRenderOffset
+    }
+
+    /** Сглаженная позиция камеры минус сырая позиция (интерполированная по кадру) за последний кадр. */
+    private var cameraRenderOffset: Vec3 = Vec3.ZERO
 
     /** Отставание сглаженной позиции камеры от несглаженной, блоков: выше порога корпус скрывается. */
     private const val OWN_BODY_HIDE_LAG = 0.35
@@ -264,7 +283,7 @@ object WingDroneCameraClient {
         val dy = Mth.wrapDegrees(player.yRot - anchorYaw)
         val dp = player.xRot - anchorPitch
         val flying = flyingDrone(player)
-        val steering = flying && !WingDroneKeyMappings.isHeld(WingDroneKeyMappings.FREE_LOOK) && !WingDroneControlClient.autopilotEnabled && !WingDroneControlClient.orbitEnabled
+        val steering = flying && !WingDroneKeyMappings.isHeld(WingDroneKeyMappings.FREE_LOOK) && !WingDroneControlClient.autopilotEnabled
         // Без клавиши обзора камера в полёте плавно возвращается по курсу аппарата
         val now = System.nanoTime()
         val dt = ((now - lastRecenterNanos) / 1_000_000_000.0).coerceIn(0.0, 0.05)
@@ -516,6 +535,7 @@ object WingDroneCameraClient {
     @JvmStatic
     fun smoothCameraPosition(drone: WingDroneEntity, target: Vec3): Vec3 {
         val result = smoothCameraPositionImpl(drone, target)
+        cameraRenderOffset = result.subtract(target)
         cameraLag = result.distanceTo(target)
         cameraLagEntityId = drone.id
         return result
@@ -659,6 +679,8 @@ object WingDroneCameraClient {
         smoothedEntityId = -1
         lastSmoothingNanos = 0L
         lastSmoothFrameKey = Double.NaN
+        cameraRenderOffset = Vec3.ZERO
+        cameraLagEntityId = -1
     }
 
     private fun sendCamera() {

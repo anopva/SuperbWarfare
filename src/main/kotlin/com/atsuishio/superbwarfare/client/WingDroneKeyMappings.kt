@@ -104,13 +104,6 @@ object WingDroneKeyMappings {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, ModKeyMappings.CATEGORY
     )
 
-    /** Облёт точки: кружить вокруг точки, на которую смотрит камера (по умолчанию I: ванильная L открывает достижения, экран закрывает монитор-контекст и клавиша не срабатывает). */
-    @JvmField
-    val ORBIT = KeyMapping(
-        "key.superbwarfare.wing_drone_orbit", MonitorContext, KeyModifier.NONE,
-        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_I, ModKeyMappings.CATEGORY
-    )
-
     @SubscribeEvent
     fun register(event: RegisterKeyMappingsEvent) {
         event.register(YAW_LEFT)
@@ -124,7 +117,6 @@ object WingDroneKeyMappings {
         event.register(THERMAL)
         event.register(AUTO_LEVEL)
         event.register(AUTOPILOT)
-        event.register(ORBIT)
     }
 
     /**

@@ -38,16 +38,6 @@ object WingDroneWarningClient {
     @JvmStatic
     fun blinkOn(): Boolean = (ticks / 10) % 2 == 0
 
-    /**
-     * Мигание монитора при пропадании связи (как у FPV Drone за пределом дальности): HUD с ЭЛТ-полосами вспыхивает на один тик
-     * из пяти (4 раза в секунду), остальное время виден чистый кадр камеры. Период и длина вспышки взяты с видео FPV.
-     */
-    @JvmStatic
-    fun signalBlinkOn(): Boolean = ticks % SIGNAL_BLINK_PERIOD_TICKS < SIGNAL_BLINK_ON_TICKS
-
-    private const val SIGNAL_BLINK_PERIOD_TICKS = 5
-    private const val SIGNAL_BLINK_ON_TICKS = 1
-
     private fun reset() {
         heightAboveGround = -1.0
         lowAltitude = false
