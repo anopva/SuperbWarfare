@@ -1965,8 +1965,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val TICKS_PER_SECOND = 20.0
 
         /** Упрощённый полёт: пределы крена и тангажа (градусы), разворот (градусов за тик), отклик за тик. */
-        private const val EASY_MAX_BANK = 25f
-        /** Прибавка предельного крена на полной мощности: 0,5 = до 37,5 градуса вместо 25. Разворот растёт вместе с креном. */
+        private const val EASY_MAX_BANK = 22f
+        /** Прибавка предельного крена на полной мощности: 0,5 = до 33 градусов вместо 22. Скорость разворота от предела крена не зависит. */
         private const val EASY_BANK_POWER_GAIN = 0.5f
         /** Автопилот: усиление по высоте (на блок ошибки), гашение вертикальной скорости, усиление по курсу (на градус), гашение крена. */
         private const val AUTOPILOT_ALT_GAIN = 0.04
