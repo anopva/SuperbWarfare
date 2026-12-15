@@ -1362,7 +1362,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * иначе твёрдый корпус пусковой блокировал бы собственный запуск. Длина разбега по мощности больше не проверяется.
      */
     private fun isLaunchPathClear(start: net.minecraft.world.phys.Vec3, direction: net.minecraft.world.phys.Vec3): Boolean {
-        val height = ModEntities.WING_DRONE.get().dimensions.height.toDouble()
+        val height = LAUNCH_CELL_HEIGHT
         // Горизонтальный вектор «вправо» от направления разбега (при почти вертикальном стволе берём его от курса платформы)
         var side = net.minecraft.world.phys.Vec3(-direction.z, 0.0, direction.x)
         if (side.lengthSqr() < 1.0e-6) {
@@ -1955,6 +1955,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         /** Мощность, с которой аппарат отрывается от направляющей и взлетает (на ней он медленный). */
         const val TAKEOFF_POWER = 30
+
+        /** Высота ячейки проверки пути запуска. Раньше равнялась высоте хитбокса аппарата (1,2); хитбокс стал выше (1,8), а проверка осталась прежней. */
+        private const val LAUNCH_CELL_HEIGHT = 1.2
 
         /** Изменение мощности за тик при зажатой клавише (0 -> 30 за 2,5 секунды, как раскрутка винта). */
         private const val RAIL_POWER_STEP = 0.6
