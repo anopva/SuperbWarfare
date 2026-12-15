@@ -1,10 +1,8 @@
 package com.atsuishio.superbwarfare.client
 
-import com.atsuishio.superbwarfare.client.overlay.WingDroneThermalFade
 import com.atsuishio.superbwarfare.config.client.WingDroneClientConfig
 import com.atsuishio.superbwarfare.event.ClientEventHandler
 import net.minecraft.client.Minecraft
-import net.minecraft.client.player.LocalPlayer
 import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.event.TickEvent
 import net.minecraftforge.eventbus.api.EventPriority
@@ -33,28 +31,19 @@ object WingDroneThermalClient {
     @JvmStatic
     fun isOn(): Boolean = enabled
 
-    private fun turnOn(player: LocalPlayer) {
+    /**
+     * Переключение как у очков Superbwarfare: меняется только флаг, а шейдер включает и выключает штатный
+     * ClientEventHandler.handleThermalImaging на следующем тике. Никаких снимков кадра, затуханий и принудительных вызовов шейдера.
+     */
+    private fun turnOn() {
         enabled = true
         ClientEventHandler.activeThermalImaging = true
-        applyShaderNow()
     }
 
-    /**
-     * Шейдер включается сразу, в тот же кадр, что и выравнивание света. Раньше это делал штатный handleThermalImaging
-     * на следующем тике (до 50 мс спустя): сначала менялся свет на старой картинке, потом шейдер включался рывком
-     * уже посреди затухания снимка, и переключение выглядело дёрганым.
-     */
-    private fun applyShaderNow() {
-        if (Minecraft.getInstance().gameRenderer.currentEffect() == null) ClientEventHandler.turnOnThermalImaging()
-    }
-
-    private fun turnOff(player: LocalPlayer?, fade: Boolean) {
+    private fun turnOff() {
         if (!enabled) return
-        if (fade) WingDroneThermalFade.capture()
         enabled = false
         ClientEventHandler.activeThermalImaging = false
-        // Шейдер гасится сразу же, а не на следующем тике штатного обработчика (см. applyShaderNow)
-        ClientEventHandler.turnOffThermalImaging()
     }
 
     /** После штатного обработчика тика (приоритет LOWEST): состояние клавиши читается уже после его сброса. */
@@ -67,23 +56,20 @@ object WingDroneThermalClient {
             || !WingDroneClientConfig.THERMAL_IMAGER.get()
         ) {
             wasHeld = false
-            if (player == null) wanted = false
-            // Монитор закрыт, мир выгружен или режим выключен в конфиге: тепловизор гасится без звука
-            turnOff(player, fade = false)
+            if (player == null) {
+                wanted = false
+                // Мир выгружен: штатный обработчик тика уже не вызывается, шейдер гасим сами
+                if (enabled) ClientEventHandler.turnOffThermalImaging()
+            }
+            turnOff()
             return
         }
         val held = WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THERMAL)
         if (held && !wasHeld) {
             wanted = !enabled
-            // Звуков при переключении нет: щелчок накладывался на звук двигателя и «дёргал» его. Переход скрывает плавное затухание кадра
-            if (enabled) turnOff(player, fade = true) else {
-                WingDroneThermalFade.capture()
-                turnOn(player)
-            }
+            if (enabled) turnOff() else turnOn()
         } else if (wanted && !enabled) {
-            enabled = true
-            ClientEventHandler.activeThermalImaging = true
-            applyShaderNow()
+            turnOn()
         }
         wasHeld = held
     }
