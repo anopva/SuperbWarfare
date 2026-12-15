@@ -3,6 +3,8 @@ package com.atsuishio.superbwarfare.item.misc
 import net.minecraft.ChatFormatting
 import net.minecraft.network.chat.Component
 import net.minecraft.world.InteractionHand
+import net.minecraft.world.InteractionResult
+import net.minecraft.world.item.context.UseOnContext
 import net.minecraft.world.InteractionResultHolder
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.Item
@@ -25,6 +27,22 @@ class WingDroneItem : Item(Properties().stacksTo(4).rarity(Rarity.UNCOMMON)) {
             ?: return InteractionResultHolder.pass(stack)
         if (!level.isClientSide) launcher.tryInstallDrone(player, stack)
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide)
+    }
+
+    /**
+     * Клик по блоку (земля, стена, что угодно рядом с пусковой). Срабатывает раньше обычного использования блока и на клиенте,
+     * и на сервере. Если взгляд проходит через коробку пусковой не дальше точки клика по блоку (с небольшим запасом),
+     * аппарат ставится на пусковую; иначе всё как обычно. Так клик по земле под рельсой или у сошек не пропадает,
+     * а блок с окном (сундук, верстак) за пусковой не перехватывает установку.
+     */
+    override fun onItemUseFirst(stack: ItemStack, context: UseOnContext): InteractionResult {
+        val player = context.player ?: return InteractionResult.PASS
+        val clickedDist = player.eyePosition.distanceTo(context.clickLocation)
+        val launcher = WingDroneLauncherEntity.findForInstall(player, clickedDist + 0.5)
+            ?: return InteractionResult.PASS
+        val level = context.level
+        if (!level.isClientSide) launcher.tryInstallDrone(player, stack)
+        return InteractionResult.sidedSuccess(level.isClientSide)
     }
 
     override fun appendHoverText(
