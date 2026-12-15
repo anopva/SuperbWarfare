@@ -890,7 +890,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         destroyed = true
         if (isLinked()) unlinkMonitor()
         if (isEngineRunning()) stopEngine(false)
-        if (hasDrone()) explodeDroneOnRail()
+        // Установка тут разрушается сама, проваливаться в воронку нечему: землю под ней взрыв ломает как обычно
+        if (hasDrone()) explodeDroneOnRail(protectGround = false)
         val level = this.level()
         if (level is ServerLevel) {
             level.explode(null, this.x, this.y, this.z, 0f, net.minecraft.world.level.Level.ExplosionInteraction.NONE)
@@ -899,7 +900,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     /** Аппарат на рельсе взрывается на месте (сервер): тот же взрыв и звук, что у сбитого аппарата; установка остаётся без аппарата. */
-    private fun explodeDroneOnRail() {
+    private fun explodeDroneOnRail(protectGround: Boolean = true) {
         if (!hasDrone()) return
         // Взрыв собственного аппарата установку не трогает (и взрывная волна, и добивание уже сломанной)
         selfBlastUntil = this.level().gameTime + SELF_BLAST_GRACE_TICKS
@@ -913,7 +914,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.set(HAS_DRONE, false)
         this.entityData.set(DRONE_TICKS, 0)
         refreshLauncherCollisionBox()
-        WingDroneEntity.detonate(this.level(), this, pos.x, pos.y, pos.z, attacker, groundUnderLauncher())
+        WingDroneEntity.detonate(this.level(), this, pos.x, pos.y, pos.z, attacker, if (protectGround) groundUnderLauncher() else null)
     }
 
     /**
@@ -1446,6 +1447,30 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.triggerAnim("drone", "place_drone")
     }
 
+    /**
+     * Можно ли сейчас поставить аппарат: пусковая развёрнута, рельса пуста, нет замка (с замком нужен ключ, как в interact).
+     */
+    fun canAcceptDrone(): Boolean = !this.isRemoved && isDeployed() && !hasDrone() && !this.locked
+
+    /**
+     * Расстояние от луча взгляда игрока до всей коробки установки (с запасом [INSTALL_MARGIN]) или -1, если луч мимо.
+     * Коробка охватывает основание, рельсу и сошки целиком, так что аппарат можно ставить кликом по любой точке установки,
+     * а не только по узкому месту, куда попадает обычный прицел сущности.
+     */
+    fun installRayDistance(eye: Vec3, look: Vec3, reach: Double): Double {
+        val box = (if (partsBox.xsize > 0.0) partsBox else this.boundingBox).inflate(INSTALL_MARGIN)
+        if (box.contains(eye)) return 0.0
+        val hit = box.clip(eye, eye.add(look.scale(reach))).orElse(null) ?: return -1.0
+        return hit.distanceTo(eye)
+    }
+
+    /** Ставит аппарат из стопки [stack] на рельсу (сервер). Возвращает true, если установлен. */
+    fun tryInstallDrone(player: Player, stack: ItemStack): Boolean {
+        if (this.level().isClientSide || !canAcceptDrone() || !stack.`is`(ModItems.WING_DRONE.get())) return false
+        installDrone(player, stack)
+        return true
+    }
+
     private fun removeDrone(player: Player) {
         val level = this.level()
         if (isEngineRunning()) stopEngine(true)
@@ -1819,6 +1844,33 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         fun fromTrace(entity: Entity?): WingDroneLauncherEntity? = when (entity) {
             is WingDroneLauncherEntity -> entity
             else -> null
+        }
+
+        /** Запас коробки для установки аппарата по взгляду, блоков со всех сторон. */
+        private const val INSTALL_MARGIN = 0.0
+
+        /**
+         * Пусковая, на которую игрок смотрит и куда можно поставить аппарат: ближайшая по лучу взгляда из подходящих.
+         * Не зависит от того, куда попал обычный прицел сущности.
+         */
+        @JvmStatic
+        fun findForInstall(player: Player): WingDroneLauncherEntity? {
+            val eye = player.eyePosition
+            val look = player.lookAngle
+            // Обычная дальность игрока (Forge BLOCK_REACH: 4,5 в выживании, 5 в творчестве, с учётом модификаторов)
+            val reach = player.blockReach
+            val area = player.boundingBox.inflate(reach + 4.0)
+            var best: WingDroneLauncherEntity? = null
+            var bestDist = Double.MAX_VALUE
+            for (l in player.level().getEntitiesOfClass(WingDroneLauncherEntity::class.java, area)) {
+                if (!l.canAcceptDrone()) continue
+                val d = l.installRayDistance(eye, look, reach)
+                if (d >= 0.0 && d < bestDist) {
+                    bestDist = d
+                    best = l
+                }
+            }
+            return best
         }
 
         /** Основание + сошки + участки рельсы. */
