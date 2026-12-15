@@ -100,6 +100,12 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      */
     private var selfBlastUntil = 0L
 
+    /**
+     * Последний полученный урон был взрывом аппарата Wing Drone (своего на рельсе или любого летящего). Если установка разрушена таким
+     * взрывом, предмет установки не выпадает, независимо от того, был ли на ней аппарат.
+     */
+    private var lastHitDroneBlast = false
+
     // Клиент: запущен ли цикл звука двигателя
     @JvmField
     var engineSoundPlaying = false
@@ -890,8 +896,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         destroyed = true
         if (isLinked()) unlinkMonitor()
         if (isEngineRunning()) stopEngine(false)
-        // Установка тут разрушается сама, проваливаться в воронку нечему: землю под ней взрыв ломает как обычно
-        if (hasDrone()) explodeDroneOnRail(protectGround = false)
+                if (hasDrone()) explodeDroneOnRail()
         val level = this.level()
         if (level is ServerLevel) {
             level.explode(null, this.x, this.y, this.z, 0f, net.minecraft.world.level.Level.ExplosionInteraction.NONE)
@@ -900,7 +905,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     /** Аппарат на рельсе взрывается на месте (сервер): тот же взрыв и звук, что у сбитого аппарата; установка остаётся без аппарата. */
-    private fun explodeDroneOnRail(protectGround: Boolean = true) {
+    private fun explodeDroneOnRail() {
         if (!hasDrone()) return
         // Взрыв собственного аппарата установку не трогает (и взрывная волна, и добивание уже сломанной)
         selfBlastUntil = this.level().gameTime + SELF_BLAST_GRACE_TICKS
@@ -914,28 +919,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.set(HAS_DRONE, false)
         this.entityData.set(DRONE_TICKS, 0)
         refreshLauncherCollisionBox()
-        WingDroneEntity.detonate(this.level(), this, pos.x, pos.y, pos.z, attacker, if (protectGround) groundUnderLauncher() else null)
-    }
-
-    /**
-     * Блоки, на которых стоит установка (под её опорами и вокруг, с запасом в полблока), и всё ниже них. Взрыв аппарата на рельсе
-     * их не ломает: иначе в кубе 5x5x5 пропадала земля под опорами и пусковая проваливалась в воронку.
-     * Границы считаются в момент вызова, пока установка ещё стоит на месте.
-     */
-    private fun groundUnderLauncher(): (BlockPos) -> Boolean {
-        val corners = ArrayList<Vec3>(4)
-        for (bx in doubleArrayOf(-6.0, 6.0)) for (bz in doubleArrayOf(8.0, 20.0)) corners.add(basePoint(bx, 0.0, bz))
-        val box = this.boundingBox
-        val margin = 0.75
-        val minX = minOf(corners.minOf { it.x }, box.minX) - margin
-        val maxX = maxOf(corners.maxOf { it.x }, box.maxX) + margin
-        val minZ = minOf(corners.minOf { it.z }, box.minZ) - margin
-        val maxZ = maxOf(corners.maxOf { it.z }, box.maxZ) + margin
-        // Верхний защищаемый блок: тот, чья верхняя грань не выше основания установки
-        val topY = Mth.floor(this.y - 1.0E-3)
-        return { p ->
-            p.y <= topY && p.x + 1.0 > minX && p.x < maxX && p.z + 1.0 > minZ && p.z < maxZ
-        }
+        // Земля под пусковой не защищается: блоки ломаются взрывом аппарата так же, как и везде (с аппаратом на рельсе или без)
+        WingDroneEntity.detonate(this.level(), this, pos.x, pos.y, pos.z, attacker)
     }
 
     /**
@@ -1757,12 +1742,14 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         // Урон считает общая система транспорта: иммунитеты (VEHICLE_IMMUNE), защита от своих, модификаторы урона,
         // индикатор попадания и вычитание здоровья. Когда здоровье кончается, VehicleEntity.baseTick() вызывает destroy().
         // Без своих звуков и частиц при ударах: как у миномёта, только общий индикатор попадания базы
+        lastHitDroneBlast = source.`is`(ModDamageTypes.CUSTOM_EXPLOSION) &&
+                (source.directEntity is WingDroneEntity || source.directEntity is WingDroneLauncherEntity)
         return super.hurt(source, amount)
     }
 
     /**
      * Здоровье кончилось (например, сломали руками): установка разрушена, как миномёт. Вызывается общей системой транспорта
-     * (VehicleEntity.baseTick, один раз), поэтому остова и обломков нет. Сначала звук взрыва, затем предмет установки выпадает целым (с задержкой подбора), как у миномёта.
+     * (VehicleEntity.baseTick, один раз), поэтому остова и обломков нет. Сначала звук взрыва, затем предмет установки выпадает целым (с задержкой подбора), как у миномёта; кроме случая, когда её разрушил взрыв аппарата Wing Drone (см. [lastHitDroneBlast]).
      * Аппарат на направляющей при этом взрывается, как любой сбитый аппарат; взрыв происходит до выпадения предмета, чтобы
      * не уничтожить его. Бережно разобрать установку (аппарат возвращается предметом) можно только ломом.
      */
@@ -1776,11 +1763,14 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val level = this.level()
         if (level is ServerLevel) {
             level.explode(null, this.x, this.y, this.z, 0f, net.minecraft.world.level.Level.ExplosionInteraction.NONE)
-            val drop = net.minecraft.world.entity.item.ItemEntity(
-                level, this.x, this.y + 1.0, this.z, ItemStack(ModItems.WING_DRONE_LAUNCHER_DEPLOYER.get())
-            )
-            drop.setPickUpDelay(10)
-            level.addFreshEntity(drop)
+            // Разрушена взрывом аппарата Wing Drone: предмет установки не выпадает (с аппаратом на рельсе или без него)
+            if (!lastHitDroneBlast) {
+                val drop = net.minecraft.world.entity.item.ItemEntity(
+                    level, this.x, this.y + 1.0, this.z, ItemStack(ModItems.WING_DRONE_LAUNCHER_DEPLOYER.get())
+                )
+                drop.setPickUpDelay(10)
+                level.addFreshEntity(drop)
+            }
         }
         this.discard()
     }
@@ -1846,26 +1836,33 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             else -> null
         }
 
-        /** Запас коробки для установки аппарата по взгляду, блоков со всех сторон. */
-        private const val INSTALL_MARGIN = 0.0
+        /**
+         * Запас коробки для установки аппарата по взгляду, блоков со всех сторон. Коробка точно по модели давала «мёртвые» места
+         * у кромок рельсы, сошек и основания (луч скользил мимо на долю блока, клиент и сервер расходились на границе).
+         */
+        private const val INSTALL_MARGIN = 0.35
+
+        /** Добавка к дальности игрока для установки аппарата, блоков: рельса длинная, дальний конец иначе не достать. */
+        private const val INSTALL_EXTRA_REACH = 1.0
 
         /**
          * Пусковая, на которую игрок смотрит и куда можно поставить аппарат: ближайшая по лучу взгляда из подходящих.
          * Не зависит от того, куда попал обычный прицел сущности.
          */
         @JvmStatic
-        fun findForInstall(player: Player): WingDroneLauncherEntity? {
+        @JvmOverloads
+        fun findForInstall(player: Player, maxDistance: Double = Double.MAX_VALUE): WingDroneLauncherEntity? {
             val eye = player.eyePosition
             val look = player.lookAngle
-            // Обычная дальность игрока (Forge BLOCK_REACH: 4,5 в выживании, 5 в творчестве, с учётом модификаторов)
-            val reach = player.blockReach
+            // Дальность игрока (Forge BLOCK_REACH: 4,5 в выживании, 5 в творчестве, с учётом модификаторов) плюс небольшая добавка
+            val reach = maxOf(player.blockReach, player.entityReach) + INSTALL_EXTRA_REACH
             val area = player.boundingBox.inflate(reach + 4.0)
             var best: WingDroneLauncherEntity? = null
             var bestDist = Double.MAX_VALUE
             for (l in player.level().getEntitiesOfClass(WingDroneLauncherEntity::class.java, area)) {
                 if (!l.canAcceptDrone()) continue
                 val d = l.installRayDistance(eye, look, reach)
-                if (d >= 0.0 && d < bestDist) {
+                if (d >= 0.0 && d <= maxDistance && d < bestDist) {
                     bestDist = d
                     best = l
                 }
@@ -2043,15 +2040,15 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         const val RAIL_POWER_START = 0
 
         /** Мощность, с которой аппарат отрывается от направляющей и взлетает (на ней он медленный). */
-        const val TAKEOFF_POWER = 30
+        const val TAKEOFF_POWER = 15
 
         /** Высота ячейки проверки пути запуска. Раньше равнялась высоте хитбокса аппарата (1,2); хитбокс стал выше (1,8), а проверка осталась прежней. */
         private const val LAUNCH_CELL_HEIGHT = 1.2
 
-        /** Изменение мощности за тик при зажатой клавише (0 -> 30 за 2,5 секунды, как раскрутка винта). */
+        /** Изменение мощности за тик при зажатой клавише (0 -> 15 за 1,25 секунды, как раскрутка винта). */
         private const val RAIL_POWER_STEP = 0.6
 
-        /** Падение мощности за тик, пока оператор вышел из монитора: 0,5 %/тик, то есть с 30% до нуля за 3 с (со 100% за 10 с). */
+        /** Падение мощности за тик, пока оператор вышел из монитора: 0,5 %/тик, то есть с 15% до нуля за 1,5 с (со 100% за 10 с). */
         private const val RAIL_POWER_IDLE_DECAY = 0.5
 
         @JvmField
