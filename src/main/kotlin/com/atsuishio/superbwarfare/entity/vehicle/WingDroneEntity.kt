@@ -1984,7 +1984,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val EASY_CLIMB_TICKS = 40
         private const val EASY_CLIMB_ANGLE = 12f
         /** Скорость упрощённого полёта, км/ч: минимум на пороге низкой мощности, максимум на 100% мощности. */
-        private const val EASY_MIN_SPEED_KMH = 34.0
+        private const val EASY_MIN_SPEED_KMH = 41.0
         private const val EASY_MAX_SPEED_KMH = 113.0
         /** Км/ч на один блок за тик (20 тиков * 3,6), как считает HUD. */
         private const val KMH_PER_BLOCK_TICK = 72.0
@@ -2177,8 +2177,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             return if (probe.hasEnergyStorage()) probe.maxEnergy else 0
         }
 
-        /** Минимальная тяга на пусковой: 30% (ниже подъёмная сила A-10 не держит аппарат). */
-        private const val THROTTLE_MIN = 0.30
+        /** Минимальная тяга на пусковой: 15% (должна совпадать с WingDroneLauncherEntity.TAKEOFF_POWER). */
+        private const val THROTTLE_MIN = 0.15
 
         @JvmField
         val ENGINE_STATE: EntityDataAccessor<Int> =
