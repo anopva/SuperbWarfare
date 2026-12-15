@@ -134,6 +134,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     /** Сервер: содержимое инвентаря менялось, нужно сразу проверить батареи, не дожидаясь периода опроса. */
     private var chargeCheckDirty = false
+    /** Тик, когда в последний раз играл звук заправки (чтобы при зарядке из инвентаря он не повторялся каждый тик). */
+    private var lastRefuelSoundTick = Long.MIN_VALUE / 2
 
     /**
      * Инвентарь пусковой (Shift+E, пока аппарат лежит на рельсе), как у A-10: в него кладут батареи, а пусковая сама
@@ -873,10 +875,27 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             if (abs(feet.minY - partsBox.maxY) > STEP_ON_TOLERANCE) continue
             val probe = AABB(feet.minX, partsBox.minY, feet.minZ, feet.maxX, feet.minY, feet.maxZ)
             if (droneObbs.any { OBB.isColliding(it, probe) }) {
-                explodeDroneOnRail()
+                explodeLauncherOnStepOn()
                 return
             }
         }
+    }
+
+    /**
+     * Наступили на аппарат на рельсе: аппарат взрывается, и сама установка тоже разрушается (звук взрыва, установка исчезает),
+     * но предмет установки НЕ выпадает (в отличие от [destroy], где он выпадает целым). Остальное, как в [destroy].
+     */
+    private fun explodeLauncherOnStepOn() {
+        if (destroyed) return
+        destroyed = true
+        if (isLinked()) unlinkMonitor()
+        if (isEngineRunning()) stopEngine(false)
+        if (hasDrone()) explodeDroneOnRail()
+        val level = this.level()
+        if (level is ServerLevel) {
+            level.explode(null, this.x, this.y, this.z, 0f, net.minecraft.world.level.Level.ExplosionInteraction.NONE)
+        }
+        this.discard()
     }
 
     /** Аппарат на рельсе взрывается на месте (сервер): тот же взрыв и звук, что у сбитого аппарата; установка остаётся без аппарата. */
@@ -969,6 +988,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             tickDeploy()
             tickDrone()
             tickStepOnDrone()
+            if (this.isRemoved) return
         } else {
             tickDeployClient()
             tickLegGround()
@@ -1100,7 +1120,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             return InteractionResult.sidedSuccess(false)
         }
         val extracted = source.extractEnergy(minOf(source.energyStored, needed), false)
-        if (extracted > 0) this.entityData.set(DRONE_ENERGY, this.entityData.get(DRONE_ENERGY) + extracted)
+        if (extracted > 0) {
+            this.entityData.set(DRONE_ENERGY, this.entityData.get(DRONE_ENERGY) + extracted)
+            playRefuelSound()
+        }
         val percent = (this.entityData.get(DRONE_ENERGY).toLong() * 100L / capacity).toInt()
         player.displayClientMessage(
             Component.translatable(
@@ -1126,6 +1149,16 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         openMenu(player)
     }
 
+    /** Звук заправки аппарата на рельсе (сервер). При зарядке из инвентаря повторяется не чаще раза в [REFUEL_SOUND_COOLDOWN] тиков. */
+    private fun playRefuelSound() {
+        val level = this.level()
+        if (level.isClientSide) return
+        val now = level.gameTime
+        if (now - lastRefuelSoundTick < REFUEL_SOUND_COOLDOWN) return
+        lastRefuelSoundTick = now
+        level.playSound(null, this.x, this.y + 1.0, this.z, ModSounds.WING_DRONE_REFUEL.get(), SoundSource.NEUTRAL, 1f, 1f)
+    }
+
     /**
      * Топливо из инвентаря: как у A-10 (VehicleEntity) пусковая вытягивает энергию из предметов с энергией (батарея, батарейный блок)
      * в бак аппарата: extractEnergy на min(запас, нехватка). Проверка раз в 20 тиков и сразу после изменения инвентаря.
@@ -1145,6 +1178,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             val extracted = storage.extractEnergy(minOf(storage.energyStored, needed), false)
             if (extracted > 0) {
                 this.entityData.set(DRONE_ENERGY, this.entityData.get(DRONE_ENERGY) + extracted)
+                playRefuelSound()
                 // Заряд предмета хранится в его NBT: сообщаем контейнеру, чтобы открытое окно обновилось
                 this.setChanged()
             }
@@ -1919,6 +1953,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         /** Как часто (в тиках) пусковая подтягивает энергию из батарей в инвентаре, как A-10. */
         private const val INVENTORY_CHARGE_PERIOD = 20
+
+        /** Минимальный интервал между звуками заправки: длина звука 1,7 с (34 тика) с небольшим запасом. */
+        private const val REFUEL_SOUND_COOLDOWN = 36L
 
         /** Мощность двигателя аппарата на направляющей, проценты 0..100 (синхронизируется для HUD монитора). */
         /** Энергия аппарата на рельсе и ёмкость бака (для HUD); сохраняется и уходит в предмет при снятии. */
