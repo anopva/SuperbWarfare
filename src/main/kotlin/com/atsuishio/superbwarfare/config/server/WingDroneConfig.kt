@@ -82,13 +82,6 @@ object WingDroneConfig {
     }
 
     @JvmField
-    val ORBIT_RADIUS = buildServerConfig {
-        comment("Orbit (loiter) radius in blocks: the drone circles the point the camera looked at when the orbit key was pressed. It is raised automatically when the current speed cannot turn that tight")
-        comment("Радиус облёта точки в блоках: аппарат кружит вокруг точки, на которую смотрела камера в момент нажатия клавиши облёта. Увеличивается сам, если на текущей скорости так круто не повернуть")
-        defineInRange("orbit_radius", 80, 20, 400)
-    }
-
-    @JvmField
     val COORDINATED_TURN = buildServerConfig {
         comment("true: heading rate comes from the real bank angle, w = g*tan(bank)/V (load factor capped at 3), the drone holds altitude through the turn; A/D and mouse only roll. false: previous behaviour, keys yaw the drone directly (see realistic_turn_rate)")
         comment("true: скорость разворота считается по реальному крену, w = g*tg(крен)/V (перегрузка не больше 3), в вираже аппарат держит высоту; A/D и мышь только кренят. false: прежнее поведение, клавиши сами поворачивают курс (см. realistic_turn_rate)")
@@ -157,7 +150,42 @@ object WingDroneConfig {
     val EXPLOSION_DESTROY_BLOCKS = buildServerConfig {
         comment("Set false to make the explosion damage entities only and keep blocks intact")
         comment("false: взрыв наносит урон только существам и не разрушает блоки")
-        define("explosion_destroy_blocks", true).also { pop() }
+        define("explosion_destroy_blocks", true)
+    }
+
+    @JvmField
+    val EXPLOSION_TM62_FACTOR = buildServerConfig {
+        comment("Explosion strength as a fraction of the TM-62 anti-tank mine: damage and radius are the TM-62 values (tm_62_explosion_damage / tm_62_explosion_radius, 450 and 13 by default) multiplied by this. Default 0.6 = noticeably weaker than the mine. 1.0 = same as the mine. 0 = use own explosion_damage and explosion_radius above")
+        comment("Сила взрыва как доля от противотанковой мины ТМ-62: урон и радиус равны значениям ТМ-62 (tm_62_explosion_damage / tm_62_explosion_radius, по умолчанию 450 и 13), умноженным на это число. По умолчанию 0.6 = заметно слабее мины. 1.0 = как у мины. 0 = свои explosion_damage и explosion_radius выше")
+        defineInRange("explosion_tm62_factor", 0.6, 0.0, 3.0)
+    }
+
+    @JvmField
+    val EXPLOSION_BREAK_CUBE = buildServerConfig {
+        comment("true: every breakable block in the 5x5x5 cube around the explosion center is destroyed with drops, however hard (steel, lead, other mods' blocks), like the TM-62 mine. Unbreakable blocks (bedrock) stay. Needs explosion_destroy_blocks")
+        comment("true: все разрушаемые блоки в кубе 5x5x5 вокруг центра взрыва ломаются с выпадением предметов, какими бы твёрдыми ни были (сталь, свинец, блоки других модов), как у мины ТМ-62. Неразрушимые (бедрок) остаются. Нужен explosion_destroy_blocks")
+        define("explosion_break_cube", true)
+    }
+
+    @JvmField
+    val EXPLOSION_BREAK_METAL = buildServerConfig {
+        comment("true: the explosion also destroys metal blocks (sound type metal, copper or netherite block: iron, lead, steel and other mods' metal blocks) near its center. The base explosion multiplies their resistance by 3 and a drone explosion hardly breaks them. Needs explosion_destroy_blocks")
+        comment("true: взрыв дополнительно разрушает металлические блоки (звук металла, меди или незеритового блока: железо, свинец, сталь и металлические блоки других модов) возле центра. Обычный взрыв утраивает их прочность, и взрыв аппарата почти не берёт их. Нужен explosion_destroy_blocks")
+        define("explosion_break_metal", true)
+    }
+
+    @JvmField
+    val EXPLOSION_BREAK_BLOCKS = buildServerConfig {
+        comment("Extra blocks the explosion destroys near its center, like metal ones (see explosion_break_metal). Entries: \"modid:*\" = every block of a mod, \"modid:block\" = one block, \"#modid:tag\" = a block tag. Default: every block of Superb Warfare. Empty list = none. The hardness limit explosion_metal_max_hardness applies to them too")
+        comment("Дополнительные блоки, которые взрыв разрушает возле центра, как и металлические (см. explosion_break_metal). Записи: \"modid:*\" = все блоки мода, \"modid:block\" = один блок, \"#modid:tag\" = тег блоков. По умолчанию все блоки Superb Warfare. Пустой список = ничего. Порог твёрдости explosion_metal_max_hardness действует и на них")
+        defineList("explosion_break_blocks", listOf("superbwarfare:*")) { it is String }
+    }
+
+    @JvmField
+    val EXPLOSION_METAL_MAX_HARDNESS = buildServerConfig {
+        comment("Hardest block (block hardness, as in the block's strength) that the explosion may destroy with explosion_break_metal and explosion_break_blocks. Lead and steel blocks are 5, iron 5, netherite 50, unbreakable blocks are never destroyed. Default 10")
+        comment("Самый твёрдый блок (твёрдость блока), который может разрушить взрыв при explosion_break_metal и explosion_break_blocks. Свинцовый и стальной блоки 5, железный 5, незерит 50, неразрушимые блоки не разрушаются никогда. По умолчанию 10")
+        defineInRange("explosion_metal_max_hardness", 10.0, 0.0, 100.0).also { pop() }
     }
 
     @JvmField
@@ -242,13 +270,6 @@ object WingDroneConfig {
     }
 
     @JvmField
-    val MIN_START_FUEL_PERCENT = buildServerConfig {
-        comment("The engine on the launcher will not start when the drone tank holds less than this percent of fuel (an empty tank never starts it). While it cannot start, the rail power falls to zero even if the operator is in the monitor. An engine that is already running is not affected. 0 = only an empty tank blocks the start")
-        comment("Двигатель на пусковой не заведётся, если в баке аппарата меньше этого процента топлива (пустой бак не заводит его никогда). Пока двигатель не может завестись, мощность на рельсе сходит к нулю, даже если оператор в мониторе. Уже работающий двигатель это не касается. 0 = блокирует запуск только пустой бак")
-        defineInRange("min_start_fuel_percent", 20, 0, 100)
-    }
-
-    @JvmField
     val START_FULL = buildServerConfig {
         comment("false (default): a drone put on the launcher starts with an empty tank and is charged by right-clicking the launcher with any item that stores energy (battery, battery pack), like the A-10. true: a drone item without saved energy gets a full tank when installed")
         comment("false (по умолчанию): аппарат на пусковой стоит с пустым баком, его заряжают правым кликом по пусковой любым предметом с энергией (батарея, батарейный блок), как A-10. true: аппарат без сохранённой энергии получает полный бак при установке")
@@ -289,14 +310,14 @@ object WingDroneConfig {
     val DAMAGED_CONTROLS_DRIFT_PERCENT = buildServerConfig {
         comment("Constant roll command added with damaged control surfaces, percent of full roll: the drone slowly pulls to one side (the side is random per drone). 0 = no drift")
         comment("Постоянная команда крена с повреждёнными рулями, процент от полного: аппарат понемногу уводит в одну сторону (сторона случайная для каждого аппарата). 0 = без увода")
-        defineInRange("damaged_controls_drift_percent", 8, 0, 50)
+        defineInRange("damaged_controls_drift_percent", 22, 0, 50)
     }
 
     @JvmField
     val DAMAGED_CONTROLS_KICK_PERCENT = buildServerConfig {
         comment("Initial roll pull at the moment the control surfaces get damaged, percent of full roll: the drone banks to a random side, then it fades to the constant drift above in about 3-5 s. Keep it below damaged_controls_authority_percent so the pilot can still level out. 0 = no initial pull")
         comment("Начальный увод в момент повреждения рулей, процент от полного крена: аппарат заметно кренится в случайную сторону, затем увод за 3-5 с спадает до постоянного (см. выше). Держи ниже damaged_controls_authority_percent, чтобы оператор мог выровнять. 0 = без начального увода")
-        defineInRange("damaged_controls_kick_percent", 40, 0, 100)
+        defineInRange("damaged_controls_kick_percent", 90, 0, 100)
     }
 
     @JvmField
