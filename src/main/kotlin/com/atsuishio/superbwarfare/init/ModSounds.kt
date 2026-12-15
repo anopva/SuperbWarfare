@@ -200,6 +200,7 @@ object ModSounds {
     @JvmField val WING_DRONE_LAUNCHER_ELEVATE = register("wing_drone_launcher_elevate")
     @JvmField val WING_DRONE_LAUNCHER_STOP = register("wing_drone_launcher_stop")
     @JvmField val WING_DRONE_LAUNCHER_PLACE = register("wing_drone_launcher_place")
+    @JvmField val WING_DRONE_REFUEL = register("wing_drone_refuel")
     @JvmField val WING_DRONE_LAUNCHER_RELEASE = register("wing_drone_launcher_release")
     @JvmField val WING_DRONE_LAUNCHER_LAUNCH = register("wing_drone_launcher_launch")
     @JvmField val WING_DRONE_ENGINE_START = register("wing_drone_engine_start")
