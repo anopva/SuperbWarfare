@@ -23,6 +23,7 @@
     "ProjectileUtilMixin",
     "SteelPipeFallMixin",
     "VillagerMixin",
+    "WingDroneLauncherCollisionMixin",
     "tacz.EntityUtilMixin"
   ],
   "client": [
