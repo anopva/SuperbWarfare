@@ -19,6 +19,7 @@ import net.minecraft.network.syncher.EntityDataAccessor
 import net.minecraft.network.syncher.EntityDataSerializers
 import net.minecraft.network.syncher.SynchedEntityData
 import net.minecraft.sounds.SoundSource
+import net.minecraft.core.BlockPos
 import net.minecraft.util.Mth
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.InteractionResult
@@ -893,7 +894,28 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.set(HAS_DRONE, false)
         this.entityData.set(DRONE_TICKS, 0)
         refreshLauncherCollisionBox()
-        WingDroneEntity.detonate(this.level(), this, pos.x, pos.y, pos.z, attacker)
+        WingDroneEntity.detonate(this.level(), this, pos.x, pos.y, pos.z, attacker, groundUnderLauncher())
+    }
+
+    /**
+     * Блоки, на которых стоит установка (под её опорами и вокруг, с запасом в полблока), и всё ниже них. Взрыв аппарата на рельсе
+     * их не ломает: иначе в кубе 5x5x5 пропадала земля под опорами и пусковая проваливалась в воронку.
+     * Границы считаются в момент вызова, пока установка ещё стоит на месте.
+     */
+    private fun groundUnderLauncher(): (BlockPos) -> Boolean {
+        val corners = ArrayList<Vec3>(4)
+        for (bx in doubleArrayOf(-6.0, 6.0)) for (bz in doubleArrayOf(8.0, 20.0)) corners.add(basePoint(bx, 0.0, bz))
+        val box = this.boundingBox
+        val margin = 0.75
+        val minX = minOf(corners.minOf { it.x }, box.minX) - margin
+        val maxX = maxOf(corners.maxOf { it.x }, box.maxX) + margin
+        val minZ = minOf(corners.minOf { it.z }, box.minZ) - margin
+        val maxZ = maxOf(corners.maxOf { it.z }, box.maxZ) + margin
+        // Верхний защищаемый блок: тот, чья верхняя грань не выше основания установки
+        val topY = Mth.floor(this.y - 1.0E-3)
+        return { p ->
+            p.y <= topY && p.x + 1.0 > minX && p.x < maxX && p.z + 1.0 > minZ && p.z < maxZ
+        }
     }
 
     /**
@@ -1932,12 +1954,12 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         const val RAIL_POWER_START = 0
 
         /** Мощность, с которой аппарат отрывается от направляющей и взлетает (на ней он медленный). */
-        const val TAKEOFF_POWER = 40
+        const val TAKEOFF_POWER = 30
 
-        /** Изменение мощности за тик при зажатой клавише (0 -> 40 за 3,3 секунды, как раскрутка винта). */
+        /** Изменение мощности за тик при зажатой клавише (0 -> 30 за 2,5 секунды, как раскрутка винта). */
         private const val RAIL_POWER_STEP = 0.6
 
-        /** Падение мощности за тик, пока оператор вышел из монитора: 0,5 %/тик, то есть с 40% до нуля за 4 с (со 100% за 10 с). */
+        /** Падение мощности за тик, пока оператор вышел из монитора: 0,5 %/тик, то есть с 30% до нуля за 3 с (со 100% за 10 с). */
         private const val RAIL_POWER_IDLE_DECAY = 0.5
 
         @JvmField
