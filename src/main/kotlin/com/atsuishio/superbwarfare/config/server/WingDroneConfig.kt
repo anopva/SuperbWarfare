@@ -193,12 +193,12 @@ object WingDroneConfig {
     }
 
     @JvmField
-    val ENGINE_DAMAGE_HEALTH = buildServerConfig {
+    val ENGINE_DAMAGE_LIMIT = buildServerConfig {
         push("damage")
 
-        comment("The engine is damaged when the drone has this much health left or less (MaxHealth is 12): smoke and fire from the engine, lower top speed. 0 = never")
-        comment("Двигатель повреждён, когда у аппарата остаётся столько хп или меньше (всего 12): дым и огонь из двигателя, меньше максимальная скорость. 0 = никогда")
-        defineInRange("engine_damage_health", 4.0, 0.0, 10000.0)
+        comment("Damage the engine (tail) must take to be damaged: smoke, coughing, lower top speed. The whole drone has 12 health. 0 = never")
+        comment("Сколько урона должен получить двигатель (хвост), чтобы повредиться: дым, кашель, меньше максимальная скорость. Всего у аппарата 12 хп. 0 = никогда")
+        defineInRange("engine_node_damage", 3.0, 0.0, 10000.0)
     }
 
     @JvmField
@@ -209,10 +209,38 @@ object WingDroneConfig {
     }
 
     @JvmField
-    val CONTROLS_DAMAGE_HEALTH = buildServerConfig {
-        comment("The control surfaces are damaged when the drone has this much health left or less (MaxHealth is 12): it answers the controls weaker and drifts to one side, but keeps flying. Higher than engine_damage_health, so the controls go first. 0 = never")
-        comment("Рули повреждены, когда у аппарата остаётся столько хп или меньше (всего 12): он слабее слушается управления и уводит в сторону, но летит. Выше engine_damage_health, поэтому рули страдают раньше двигателя. 0 = никогда")
-        defineInRange("controls_damage_health", 5.0, 0.0, 10000.0)
+    val WING_DAMAGE_LIMIT = buildServerConfig {
+        comment("Damage one wing must take to be damaged: weaker controls and a pull towards that wing. 0 = never")
+        comment("Сколько урона должно получить одно крыло, чтобы повредиться: слабее управление и увод в сторону этого крыла. 0 = никогда")
+        defineInRange("wing_node_damage", 3.0, 0.0, 10000.0)
+    }
+
+    @JvmField
+    val ANTENNA_DAMAGE_LIMIT = buildServerConfig {
+        comment("Damage the antenna (middle of the fuselage) must take to be damaged: shorter control range and static on the picture. 0 = never")
+        comment("Сколько урона должна получить антенна (середина фюзеляжа), чтобы повредиться: меньше радиус связи и помехи на картинке. 0 = никогда")
+        defineInRange("antenna_node_damage", 2.0, 0.0, 10000.0)
+    }
+
+    @JvmField
+    val DAMAGED_ANTENNA_RANGE_PERCENT = buildServerConfig {
+        comment("Control range with a damaged antenna, percent of the normal range. A drone already farther than that keeps the link but cannot fly any farther. 100 = no loss")
+        comment("Радиус связи с повреждённой антенной, процент от обычного. Аппарат, уже улетевший дальше, связь не теряет, но лететь дальше не может. 100 = без потери")
+        defineInRange("damaged_antenna_range_percent", 40, 5, 100)
+    }
+
+    @JvmField
+    val CAMERA_NOISE_LIMIT = buildServerConfig {
+        comment("Damage the camera (under the nose) must take before the picture gets noisy. 0 = never")
+        comment("Сколько урона должна получить камера (под носом), чтобы картинка пошла рябью. 0 = никогда")
+        defineInRange("camera_noise_node_damage", 2.0, 0.0, 10000.0)
+    }
+
+    @JvmField
+    val CAMERA_DEAD_LIMIT = buildServerConfig {
+        comment("Damage the camera must take before the screen goes black (instruments stay). 0 = never")
+        comment("Сколько урона должна получить камера, чтобы экран стал чёрным (приборы остаются). 0 = никогда")
+        defineInRange("camera_dead_node_damage", 4.0, 0.0, 10000.0)
     }
 
     @JvmField
@@ -224,15 +252,15 @@ object WingDroneConfig {
 
     @JvmField
     val DAMAGED_CONTROLS_DRIFT_PERCENT = buildServerConfig {
-        comment("Constant roll command added with damaged control surfaces, percent of full roll: the drone slowly pulls to one side (the side is random per drone). 0 = no drift")
-        comment("Постоянная команда крена с повреждёнными рулями, процент от полного: аппарат понемногу уводит в одну сторону (сторона случайная для каждого аппарата). 0 = без увода")
+        comment("Constant roll command added with damaged control surfaces, percent of full roll: the drone slowly pulls to one side (towards the damaged wing). 0 = no drift")
+        comment("Постоянная команда крена с повреждёнными рулями, процент от полного: аппарат понемногу уводит в одну сторону (в сторону повреждённого крыла). 0 = без увода")
         defineInRange("damaged_controls_drift_percent", 22, 0, 50)
     }
 
     @JvmField
     val DAMAGED_CONTROLS_KICK_PERCENT = buildServerConfig {
-        comment("Initial roll pull at the moment the control surfaces get damaged, percent of full roll: the drone banks to a random side, then it fades to the constant drift above in about 3-5 s. Keep it below damaged_controls_authority_percent so the pilot can still level out. 0 = no initial pull")
-        comment("Начальный увод в момент повреждения рулей, процент от полного крена: аппарат заметно кренится в случайную сторону, затем увод за 3-5 с спадает до постоянного (см. выше). Держи ниже damaged_controls_authority_percent, чтобы оператор мог выровнять. 0 = без начального увода")
+        comment("Initial roll pull at the moment the control surfaces get damaged, percent of full roll: the drone banks towards the damaged wing, then it fades to the constant drift above in about 3-5 s. Keep it below damaged_controls_authority_percent so the pilot can still level out. 0 = no initial pull")
+        comment("Начальный увод в момент повреждения рулей, процент от полного крена: аппарат заметно кренится в сторону повреждённого крыла, затем увод за 3-5 с спадает до постоянного (см. выше). Держи ниже damaged_controls_authority_percent, чтобы оператор мог выровнять. 0 = без начального увода")
         defineInRange("damaged_controls_kick_percent", 90, 0, 100)
     }
 
@@ -248,6 +276,27 @@ object WingDroneConfig {
         comment("Seconds the throttle may stay below low_power_percent before the drone falls. Raising the throttle back in time cancels it")
         comment("Сколько секунд мощность может быть ниже low_power_percent, прежде чем аппарат упадёт. Если вовремя поднять мощность, падение отменяется")
         defineInRange("low_power_fall_seconds", 2.0, 0.0, 30.0)
+    }
+
+    @JvmField
+    val OVERHEAT_POWER_PERCENT = buildServerConfig {
+        comment("Throttle above this percent heats the engine. 100 = no overheating")
+        comment("Мощность выше этого процента греет двигатель. 100 = перегрева нет")
+        defineInRange("overheat_power_percent", 80, 20, 100)
+    }
+
+    @JvmField
+    val OVERHEAT_SECONDS = buildServerConfig {
+        comment("Seconds at 100% throttle until the engine overheats (longer at lower throttle: with the 80% limit, 4/3 as long at 90% and almost twice as long just above the limit)")
+        comment("Сколько секунд на 100% мощности до перегрева (на меньшей мощности дольше: при пороге 80% на 90% в 4/3 раза, сразу над порогом почти вдвое)")
+        defineInRange("overheat_seconds", 15.0, 3.0, 600.0)
+    }
+
+    @JvmField
+    val OVERHEATED_POWER_PERCENT = buildServerConfig {
+        comment("Throttle limit while the engine is overheated (never above overheat_power_percent)")
+        comment("Предел мощности при перегреве (не выше overheat_power_percent)")
+        defineInRange("overheated_power_percent", 60, 15, 100)
     }
 
     @JvmField
