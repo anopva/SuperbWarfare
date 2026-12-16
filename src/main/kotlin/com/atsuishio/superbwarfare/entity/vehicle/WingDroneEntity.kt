@@ -169,6 +169,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     /** Сервер: после запуска мощность плавно растёт до [LOW_POWER_RESTART_THROTTLE]. */
     private var restartRamp = false
 
+    /** Сервер: рычаг мощности (Ctrl) был нажат в прошлом тике: нужен для определения самого нажатия. */
+    private var prevUpInputDown = false
+
+    /** Сервер: сколько тиков осталось до того, как двигатель, запустившийся с дефектом, заглохнет (0 = не глохнет). */
+    private var pendingStallTicks = 0
+
     /** Клиент и сервер: после запуска громкость цикла двигателя нарастает медленно, а не за 7 тиков. */
     private var slowFadeIn = false
     private var fadeLastState = 0
@@ -854,6 +860,14 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     /** Бак пуст (клиент и сервер): топливо включено в json, а энергии нет. */
     fun isTankEmpty(): Boolean = hasEnergyStorage() && energy <= 0
 
+    /** Есть ли в баке хоть какое-то топливо (без топлива в json - всегда да). */
+    private fun hasFuel(): Boolean = !hasEnergyStorage() || energy > 0
+
+    /** Двигатель запустился с дефектом: проработает несколько тиков (мощность успеет немного вырасти) и заглохнет. */
+    private fun scheduleEngineStall() {
+        pendingStallTicks = ENGINE_FAIL_MIN_TICKS + random.nextInt(ENGINE_FAIL_EXTRA_TICKS + 1)
+    }
+
     /** Работает ли рычаг мощности: с топливом всегда, без топлива только пока двигатель ещё не заглох. */
     private fun leverUsable(fuelEmpty: Boolean): Boolean = !fuelEmpty || noFuelTicks < NO_FUEL_STALL_TICKS
 
@@ -902,7 +916,19 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
                 throttle = max(throttle, 0.0)
                 restartRamp = true
                 entityData.set(ENGINE_STATE, ENGINE_RUNNING)
+                // Запуск после остановки тоже может быть неудачным: двигатель схватил и снова заглох
+                if (random.nextFloat() < ENGINE_FAIL_CHANCE) scheduleEngineStall()
             }
+        }
+        // Нажатие рычага мощности вверх (Ctrl) при наличии топлива: с шансом ENGINE_FAIL_CHANCE двигатель запустится и вскоре заглохнет
+        val upPressed = upInputDown && !prevUpInputDown
+        prevUpInputDown = upInputDown
+        if (upPressed && !lowPowerFalling && restartTicks == 0 && pendingStallTicks == 0 && !signalLost &&
+            hasFuel() && throttle < MAX_POWER - 0.001 && random.nextFloat() < ENGINE_FAIL_CHANCE
+        ) scheduleEngineStall()
+        if (pendingStallTicks > 0) {
+            if (lowPowerFalling || !hasFuel() || signalLost) pendingStallTicks = 0
+            else if (--pendingStallTicks == 0) lowPowerFalling = true
         }
         val fuelEmpty = burnFuel()
         // После запуска мощность сама плавно растёт до рабочей (не прыжком), рычаг оператора добавляется сверху
@@ -960,7 +986,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val side = if (id % 2 == 0) 1f else -1f
         bodyRoll += side * CRASH_ROLL_RATE * develop
 
-        var v = velocity.add(0.0, -AIRCRAFT_GRAVITY, 0.0)
+        var v = velocity.add(0.0, -AIRCRAFT_GRAVITY * CRASH_GRAVITY_FACTOR, 0.0)
         v = v.scale(1.0 / (1.0 + CRASH_DRAG * v.length()))
 
         val turn = Math.toRadians((side * CRASH_SPIRAL_RATE * develop).toDouble())
@@ -2145,6 +2171,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
 
         /** Падение: сопротивление воздуха, предельные крен и разворот (град/тик), время развития вращения, отклик носа. */
         private const val CRASH_DRAG = 0.008
+
+        /** Падение без связи или подбитого аппарата: гравитация в столько раз сильнее полётной (реальнее: падает почти как предмет, а не парит). */
+        private const val CRASH_GRAVITY_FACTOR = 3.0
         private const val CRASH_ROLL_RATE = 7f
         private const val CRASH_SPIRAL_RATE = 1.2f
         private const val CRASH_DEVELOP = 4f
@@ -2165,7 +2194,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         /** Упрощённый полёт: пределы крена и тангажа (градусы), разворот (градусов за тик), отклик за тик. */
         private const val EASY_MAX_BANK = 15f
         /** Прибавка предельного крена на полной мощности: 0,5 = до 22,5 градуса вместо 15. Скорость разворота от предела крена не зависит. */
-        private const val EASY_BANK_POWER_GAIN = 0.5f
+        private const val EASY_BANK_POWER_GAIN = 0.25f
 
         /** Во сколько раз сильнее постоянный увод в сторону с повреждёнными рулями (поверх damaged_controls_drift_percent). 40/22: при значении конфига 22% увод равен 40%. */
         private const val DAMAGED_DRIFT_MULTIPLIER = 40f / 22f
@@ -2197,6 +2226,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val LOW_POWER_MARGIN = 0.05
         /** Работа стартёра при перезапуске, тиков (1,2 с), и прирост мощности за тик после запуска (0,16 в секунду). */
         private const val RESTART_STARTER_TICKS = 24
+        /** Шанс, что при нажатии рычага мощности (и при перезапуске) двигатель запустится и заглохнет. */
+        private const val ENGINE_FAIL_CHANCE = 0.10f
+        private const val ENGINE_FAIL_MIN_TICKS = 8
+        private const val ENGINE_FAIL_EXTRA_TICKS = 22
         private const val RESTART_RAMP_STEP = 0.008
         /** Цикл двигателя после перезапуска нарастает 36 тиков: 24 тика стартёра + 36 = 3 с звука запуска, переход кончается вместе с ним. */
         const val ENGINE_FADE_RESTART_RISE_STEP = 1f / 36f
