@@ -398,7 +398,11 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val cyan = 0xFF72D7E8.toInt()
         guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.title"), 12, 12, cyan, false)
         guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.on_rail"), 12, 26, white, false)
-        val engine = if (launcher.isEngineRunning()) "hud.superbwarfare.wing_drone.rail_engine_on" else "hud.superbwarfare.wing_drone.rail_engine_off"
+        val engine = when {
+            launcher.isEngineIgnited() -> "hud.superbwarfare.wing_drone.rail_engine_on"
+            launcher.isEngineStarting() -> "hud.superbwarfare.wing_drone.rail_engine_starting"
+            else -> "hud.superbwarfare.wing_drone.rail_engine_off"
+        }
         guiGraphics.drawString(font, Component.translatable(engine), 12, 38, white, false)
         val railFuel = launcher.getFuelFraction()
         if (railFuel >= 0f) {
@@ -407,8 +411,15 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
                 12, 50, if (railFuel < 0.2f) 0xFFFF5555.toInt() else white, false
             )
         }
-        if (launcher.getRailPower() >= com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER) {
-            guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_launch", WingDroneKeyMappings.LAUNCH.translatedKeyMessage.string), 12, 62, cyan, false)
+        if (launcher.isEngineIgnited()) {
+            if (launcher.getRailPower() >= com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER) {
+                guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_launch", WingDroneKeyMappings.LAUNCH.translatedKeyMessage.string), 12, 62, cyan, false)
+            }
+        } else if (!launcher.isEngineStarting()) {
+            guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_start", WingDroneKeyMappings.ENGINE_START.translatedKeyMessage.string), 12, 62, cyan, false)
+        }
+        if (launcher.isTankEmpty()) {
+            guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.rail_no_fuel"), 12, 74, 0xFFFF5555.toInt(), false)
         }
         // Мощность двигателя: то же место, что и в полёте (место «ПТР» у FPV). Взлёт по пробелу, когда мощность
         // не ниже порога (Ctrl добавляет, Shift убавляет).
@@ -532,8 +543,10 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         // до предела дальности (или потолка высоты) они только появляются и линейно усиливаются до максимума у самого предела.
         // Связь пропала и идёт отсчёт до потери (SIGNAL_STATE > 0: вне дальности, выше потолка, нет монитора): максимум.
         // После окончательной потери (SIGNAL_STATE < 0) помехи тоже идут на полную силу: они сопровождают падение до удара.
+        // Повреждённая камера портит картинку под приборами
+        WingDroneCameraDamage.draw(guiGraphics, screenWidth, screenHeight, wingDrone, partialTick)
         renderMain(wingDrone)
-        val strength = interferenceStrength(wingDrone) * WingDroneClientConfig.INTERFERENCE_INTENSITY.get().toFloat()
+        val strength = maxOf(interferenceStrength(wingDrone), antennaStatic(wingDrone)) * WingDroneClientConfig.INTERFERENCE_INTENSITY.get().toFloat()
         if (strength > 0.005f) WingDroneSignalGlitch.draw(guiGraphics, screenWidth, screenHeight, strength.coerceIn(0f, 1f))
     }
 
@@ -557,12 +570,40 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         return k.coerceIn(0.0, 1.0).toFloat()
     }
 
+    /** Помехи повреждённой антенны: постоянная слабая рябь строк и неровные по времени сильные срывы картинки. */
+    private fun RenderContext.antennaStatic(wingDrone: WingDroneEntity): Float {
+        if (!wingDrone.isAntennaDamaged()) return 0f
+        val t = (wingDrone.tickCount + partialTick).toDouble()
+        // Произведение двух волн с разными периодами: срывы приходят неравномерно и разной силы
+        val burst = (kotlin.math.sin(t * 0.11) * kotlin.math.sin(t * 0.047 + 1.3) - 0.45).coerceAtLeast(0.0) / 0.55
+        return (0.22 + 0.65 * burst).toFloat()
+    }
+
     private fun RenderContext.renderMain(wingDrone: WingDroneEntity) {
-        renderFpvFrame()
+        val noVideo = WingDroneCameraDamage.isBlack(wingDrone)
+        // При виде спереди рамка монитора заменена значком оператора: без картинки его не показываем
+        if (!noVideo || mc.options.cameraType != CameraType.THIRD_PERSON_FRONT) renderFpvFrame()
         renderAttitude(wingDrone)
         renderKeyHints(12)
         val graphics = guiGraphics
         val font = mc.font
+        // Под подсказками клавиш: отказы, не влияющие на полёт
+        // Температура видна, когда двигатель заметно нагрелся; при перегреве мигает
+        val heat = wingDrone.getEngineHeat()
+        val overheat = wingDrone.isOverheated()
+        if ((heat >= 40 || overheat) && !wingDrone.isCrashing() && (!overheat || WingDroneWarningClient.blinkOn())) {
+            val line = if (overheat) Component.translatable("hud.superbwarfare.wing_drone.overheat")
+                else Component.translatable("hud.superbwarfare.wing_drone.engine_temp", heat)
+            val color = if (overheat || heat >= 80) 0xFFFF5555.toInt() else 0xFFAA00
+            graphics.drawString(font, line, 12, 76, color, false)
+        }
+        if (wingDrone.isAntennaDamaged() && !wingDrone.isCrashing()) {
+            graphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.antenna_damaged"), 12, 56, 0xFF6B00, false)
+        }
+        if (wingDrone.isCameraDamaged() && !wingDrone.isCrashing()) {
+            val key = if (wingDrone.isCameraDead()) "no_video" else "camera_damaged"
+            graphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.$key"), 12, 66, if (wingDrone.isCameraDead()) 0xFFFF5555.toInt() else 0xFF6B00, false)
+        }
         // Раскладка как у FPV Drone (DroneHudOverlay): левая колонка начинается там же, где у FPV «ЗДР» (центр - 77, центр + 33),
         // строки идут вниз с шагом 9 px; МОЩНОСТЬ стоит там же, где у FPV «ПТР» (центр + 12, центр - 37).
         val x = screenWidth / 2 - 77
@@ -583,7 +624,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val blockRange = if (hit.type == net.minecraft.world.phys.HitResult.Type.MISS) {
             512.0
         } else start.distanceTo(hit.location)
-        val lookingEntity = SeekTool.seekQuery(wingDrone) {
+        val lookingEntity = if (noVideo) null else SeekTool.seekQuery(wingDrone) {
             withinRange(512.0)
             withinAngle(camera.position, look, 2.0 / WingDroneZoomHandler.getZoom().coerceAtLeast(1.0))
             baseFilter()
@@ -623,11 +664,18 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
                 font, Component.translatable("hud.superbwarfare.wing_drone.engine_stalled"),
                 screenWidth / 2 + 12, screenHeight / 2 - 37, warning, false
             )
+            // Подсказка, пока двигатель стоит и его можно завести (есть топливо, связь, аппарат не подбит)
+            if (wingDrone.getEngineState() == WingDroneEntity.ENGINE_STALLED && !wingDrone.isTankEmpty() && !wingDrone.isCrashing()) {
+                graphics.drawString(
+                    font, Component.translatable("hud.superbwarfare.wing_drone.press_start", WingDroneKeyMappings.ENGINE_START.translatedKeyMessage.string),
+                    screenWidth / 2 + 12, screenHeight / 2 - 27, 0xFF72D7E8.toInt(), false
+                )
+            }
         }
         // ОТ СТАРТА убрана: расстояние до оператора (ДИСТ) показывает то же самое и одновременно служит для потери сигнала
         val rangeText = Component.translatable(
             "hud.superbwarfare.wing_drone.range",
-            if (objectRange >= 512.0) "---" else format1D(objectRange)
+            if (noVideo || objectRange >= 512.0) "---" else format1D(objectRange)
         )
         lookingEntity?.let { rangeText.append("  ").append(it.displayName) }
         // ДАЛЬН (до цели под прицелом) стоит у центра справа от первой строки левой колонки, ДИСТ (до оператора) - первая строка колонки
@@ -713,8 +761,10 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             x, y + 9, if (WingDroneWarningClient.lowAltitude) warning else white, false
         )
 
-        renderTargetMarkers(wingDrone)
-        renderFiringMarkers()
+        if (!noVideo) {
+            renderTargetMarkers(wingDrone)
+            renderFiringMarkers()
+        }
 
         val centerX = screenWidth / 2
         val centerY = screenHeight / 2
@@ -740,9 +790,14 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
                 graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 79, if (shotUp) -65536 else 0xFF6B00, false)
             }
         }
-        // Повреждённые рули: «РУЛИ ПОВРЕЖДЕНЫ» оранжевым, постоянно (аппарат ещё управляем); над строкой повреждения двигателя и срыва
+        // Повреждённое крыло: надпись со стороной оранжевым, постоянно (аппарат ещё управляем); над строкой повреждения двигателя и срыва
         if (wingDrone.areControlsDamaged() && !wingDrone.isShotUp() && !wingDrone.isCrashing()) {
-            val label = Component.translatable("hud.superbwarfare.wing_drone.controls_damaged")
+            val wing = when {
+                wingDrone.isLeftWingDamaged() && wingDrone.isRightWingDamaged() -> "both_wings_damaged"
+                wingDrone.isLeftWingDamaged() -> "left_wing_damaged"
+                else -> "right_wing_damaged"
+            }
+            val label = Component.translatable("hud.superbwarfare.wing_drone.$wing")
             // На 5 px ниже прежнего, чтобы не касаться подписи курса компаса. Пока на строке между ней и «ДВИГАТЕЛЬ ПОВРЕЖДЁН»
             // горит «СРЫВ»/«УГРОЗА СРЫВА» (не мигая, чтобы надпись не прыгала), остаётся прежняя высота: иначе строки наложились бы
             val stallRowBusy = (wingDrone.getStallPercent() > 0 && !wingDrone.isCrashing()) || WingDroneWarningClient.stallNear
