@@ -6,6 +6,7 @@ import com.atsuishio.superbwarfare.network.message.send.WingDroneMovementMessage
 import com.atsuishio.superbwarfare.tools.sendPacketToServer
 import net.minecraft.client.Minecraft
 import net.minecraftforge.api.distmarker.Dist
+import net.minecraftforge.client.event.InputEvent
 import net.minecraftforge.event.TickEvent
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod
@@ -28,6 +29,33 @@ object WingDroneControlClient {
 
     private var tickCounter = 0
 
+    /**
+     * Сколько ближайших клиентских тиков слать бит запуска после нажатия пробела. Клавиша читается опросом раз в тик (50 мс), и быстрый тап
+     * мог целиком уместиться между двумя опросами и не попасть в пакет. Само нажатие ловится событием, бит держится 2 тика.
+     */
+    private var launchPressTicks = 0
+    private const val LAUNCH_PRESS_HOLD_TICKS = 2
+
+    private fun onLaunchPressed() {
+        if (WingDroneKeyMappings.isMonitorContextActive()) launchPressTicks = LAUNCH_PRESS_HOLD_TICKS
+    }
+
+    @SubscribeEvent
+    fun onKey(event: InputEvent.Key) {
+        val key = WingDroneKeyMappings.LAUNCH.key
+        if (event.action == org.lwjgl.glfw.GLFW.GLFW_PRESS &&
+            key.type == com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM && key.value == event.key
+        ) onLaunchPressed()
+    }
+
+    @SubscribeEvent
+    fun onMouse(event: InputEvent.MouseButton.Pre) {
+        val key = WingDroneKeyMappings.LAUNCH.key
+        if (event.action == org.lwjgl.glfw.GLFW.GLFW_PRESS &&
+            key.type == com.mojang.blaze3d.platform.InputConstants.Type.MOUSE && key.value == event.button
+        ) onLaunchPressed()
+    }
+
     /** Режимы, выбранные для каждого аппарата: выход из монитора их не сбрасывает. */
     private class Modes(val autoLevel: Boolean = false, val autopilot: Boolean = false)
     private val savedModes = HashMap<String, Modes>()
@@ -47,7 +75,7 @@ object WingDroneControlClient {
         if (event.phase != TickEvent.Phase.END) return
         val mc = Minecraft.getInstance()
         val player = mc.player ?: run {
-            lastKeys = -1; autoLevelEnabled = false; levelKeyWasDown = false; autopilotEnabled = false; autopilotKeyWasDown = false
+            launchPressTicks = 0; lastKeys = -1; autoLevelEnabled = false; levelKeyWasDown = false; autopilotEnabled = false; autopilotKeyWasDown = false
             savedModes.clear(); modesDrone = ""; return
         }
         val stack = player.mainHandItem
@@ -62,7 +90,8 @@ object WingDroneControlClient {
                 var railKeys: Short = 0
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) railKeys = (railKeys.toInt() or 16).toShort()
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) railKeys = (railKeys.toInt() or 32).toShort()
-                if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.LAUNCH)) railKeys = (railKeys.toInt() or 64).toShort()
+                if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.LAUNCH) || launchPressTicks > 0) railKeys = (railKeys.toInt() or 64).toShort()
+                if (launchPressTicks > 0) launchPressTicks--
                 sendPacketToServer(WingDroneMovementMessage(railKeys, 0f, 0f))
                 lastKeys = railKeys
                 return

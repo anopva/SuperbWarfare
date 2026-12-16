@@ -43,6 +43,9 @@ object WingDroneEngineSoundClient {
         Minecraft.getInstance().soundManager.play(instance)
     }
 
+    /** Громкость от мощности: на малом газу 55%, на полном 100% (как у FPV громкость растёт с power, только мягче). */
+    private fun throttleGain(drone: WingDroneEntity): Float = 0.55f + 0.45f * drone.getEngineThrottle()
+
     /** Громкость по затуханию двигателя; на входе после перезапуска по sin (равная мощность с уходящим звуком запуска). */
     private fun fadeGain(drone: WingDroneEntity): Float {
         val fade = drone.getEngineFade()
@@ -53,7 +56,7 @@ object WingDroneEngineSoundClient {
     @JvmStatic
     fun nearVolume(drone: WingDroneEntity): Float {
         val near = 1.0f - Mth.clamp(((distanceToCamera(drone) - NEAR_FULL_RANGE) / NEAR_FADE_RANGE).toFloat(), 0.0f, 1.0f)
-        return near * altitudeFactor(drone) * fadeGain(drone)
+        return near * altitudeFactor(drone) * fadeGain(drone) * throttleGain(drone)
     }
 
     /** Дальний цикл: нарастает с 28 до 70 блоков, затихает с 190 до 280. */
@@ -62,6 +65,6 @@ object WingDroneEngineSoundClient {
         val distance = distanceToCamera(drone)
         val farIn = Mth.clamp(((distance - FAR_START) / FAR_RISE_RANGE).toFloat(), 0.0f, 1.0f)
         val farOut = 1.0f - Mth.clamp(((distance - FAR_END) / FAR_FADE_RANGE).toFloat(), 0.0f, 1.0f)
-        return farIn * farOut * altitudeFactor(drone) * fadeGain(drone)
+        return farIn * farOut * altitudeFactor(drone) * fadeGain(drone) * throttleGain(drone)
     }
 }

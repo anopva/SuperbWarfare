@@ -119,6 +119,10 @@ object WingDroneKeyMappings {
         event.register(AUTOPILOT)
     }
 
+    /** Включён ли монитор и нет ли открытого экрана (для клавиш, которые ловятся событием нажатия). */
+    @JvmStatic
+    fun isMonitorContextActive(): Boolean = MonitorContext.isActive()
+
     /**
      * Зажата ли клавиша. Состояние читается напрямую из окна, а не через isDown: у Forge клавиша-модификатор
      * (Ctrl, Shift) с собственным контекстом иначе считается неактивной, пока сама же зажата.
