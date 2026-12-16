@@ -108,8 +108,8 @@ object WingDroneConfig {
     val SIGNAL_LOSS_SECONDS = buildServerConfig {
         push("link")
 
-        comment("Seconds without the monitor in hand (or out of range) before the link is lost for good")
-        comment("Сколько секунд без монитора в руке (или вне зоны) до окончательной потери связи")
+        comment("NOT USED any more: after the first connection the grace before the link is lost is fixed at 1.5 seconds (no monitor in hand or out of range)")
+        comment("БОЛЬШЕ НЕ ИСПОЛЬЗУЕТСЯ: после первого подключения запас до потери связи фиксирован, 1,5 секунды (нет монитора в руке или вне зоны)")
         defineInRange("signal_loss_seconds", 5.0, 0.5, 120.0)
     }
 
@@ -203,8 +203,8 @@ object WingDroneConfig {
 
     @JvmField
     val DAMAGED_MAX_SPEED_PERCENT = buildServerConfig {
-        comment("Top speed with a damaged engine, percent of the normal top speed (in the non-easy flight modes it limits the throttle). Default 34 = about 38 km/h in easy flight (113 km/h * 0.34). 100 = no loss")
-        comment("Максимальная скорость с повреждённым двигателем, процент от обычной (в неупрощённых режимах ограничивает мощность). По умолчанию 34 = около 38 км/ч в упрощённом полёте (113 км/ч * 0.34). 100 = без потери")
+        comment("Top speed with a damaged engine, percent of the normal top speed (in the non-easy flight modes it limits the throttle). Default 34 = about 33 km/h in easy flight (96 km/h * 0.34). 100 = no loss")
+        comment("Максимальная скорость с повреждённым двигателем, процент от обычной (в неупрощённых режимах ограничивает мощность). По умолчанию 34 = около 33 км/ч в упрощённом полёте (96 км/ч * 0.34). 100 = без потери")
         defineInRange("damaged_speed_limit_percent", 34, 20, 100)
     }
 
@@ -273,8 +273,8 @@ object WingDroneConfig {
 
     @JvmField
     val LOW_POWER_PERCENT = buildServerConfig {
-        comment("Low power system: when the throttle is below this percent the HUD shows LOW ENGINE POWER and, if it is not raised in time (low_power_fall_seconds), the drone loses thrust and falls like a shot-up one. It is also the throttle at which easy flight gives its minimum speed (41 km/h; 113 km/h at 100%). Not used with an empty tank (the drone glides as before). 0 = system off")
-        comment("Система низкой мощности: когда мощность ниже этого процента, на HUD пишется НИЗКАЯ МОЩНОСТЬ и, если её не поднять вовремя (low_power_fall_seconds), аппарат теряет тягу и падает как подбитый. Это же мощность, при которой упрощённый полёт даёт минимальную скорость (41 км/ч; 113 км/ч при 100%). При пустом баке не действует (аппарат планирует как раньше). 0 = система выключена")
+        comment("Low power system: when the throttle is below this percent the HUD shows LOW ENGINE POWER and, if it is not raised in time (low_power_fall_seconds), the drone loses thrust and falls like a shot-up one. It is also the throttle at which easy flight gives its minimum speed (41 km/h; 96 km/h at 100%). Not used with an empty tank (the drone glides as before). 0 = system off")
+        comment("Система низкой мощности: когда мощность ниже этого процента, на HUD пишется НИЗКАЯ МОЩНОСТЬ и, если её не поднять вовремя (low_power_fall_seconds), аппарат теряет тягу и падает как подбитый. Это же мощность, при которой упрощённый полёт даёт минимальную скорость (41 км/ч; 96 км/ч при 100%). При пустом баке не действует (аппарат планирует как раньше). 0 = система выключена")
         defineInRange("low_power_percent", 10, 0, 50)
     }
 
