@@ -1399,12 +1399,22 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     fun canAcceptDrone(): Boolean = !this.isRemoved && isDeployed() && !hasDrone() && !this.locked
 
     /**
+     * Коробка установки: весь хитбокс пусковой (коробка всех частей и сама коробка сущности вместе) с запасом [INSTALL_MARGIN]
+     * со всех сторон. Клик по любой точке этой коробки ставит аппарат.
+     */
+    private fun installBox(): AABB {
+        val body = this.boundingBox
+        val box = if (partsBox.xsize > 0.0) partsBox.minmax(body) else body
+        return box.inflate(INSTALL_MARGIN)
+    }
+
+    /**
      * Расстояние от луча взгляда игрока до всей коробки установки (с запасом [INSTALL_MARGIN]) или -1, если луч мимо.
      * Коробка охватывает основание, рельсу и сошки целиком, так что аппарат можно ставить кликом по любой точке установки,
      * а не только по узкому месту, куда попадает обычный прицел сущности.
      */
     fun installRayDistance(eye: Vec3, look: Vec3, reach: Double): Double {
-        val box = (if (partsBox.xsize > 0.0) partsBox else this.boundingBox).inflate(INSTALL_MARGIN)
+        val box = installBox()
         if (box.contains(eye)) return 0.0
         val hit = box.clip(eye, eye.add(look.scale(reach))).orElse(null) ?: return -1.0
         return hit.distanceTo(eye)
@@ -1412,7 +1422,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     /** Кратчайшее расстояние от точки [eye] до коробки установки (с запасом [INSTALL_MARGIN]); 0, если точка внутри. */
     fun distanceToInstallBox(eye: Vec3): Double {
-        val box = (if (partsBox.xsize > 0.0) partsBox else this.boundingBox).inflate(INSTALL_MARGIN)
+        val box = installBox()
         val dx = maxOf(box.minX - eye.x, 0.0, eye.x - box.maxX)
         val dy = maxOf(box.minY - eye.y, 0.0, eye.y - box.maxY)
         val dz = maxOf(box.minZ - eye.z, 0.0, eye.z - box.maxZ)
@@ -1814,32 +1824,31 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
          */
         private const val INSTALL_MARGIN = 0.35
 
-        /** Добавка к дальности игрока для установки аппарата, блоков. Больше не используется: дальность ограничена [INSTALL_MAX_DISTANCE]. */
+        /** Не используется: дальность установки ограничена [INSTALL_MAX_DISTANCE]. */
         private const val INSTALL_EXTRA_REACH = 0.0
 
         /** Максимальное расстояние от глаз игрока до коробки установки, с которого можно поставить аппарат, блоков. */
-        private const val INSTALL_MAX_DISTANCE = 1.0
+        private const val INSTALL_MAX_DISTANCE = 2.0
 
         /** Допуск сервера на рассинхрон клиента при проверке дальности установки, блоков. */
         private const val INSTALL_SERVER_TOLERANCE = 0.5
 
         /**
          * Пусковая, на которую игрок смотрит и куда можно поставить аппарат: ближайшая по лучу взгляда из подходящих.
-         * Не зависит от того, куда попал обычный прицел сущности.
+         * Луч длиной до [INSTALL_MAX_DISTANCE] (два блока) должен попасть в любую точку коробки установки (весь хитбокс пусковой
+         * с запасом), а не только в узкую деталь, куда попадает обычный прицел сущности.
          */
         @JvmStatic
         @JvmOverloads
         fun findForInstall(player: Player, maxDistance: Double = Double.MAX_VALUE): WingDroneLauncherEntity? {
             val eye = player.eyePosition
             val look = player.lookAngle
-            // Дальность игрока (Forge BLOCK_REACH: 4,5 в выживании, 5 в творчестве, с учётом модификаторов) плюс небольшая добавка
-            val reach = minOf(maxOf(player.blockReach, player.entityReach) + INSTALL_EXTRA_REACH, INSTALL_MAX_DISTANCE)
-            val area = player.boundingBox.inflate(reach + 4.0)
+            val area = player.boundingBox.inflate(INSTALL_MAX_DISTANCE + 6.0)
             var best: WingDroneLauncherEntity? = null
             var bestDist = Double.MAX_VALUE
             for (l in player.level().getEntitiesOfClass(WingDroneLauncherEntity::class.java, area)) {
                 if (!l.canAcceptDrone()) continue
-                val d = l.installRayDistance(eye, look, reach)
+                val d = l.installRayDistance(eye, look, INSTALL_MAX_DISTANCE)
                 if (d >= 0.0 && d <= maxDistance && d < bestDist) {
                     bestDist = d
                     best = l
