@@ -363,6 +363,27 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         if (signalLost) entityData.set(SIGNAL_STATE, -1)
     }
 
+    /** Целевая мощность винта 0..1: к ней плавно идёт propellerPower (клиент и сервер считают одинаково). */
+    private fun propellerTarget(): Float {
+        return when (entityData.get(ENGINE_STATE)) {
+            // Заглох: винт выбегает по инерции (propellerPower плавно идёт к нулю) и останавливается
+            ENGINE_STALLED -> 0f
+            ENGINE_RESTARTING -> 0.4f
+            // Работающий двигатель: чем меньше мощность (рычаг), тем медленнее винт; на рельсе та же шкала, что на пусковой.
+            // Пустой бак: винт еле крутится и подёргивается (двигатель кашляет перед остановкой)
+            else -> {
+                val base = WingDroneLauncherEntity.propellerSpeedFactor(entityData.get(ENGINE_POWER))
+                if (isEngineChoking()) base * NO_FUEL_PROP_FACTOR * (0.7f + 0.3f * Mth.sin(tickCount * 0.8f)) else base
+            }
+        }
+    }
+
+    /** Обороты винта, % (0..100), для индикатора оборотов в HUD. */
+    fun getRpmPercent(): Int = Math.round(propellerPower.coerceIn(0f, 1f) * 100f)
+
+    /** Целевые обороты, %: к ним растёт или падает getRpmPercent(). */
+    fun getRpmTargetPercent(): Int = Math.round(propellerTarget().coerceIn(0f, 1f) * 100f)
+
     /**
      * Как у FPV и A-10: свой код идёт после super.baseTick(). База вызывает из него travel(), считает синхронизацию клиента
      * и решает, играть ли звук двигателя, поэтому engineFade, рули и дым обновляются уже после её шага в этом же тике.
@@ -376,17 +397,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         previousGimbalYaw = gimbalYaw
         previousGimbalPitch = gimbalPitch
         // Мощность винта плавно следует за состоянием двигателя: при остановке винт затухает, при запуске раскручивается
-        val enginePower = when (entityData.get(ENGINE_STATE)) {
-            // Заглох: винт выбегает по инерции (propellerPower плавно идёт к нулю) и останавливается
-            ENGINE_STALLED -> 0f
-            ENGINE_RESTARTING -> 0.4f
-            // Работающий двигатель: чем меньше мощность (рычаг), тем медленнее винт; на рельсе та же шкала, что на пусковой.
-            // Пустой бак: винт еле крутится и подёргивается (двигатель кашляет перед остановкой)
-            else -> {
-                val base = WingDroneLauncherEntity.propellerSpeedFactor(entityData.get(ENGINE_POWER))
-                if (isEngineChoking()) base * NO_FUEL_PROP_FACTOR * (0.7f + 0.3f * Mth.sin(tickCount * 0.8f)) else base
-            }
-        }
+        val enginePower = propellerTarget()
         if (!propellerPowerInitialized) {
             // Первый тик: берём целевую мощность сразу (раньше стартовало с 1 и сбрасывалось к целевой, скорость винта прыгала при отрыве от рельсы)
             propellerPower = enginePower
@@ -1192,10 +1203,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         throttle = throttle.coerceIn(0.0, MAX_POWER)
 
         // Крен и разворот
-        // Предельный крен плавно растёт с мощностью: EASY_MAX_BANK (15) на нулевой, до (1 + EASY_BANK_POWER_GAIN) раз больше на полной
+        // Предельный крен плавно растёт с мощностью: EASY_MAX_BANK (10,5) на нулевой, до (1 + EASY_BANK_POWER_GAIN) раз больше на полной
         val maxBank = EASY_MAX_BANK * (1f + EASY_BANK_POWER_GAIN * throttle.coerceIn(0.0, 1.0).toFloat())
         bodyRoll = Mth.lerp(EASY_ROLL_RESPONSE, Mth.wrapDegrees(bodyRoll), rollCmd * maxBank)
-        yRot += bodyRoll / EASY_MAX_BANK * EASY_TURN_RATE * YAW_SPEED
+        yRot += bodyRoll / EASY_TURN_BANK * EASY_TURN_RATE * YAW_SPEED
 
         // Тангаж: xRot отрицательный - нос вверх. Сразу после старта без команды - плавный набор высоты.
         // Авто-выравнивание включено (по умолчанию): ручка задаёт угол носа, отпущенная ручка возвращает нос к горизонту.
@@ -1436,7 +1447,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             return
         }
         noSignalTicks++
-        val seconds = if (everConnected) WingDroneConfig.SIGNAL_LOSS_SECONDS.get() else WingDroneConfig.FIRST_CONNECT_SECONDS.get()
+        // После первого подключения запас до потери связи фиксированный, SIGNAL_LOSS_GRACE_SECONDS (1,5 с); отдельный запас на первое подключение
+        // после запуска остаётся. Значение signal_loss_seconds из конфига не используется (в старых конфигах там осталось 5).
+        val seconds = if (everConnected) SIGNAL_LOSS_GRACE_SECONDS else WingDroneConfig.FIRST_CONNECT_SECONDS.get()
         val limit = (seconds * 20.0).toInt()
         val left = limit - noSignalTicks
         if (left < 0) {
@@ -2013,7 +2026,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
 
     /** Команда поворота (-1..1, плюс = вправо) на курс [heading]: ошибка по курсу минус гашение текущего крена. */
     private fun headingTurnCommand(heading: Float): Float =
-        (Mth.wrapDegrees(heading - yRot) * AUTOPILOT_YAW_GAIN - Mth.wrapDegrees(bodyRoll) / EASY_MAX_BANK * AUTOPILOT_ROLL_DAMP)
+        (Mth.wrapDegrees(heading - yRot) * AUTOPILOT_YAW_GAIN - Mth.wrapDegrees(bodyRoll) / EASY_TURN_BANK * AUTOPILOT_ROLL_DAMP)
             .coerceIn(-1f, 1f)
 
     fun clearInput() {
@@ -2271,10 +2284,13 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val OVERSPEED_DRAG = 0.015
 
         /** Падение: сопротивление воздуха, предельные крен и разворот (град/тик), время развития вращения, отклик носа. */
-        private const val CRASH_DRAG = 0.008
+        private const val CRASH_DRAG = 0.006
+
+        /** Запас до потери связи после первого подключения, секунд: столько аппарат ещё летит без связи, затем падает. */
+        private const val SIGNAL_LOSS_GRACE_SECONDS = 1.5
 
         /** Падение без связи или подбитого аппарата: гравитация в столько раз сильнее полётной (реальнее: падает почти как предмет, а не парит). */
-        private const val CRASH_GRAVITY_FACTOR = 3.0
+        private const val CRASH_GRAVITY_FACTOR = 6.0
         private const val CRASH_ROLL_RATE = 7f
         private const val CRASH_SPIRAL_RATE = 1.2f
         private const val CRASH_DEVELOP = 4f
@@ -2293,9 +2309,11 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val TICKS_PER_SECOND = 20.0
 
         /** Упрощённый полёт: пределы крена и тангажа (градусы), разворот (градусов за тик), отклик за тик. */
-        private const val EASY_MAX_BANK = 15f
-        /** Прибавка предельного крена на полной мощности: 0,5 = до 22,5 градуса вместо 15. Скорость разворота от предела крена не зависит. */
-        private const val EASY_BANK_POWER_GAIN = 0.25f
+        private const val EASY_MAX_BANK = 10.5f
+        /** Нормировка крена для скорости разворота и автопилота: прежний предел 15, чтобы уменьшение визуального крена не замедлило разворот. */
+        private const val EASY_TURN_BANK = 15f
+        /** Прибавка предельного крена на полной мощности: 0,5 = до 15,75 градуса вместо 10,5. Скорость разворота от предела крена не зависит. */
+        private const val EASY_BANK_POWER_GAIN = 0.5f
 
         /** Во сколько раз сильнее постоянный увод в сторону с повреждёнными рулями (поверх damaged_controls_drift_percent). 47/22: при значении конфига 22% увод равен 47%. */
         private const val DAMAGED_DRIFT_MULTIPLIER = 47f / 22f
@@ -2316,7 +2334,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val EASY_CLIMB_ANGLE = 12f
         /** Скорость упрощённого полёта, км/ч: минимум на пороге низкой мощности, максимум на 100% мощности. */
         private const val EASY_MIN_SPEED_KMH = 41.0
-        private const val EASY_MAX_SPEED_KMH = 113.0
+        private const val EASY_MAX_SPEED_KMH = 96.0
         /** Км/ч на один блок за тик (20 тиков * 3,6), как считает HUD. */
         private const val KMH_PER_BLOCK_TICK = 72.0
         /** Сколько тиков после схода с рельсы система низкой мощности не действует. */
