@@ -578,12 +578,12 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val font = mc.font
         // Под подсказками клавиш: отказы, не влияющие на полёт
         // Температура двигателя: справа от центра, на строке «ВЫРАВНИВАНИЕ» (напротив неё), правее её текста и под шкалой зума.
-        // Видна, когда двигатель заметно нагрелся; сам баннер перегрева рисуется в центре, на строке повреждений (ниже)
+        // Видна всегда (пока аппарат не падает): белая до 40%, оранжевая с 40%, красная с 80%; баннер перегрева рисуется в центре, на строке повреждений (ниже)
         val heat = wingDrone.getEngineHeat()
         val overheat = wingDrone.isOverheated()
-        if ((heat >= 40 || overheat) && !wingDrone.isCrashing()) {
+        if (!wingDrone.isCrashing()) {
             val line = Component.translatable("hud.superbwarfare.wing_drone.engine_temp", heat)
-            val color = if (overheat || heat >= 80) 0xFFFF5555.toInt() else 0xFFAA00
+            val color = if (overheat || heat >= 80) 0xFFFF5555.toInt() else if (heat >= 40) 0xFFAA00 else -1
             val tempX = (screenWidth / 2 + LADDER_HALF.toInt() + GAUGE_GAP.toInt())
                 .coerceAtMost(screenWidth - font.width(line) - 8)
             graphics.drawString(font, line, tempX, screenHeight / 2 + 33 + 45, color, false)
