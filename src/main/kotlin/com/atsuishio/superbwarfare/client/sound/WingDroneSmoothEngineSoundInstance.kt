@@ -32,7 +32,8 @@ class WingDroneSmoothEngineSoundInstance(private val drone: WingDroneEntity) :
     init {
         this.looping = true
         this.delay = 0
-        this.volume = 0f
+        // Не 0: SoundEngine.play пропускает звук с нулевой громкостью на старте (canStartSilent = false), и цикл не играл бы никогда
+        this.volume = 0.01f
         this.pitch = smoothPitch
         this.x = drone.x
         this.y = drone.y
