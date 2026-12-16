@@ -82,11 +82,11 @@ class WingDroneSmoothEngineSoundInstance(private val drone: WingDroneEntity) :
     }
 
     private companion object {
-        const val PITCH_SMOOTHING = 0.15f
+        const val PITCH_SMOOTHING = 0.12f
         const val VOLUME_SMOOTHING = 0.4f
         const val DOPPLER_SMOOTHING = 0.2f
         /** Доплер: сдвиг тона не больше этого значения при радиальной скорости DOPPLER_FULL_SPEED. */
-        const val DOPPLER_DEPTH = 0.10
+        const val DOPPLER_DEPTH = 0.08
         const val DOPPLER_FULL_SPEED = 1.5
         const val DOPPLER_START = 6.0
         const val DOPPLER_RAMP = 20.0
