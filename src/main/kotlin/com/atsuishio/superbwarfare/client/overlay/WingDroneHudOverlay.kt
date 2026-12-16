@@ -582,7 +582,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val heat = wingDrone.getEngineHeat()
         val overheat = wingDrone.isOverheated()
         if (!wingDrone.isCrashing()) {
-            val line = Component.translatable("hud.superbwarfare.wing_drone.engine_temp", heat)
+            val line = Component.translatable("hud.superbwarfare.wing_drone.engine_temp", wingDrone.getEngineTemp())
             val color = if (overheat || heat >= 80) 0xFFFF5555.toInt() else if (heat >= 40) 0xFFAA00 else -1
             val tempX = (screenWidth / 2 + LADDER_HALF.toInt() + GAUGE_GAP.toInt())
                 .coerceAtMost(screenWidth - font.width(line) - 8)
@@ -749,7 +749,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         // Повреждение: «ДВИГАТЕЛЬ ПОВРЕЖДЁН» оранжевым, «ПОДБИТ» красным (мигает); строка над предупреждением об энергии
         // Низкая мощность (ниже порога, см. updateLowPower): мигающая красная надпись на той же строке; приоритетнее «подбит»/«повреждён»
         val lowPowerState = wingDrone.getLowPowerState()
-        if (lowPowerState > 0) {
+        if (lowPowerState > 0 && !wingDrone.isElevonDamaged() && !(lowPowerState == 2 && wingDrone.isEngineDamaged())) {
             if (WingDroneWarningClient.blinkOn()) {
                 val label = Component.translatable("hud.superbwarfare.wing_drone.low_power")
                 graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 79, -65536, false)
@@ -757,7 +757,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         } else if (wingDrone.isShotUp() || wingDrone.isEngineDamaged()) {
             val shotUp = wingDrone.isShotUp()
             if (!shotUp || WingDroneWarningClient.blinkOn()) {
-                val label = Component.translatable(if (shotUp) "hud.superbwarfare.wing_drone.shot_up" else "hud.superbwarfare.wing_drone.engine_damaged")
+                val label = Component.translatable(if (wingDrone.isElevonDamaged()) "hud.superbwarfare.wing_drone.elevons_damaged" else if (shotUp) "hud.superbwarfare.wing_drone.shot_up" else "hud.superbwarfare.wing_drone.engine_damaged")
                 graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 79, if (shotUp) -65536 else 0xFF6B00, false)
             }
         }
