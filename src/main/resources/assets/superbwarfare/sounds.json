@@ -15,38 +15,6 @@
       }
     ]
   },
-  "wing_drone_launcher_rotate": {
-    "sounds": [
-      {
-        "name": "superbwarfare:wing_drone_launcher_rotate",
-        "stream": false
-      }
-    ]
-  },
-  "wing_drone_launcher_elevate": {
-    "sounds": [
-      {
-        "name": "superbwarfare:wing_drone_launcher_elevate",
-        "stream": false
-      }
-    ]
-  },
-  "wing_drone_launcher_stop": {
-    "sounds": [
-      {
-        "name": "superbwarfare:wing_drone_launcher_stop",
-        "stream": false
-      }
-    ]
-  },
-  "wing_drone_launcher_place": {
-    "sounds": [
-      {
-        "name": "superbwarfare:wing_drone_launcher_place",
-        "stream": false
-      }
-    ]
-  },
   "wing_drone_refuel": {
     "sounds": [
       {
@@ -59,14 +27,6 @@
     "sounds": [
       {
         "name": "superbwarfare:wing_drone_launcher_release",
-        "stream": false
-      }
-    ]
-  },
-  "wing_drone_launcher_launch": {
-    "sounds": [
-      {
-        "name": "superbwarfare:wing_drone_launcher_launch",
         "stream": false
       }
     ]
