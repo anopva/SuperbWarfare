@@ -669,6 +669,20 @@ object WingDroneCameraClient {
         return origin.add(delta.scale(t))
     }
 
+    /** Новый аппарат начинает с подвесом по центру и свежим сглаживанием: вызывает [WingDroneSessionClient], когда прежний аппарат пропал. */
+    @JvmStatic
+    fun resetSession() {
+        anchorValid = false
+        lastMouseFrameKey = Double.NaN
+        camYaw = 0f
+        camPitch = 0f
+        resetStick()
+        gimbalRenderInitialized = false
+        lastGimbalRenderNanos = 0L
+        railView = null
+        resetCameraSmoothing()
+    }
+
     private fun resetCameraSmoothing() {
         smoothedCameraPosition = null
         lastCameraTarget = null

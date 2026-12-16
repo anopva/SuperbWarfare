@@ -27,6 +27,13 @@ object WingDroneThermalClient {
     /** Выбор оператора: после возврата в монитор тепловизор включается снова. */
     private var wanted = false
 
+    /** Новый аппарат начинает с выключенным тепловизором: вызывает [WingDroneSessionClient], когда прежний аппарат пропал. */
+    @JvmStatic
+    fun reset() {
+        wanted = false
+        turnOff()
+    }
+
     /** Режим дрона включён: читают миксин на ClientEventHandler.hasThermalImagingGoggles и HUD. */
     @JvmStatic
     fun isOn(): Boolean = enabled

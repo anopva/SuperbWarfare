@@ -53,9 +53,9 @@ object WingDroneLauncherClient {
     }
 
     /**
-     * Shift + клавиша инвентаря (по умолчанию E), когда игрок смотрит на пусковую с аппаратом на рельсе: вместо обычного
+     * Shift + клавиша инвентаря (по умолчанию E), когда игрок смотрит на развёрнутую пусковую (аппарат на рельсе не нужен): вместо обычного
      * инвентаря игрока открывается инвентарь пусковой (как у A-10: батареи в нём заряжают аппарат).
-     * Без Shift, без аппарата или при взгляде мимо пусковой ничего не меняется.
+     * Без Shift или при взгляде мимо пусковой ничего не меняется.
      */
     @SubscribeEvent
     fun onInventoryOpening(event: ScreenEvent.Opening) {
@@ -64,7 +64,7 @@ object WingDroneLauncherClient {
         val player = localPlayer ?: return
         if (!player.isShiftKeyDown) return
         val launcher = WingDroneLauncherEntity.fromTrace(OverlayTraceHandler.playerReachEntity) ?: return
-        if (!launcher.isDeployed() || !launcher.hasDrone()) return
+        if (!launcher.isDeployed()) return
 
         sendPacketToServer(OpenWingDroneLauncherInventoryMessage)
         event.isCanceled = true

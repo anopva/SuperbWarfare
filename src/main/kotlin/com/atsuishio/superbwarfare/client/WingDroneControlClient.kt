@@ -61,6 +61,18 @@ object WingDroneControlClient {
     private val savedModes = HashMap<String, Modes>()
     private var modesDrone = ""
 
+    /** Новый аппарат начинает с выключенными выравниванием и автопилотом: вызывает [WingDroneSessionClient], когда прежний аппарат пропал. */
+    @JvmStatic
+    fun reset() {
+        autoLevelEnabled = false
+        autopilotEnabled = false
+        levelKeyWasDown = false
+        autopilotKeyWasDown = false
+        launchPressTicks = 0
+        savedModes.clear()
+        modesDrone = ""
+    }
+
     private fun selectDrone(id: String) {
         if (id == modesDrone) return
         if (modesDrone.isNotEmpty()) savedModes[modesDrone] = Modes(autoLevelEnabled, autopilotEnabled)

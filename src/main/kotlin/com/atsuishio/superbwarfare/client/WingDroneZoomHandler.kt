@@ -35,6 +35,13 @@ object WingDroneZoomHandler {
     private var zoomLerp = MIN_ZOOM
     private var lastFovNanos = 0L
 
+    /** Новый аппарат начинает без зума: вызывает [WingDroneSessionClient], когда прежний аппарат пропал. */
+    @JvmStatic
+    fun reset() {
+        zoom = MIN_ZOOM
+        zoomLerp = MIN_ZOOM
+    }
+
     /** Монитор в руке включён и подключён: и к летящему аппарату, и к лежащему на пусковой. */
     private fun isMonitorActive(): Boolean {
         val player = Minecraft.getInstance().player ?: return false
