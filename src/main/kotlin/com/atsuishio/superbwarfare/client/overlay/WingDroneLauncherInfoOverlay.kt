@@ -52,11 +52,7 @@ object WingDroneLauncherInfoOverlay : CommonOverlay("wing_drone_launcher_info") 
         DRONE.component = Component.translatable("tips.superbwarfare.wing_drone_launcher.drone")
             .append(Component.translatable("tips.superbwarfare.wing_drone_launcher.drone.$state"))
 
-        val engineState = when {
-            launcher.isEngineIgnited() -> "on"
-            launcher.isEngineStarting() -> "starting"
-            else -> "off"
-        }
+        val engineState = if (launcher.isEngineRunning()) "on" else "off"
         ENGINE.component = Component.translatable("tips.superbwarfare.wing_drone_launcher.engine")
             .append(Component.translatable("tips.superbwarfare.wing_drone_launcher.engine.$engineState"))
 

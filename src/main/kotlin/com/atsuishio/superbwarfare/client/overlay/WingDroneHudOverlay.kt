@@ -398,11 +398,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val cyan = 0xFF72D7E8.toInt()
         guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.title"), 12, 12, cyan, false)
         guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.on_rail"), 12, 26, white, false)
-        val engine = when {
-            launcher.isEngineIgnited() -> "hud.superbwarfare.wing_drone.rail_engine_on"
-            launcher.isEngineStarting() -> "hud.superbwarfare.wing_drone.rail_engine_starting"
-            else -> "hud.superbwarfare.wing_drone.rail_engine_off"
-        }
+        val engine = if (launcher.isEngineRunning()) "hud.superbwarfare.wing_drone.rail_engine_on" else "hud.superbwarfare.wing_drone.rail_engine_off"
         guiGraphics.drawString(font, Component.translatable(engine), 12, 38, white, false)
         val railFuel = launcher.getFuelFraction()
         if (railFuel >= 0f) {
@@ -411,15 +407,8 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
                 12, 50, if (railFuel < 0.2f) 0xFFFF5555.toInt() else white, false
             )
         }
-        if (launcher.isEngineIgnited()) {
-            if (launcher.getRailPower() >= com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER) {
-                guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_launch", WingDroneKeyMappings.LAUNCH.translatedKeyMessage.string), 12, 62, cyan, false)
-            }
-        } else if (!launcher.isEngineStarting()) {
-            guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_start", WingDroneKeyMappings.ENGINE_START.translatedKeyMessage.string), 12, 62, cyan, false)
-        }
-        if (launcher.isTankEmpty()) {
-            guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.rail_no_fuel"), 12, 74, 0xFFFF5555.toInt(), false)
+        if (launcher.getRailPower() >= com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER) {
+            guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_launch", WingDroneKeyMappings.LAUNCH.translatedKeyMessage.string), 12, 62, cyan, false)
         }
         // Мощность двигателя: то же место, что и в полёте (место «ПТР» у FPV). Взлёт по пробелу, когда мощность
         // не ниже порога (Ctrl добавляет, Shift убавляет).
@@ -588,14 +577,16 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val graphics = guiGraphics
         val font = mc.font
         // Под подсказками клавиш: отказы, не влияющие на полёт
-        // Температура видна, когда двигатель заметно нагрелся; при перегреве мигает
+        // Температура двигателя: справа от центра, на строке «ВЫРАВНИВАНИЕ» (напротив неё), правее её текста и под шкалой зума.
+        // Видна, когда двигатель заметно нагрелся; сам баннер перегрева рисуется в центре, на строке повреждений (ниже)
         val heat = wingDrone.getEngineHeat()
         val overheat = wingDrone.isOverheated()
-        if ((heat >= 40 || overheat) && !wingDrone.isCrashing() && (!overheat || WingDroneWarningClient.blinkOn())) {
-            val line = if (overheat) Component.translatable("hud.superbwarfare.wing_drone.overheat")
-                else Component.translatable("hud.superbwarfare.wing_drone.engine_temp", heat)
+        if ((heat >= 40 || overheat) && !wingDrone.isCrashing()) {
+            val line = Component.translatable("hud.superbwarfare.wing_drone.engine_temp", heat)
             val color = if (overheat || heat >= 80) 0xFFFF5555.toInt() else 0xFFAA00
-            graphics.drawString(font, line, 12, 76, color, false)
+            val tempX = (screenWidth / 2 + LADDER_HALF.toInt() + GAUGE_GAP.toInt())
+                .coerceAtMost(screenWidth - font.width(line) - 8)
+            graphics.drawString(font, line, tempX, screenHeight / 2 + 33 + 45, color, false)
         }
         if (wingDrone.isAntennaDamaged() && !wingDrone.isCrashing()) {
             graphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.antenna_damaged"), 12, 56, 0xFF6B00, false)
@@ -664,13 +655,6 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
                 font, Component.translatable("hud.superbwarfare.wing_drone.engine_stalled"),
                 screenWidth / 2 + 12, screenHeight / 2 - 37, warning, false
             )
-            // Подсказка, пока двигатель стоит и его можно завести (есть топливо, связь, аппарат не подбит)
-            if (wingDrone.getEngineState() == WingDroneEntity.ENGINE_STALLED && !wingDrone.isTankEmpty() && !wingDrone.isCrashing()) {
-                graphics.drawString(
-                    font, Component.translatable("hud.superbwarfare.wing_drone.press_start", WingDroneKeyMappings.ENGINE_START.translatedKeyMessage.string),
-                    screenWidth / 2 + 12, screenHeight / 2 - 27, 0xFF72D7E8.toInt(), false
-                )
-            }
         }
         // ОТ СТАРТА убрана: расстояние до оператора (ДИСТ) показывает то же самое и одновременно служит для потери сигнала
         val rangeText = Component.translatable(
@@ -703,19 +687,6 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             graphics.drawString(
                 font, Component.translatable("hud.superbwarfare.wing_drone.thermal", WingDroneKeyMappings.THERMAL.translatedKeyMessage.string),
                 x, y + 27, white, false
-            )
-        }
-
-        // Скорость срыва при текущей перегрузке и сама перегрузка (только модель aero_lift, не при падении)
-        val stallSpeed = wingDrone.getStallSpeed()
-        if (stallSpeed > 0.0 && !wingDrone.isCrashing()) {
-            val stallColor = if (wingDrone.getStallPercent() > 0 || WingDroneWarningClient.stallNear) warning else white
-            graphics.drawString(
-                font,
-                Component.translatable(
-                    "hud.superbwarfare.wing_drone.stall_speed", format1D(stallSpeed), format1D(wingDrone.getLoadFactor())
-                ),
-                x, y + 36, stallColor, false
             )
         }
 
@@ -790,30 +761,35 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
                 graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 79, if (shotUp) -65536 else 0xFF6B00, false)
             }
         }
-        // Повреждённое крыло: надпись со стороной оранжевым, постоянно (аппарат ещё управляем); над строкой повреждения двигателя и срыва
-        if (wingDrone.areControlsDamaged() && !wingDrone.isShotUp() && !wingDrone.isCrashing()) {
-            val wing = when {
-                wingDrone.isLeftWingDamaged() && wingDrone.isRightWingDamaged() -> "both_wings_damaged"
-                wingDrone.isLeftWingDamaged() -> "left_wing_damaged"
-                else -> "right_wing_damaged"
+        // Строка повреждений по центру: повреждённое крыло (оранжевым, постоянно) и «ПЕРЕГРЕВ ДВИГАТЕЛЯ» (красным, мигает).
+        // Если горят обе надписи, они стоят рядом на одной строке (пара по центру) и не накладываются. Раскладка зависит только
+        // от состояния, а не от мигания, поэтому крыло не прыгает, когда перегрев гаснет на такте мигания.
+        val wingShown = wingDrone.areControlsDamaged() && !wingDrone.isShotUp() && !wingDrone.isCrashing()
+        val overheatShown = overheat && !wingDrone.isCrashing()
+        if (wingShown || overheatShown) {
+            // На 5 px ниже прежнего, чтобы не касаться подписи курса компаса
+            val controlsY = centerY - 94
+            val wingLabel = if (wingShown) {
+                val wing = when {
+                    wingDrone.isLeftWingDamaged() && wingDrone.isRightWingDamaged() -> "both_wings_damaged"
+                    wingDrone.isLeftWingDamaged() -> "left_wing_damaged"
+                    else -> "right_wing_damaged"
+                }
+                Component.translatable("hud.superbwarfare.wing_drone.$wing")
+            } else null
+            val overheatLabel = if (overheatShown) Component.translatable("hud.superbwarfare.wing_drone.overheat") else null
+            val gap = 12
+            val wingW = wingLabel?.let { font.width(it) } ?: 0
+            val overheatW = overheatLabel?.let { font.width(it) } ?: 0
+            val totalW = wingW + overheatW + if (wingLabel != null && overheatLabel != null) gap else 0
+            var cursor = centerX - totalW / 2
+            if (wingLabel != null) {
+                graphics.drawString(font, wingLabel, cursor, controlsY, 0xFF6B00, false)
+                cursor += wingW + gap
             }
-            val label = Component.translatable("hud.superbwarfare.wing_drone.$wing")
-            // На 5 px ниже прежнего, чтобы не касаться подписи курса компаса. Пока на строке между ней и «ДВИГАТЕЛЬ ПОВРЕЖДЁН»
-            // горит «СРЫВ»/«УГРОЗА СРЫВА» (не мигая, чтобы надпись не прыгала), остаётся прежняя высота: иначе строки наложились бы
-            val stallRowBusy = (wingDrone.getStallPercent() > 0 && !wingDrone.isCrashing()) || WingDroneWarningClient.stallNear
-            val controlsY = centerY - if (stallRowBusy) 99 else 94
-            graphics.drawString(font, label, centerX - font.width(label) / 2, controlsY, 0xFF6B00, false)
-        }
-        // Срыв потока: «СРЫВ» мигает, оранжевый в начале срыва, красный при глубоком (от 50%); строка над предупреждением о повреждении
-        val stallPercent = wingDrone.getStallPercent()
-        if (stallPercent > 0 && !wingDrone.isCrashing() && WingDroneWarningClient.blinkOn()) {
-            val label = Component.translatable("hud.superbwarfare.wing_drone.stall")
-            graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 89, if (stallPercent >= 50) -65536 else 0xFF6B00, false)
-        }
-        // До срыва: «УГРОЗА СРЫВА» на той же строке, что и «СРЫВ»
-        if (WingDroneWarningClient.stallNear && WingDroneWarningClient.blinkOn()) {
-            val label = Component.translatable("hud.superbwarfare.wing_drone.stall_near")
-            graphics.drawString(font, label, centerX - font.width(label) / 2, centerY - 89, 0xFFAA00, false)
+            if (overheatLabel != null && WingDroneWarningClient.blinkOn()) {
+                graphics.drawString(font, overheatLabel, cursor, controlsY, 0xFFFF5555.toInt(), false)
+            }
         }
         // Предупреждения по энергии с теми же порогами и цветами, что в HUD A-10 (LOW POWER ниже 20%, NO POWER! ниже 2%)
         if (wingDrone.hasEnergyStorage()) {
