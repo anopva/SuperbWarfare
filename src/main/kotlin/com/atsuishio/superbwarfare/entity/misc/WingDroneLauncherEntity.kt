@@ -105,12 +105,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      */
     private var lastHitDroneBlast = false
 
-    // Клиент: запущен ли цикл звука двигателя (после зажигания) и звук запуска
+    // Клиент: запущен ли цикл звука двигателя
     @JvmField
     var engineSoundPlaying = false
-
-    @JvmField
-    var startSoundPlaying = false
 
     init {
         // Коробка сущности нарочно маленькая (0.8 x 1.4, по ней идёт коллизия), а модель с рельсой и аппаратом занимает около 3 блоков
@@ -188,7 +185,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.define(HAS_DRONE, false)
         this.entityData.define(DRONE_TICKS, 0)
         this.entityData.define(ENGINE_TICKS, 0)
-        this.entityData.define(ENGINE_IGNITED, false)
         this.entityData.define(RAIL_POWER, 0)
         this.entityData.define(CONTROLLER, NO_CONTROLLER)
         this.entityData.define(DRONE_ENERGY, 0)
@@ -233,7 +229,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             // Двигатель после загрузки продолжает работать на полных оборотах, без повторной раскрутки
             if (compound.getBoolean("EngineRunning")) {
                 this.entityData.set(ENGINE_TICKS, ENGINE_SPINUP_TICKS + 1)
-                this.entityData.set(ENGINE_IGNITED, true)
                 // Мощность восстанавливается, иначе после перезагрузки чанка двигатель работал бы на 0%
                 setRailPower(if (compound.contains("RailPower")) compound.getDouble("RailPower") else RAIL_POWER_START.toDouble())
             }
@@ -248,8 +243,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         compound.putFloat("AimYaw", this.entityData.get(AIM_YAW))
         compound.putFloat("AimPitch", this.entityData.get(AIM_PITCH))
         compound.putBoolean("HasDrone", this.entityData.get(HAS_DRONE))
-        // Прокрутка при запуске без зажигания не сохраняется: после загрузки двигатель считается выключенным
-        compound.putBoolean("EngineRunning", isEngineIgnited())
+        compound.putBoolean("EngineRunning", isEngineRunning())
         compound.putDouble("RailPower", railPowerExact)
         compound.putString("Controller", this.entityData.get(CONTROLLER))
         compound.putInt("DroneEnergy", this.entityData.get(DRONE_ENERGY))
@@ -286,29 +280,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     private var railThrottleInput: Int = 0
     private var railInputTime = 0L
 
-    /**
-     * Сервер: тик, когда пришло последнее НОВОЕ нажатие пробела (бит 64). Фронт нажатия ловится прямо в обработчике пакета
-     * (acceptRailInput), поэтому он не теряется, даже если пакеты нажатия и отпускания приходят в одном серверном тике.
-     * Команда ждёт выполнения [LAUNCH_LATCH_TICKS] тиков. Это клавиша взлёта; запуск двигателя - отдельная клавиша.
-     */
-    private var spacePressTick = Long.MIN_VALUE / 2
-    private var spaceWasDown = false
+    /** Сервер: не пытаться взлететь повторно до этого игрового тика (после отказа «путь закрыт» сообщение не должно повторяться при зажатом Ctrl). */
+    private var launchRetryTick = 0L
 
-    /** То же для клавиши запуска двигателя (бит 512). */
-    private var startPressTick = Long.MIN_VALUE / 2
-    private var startWasDown = false
-
-    /** Сервер: сколько тиков подряд оператор держит Shift при мощности 0% (по [SHUTDOWN_HOLD_TICKS] двигатель глохнет). */
-    private var shutdownHoldTicks = 0
-
-    /** Сервер: сколько тиков двигатель работает без оператора в мониторе (по [NO_OPERATOR_SHUTDOWN_TICKS] он глушится сам). */
-    private var noOperatorTicks = 0
-
-    /** Сервер: сколько тиков двигатель работает на пустом баке (кашляет), по [NO_FUEL_STALL_TICKS] глохнет. */
-    private var noFuelTicks = 0
-
-    /** Сервер: накопленный дробный расход топлива, списывается целыми единицами раз в [FUEL_BURN_PERIOD] тиков. */
-    private var fuelBurnAccum = 0.0
+    /** Сервер: двигатель заглох из-за пустого бака; пока не вернули рычаг на 0 или не зарядили бак, заново не заводится. */
+    private var engineDiedNoEnergy = false
     private var noEnergyHintTick = 0L
 
     /** Пустой бак аппарата на рельсе (клиент и сервер): топливо включено, а энергии нет. */
@@ -322,7 +298,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     private fun setRailPower(value: Double) {
-        railPowerExact = value.coerceIn(0.0, 100.0)
+        railPowerExact = value.coerceIn(0.0, if (isTankEmpty()) NO_ENERGY_POWER_CAP else 100.0)
         val shown = railPowerExact.toInt()
         if (shown != this.entityData.get(RAIL_POWER)) this.entityData.set(RAIL_POWER, shown)
     }
@@ -333,14 +309,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      */
     fun acceptRailInput(player: Player, keys: Short) {
         if (!canBeControlledBy(player)) return
-        railThrottleInput = keys.toInt() and (16 or 32)
+        railThrottleInput = keys.toInt() and (16 or 32 or 64)
         railInputTime = this.level().gameTime
-        val spaceDown = (keys.toInt() and 64) != 0
-        if (spaceDown && !spaceWasDown) spacePressTick = railInputTime
-        spaceWasDown = spaceDown
-        val startDown = (keys.toInt() and 512) != 0
-        if (startDown && !startWasDown) startPressTick = railInputTime
-        startWasDown = startDown
     }
 
     /** Прогресс посадки аппарата на направляющую: 0 сразу после установки, 1 когда он лёг на место. */
@@ -378,14 +348,8 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (hasDrone() && clientSettleTicks < DRONE_SETTLE_TICKS) clientSettleTicks++
     }
 
-    /** Крутится ли двигатель аппарата: прокрутка при запуске или уже работающий. Для «схватился ли» см. [isEngineIgnited]. */
+    /** Работает ли двигатель аппарата. */
     fun isEngineRunning(): Boolean = this.entityData.get(ENGINE_TICKS) > 0
-
-    /** Двигатель схватился и работает сам (после прокрутки при запуске и проверки топлива). */
-    fun isEngineIgnited(): Boolean = this.entityData.get(ENGINE_IGNITED)
-
-    /** Идёт прокрутка при запуске: ещё не зажигание. */
-    fun isEngineStarting(): Boolean = isEngineRunning() && !isEngineIgnited()
 
     /** Сколько тиков работает двигатель (0, если выключен). Первые [ENGINE_SPINUP_TICKS] идёт раскрутка винта. */
     fun getEngineTicks(): Int = this.entityData.get(ENGINE_TICKS)
@@ -408,45 +372,33 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     fun getPropellerSpeedFraction(partialTick: Float): Float =
         (Mth.lerp(partialTick, propSpeedO, propSpeed) / PROPELLER_MAX_SPEED.toFloat()).coerceIn(0f, 1f)
 
-    /** Клиент: сглаженная доля оборотов (0..1) для винта, звука и тряски; обновляется раз в тик в [tickPropeller]. */
-    private var spinSmooth = 0f
-    private var spinSmoothO = 0f
-
     /** Клиент, раз в тик: интегрирует скорость винта (раскрутка x множитель мощности). */
     private fun tickPropeller() {
         propAngleO = propAngle
         propSpeedO = propSpeed
-        spinSmoothO = spinSmooth
-        val ticks = this.entityData.get(ENGINE_TICKS)
-        if (ticks <= 0) {
+        if (this.entityData.get(ENGINE_TICKS) <= 0) {
             // Двигатель выключен: винт выбегает по инерции и останавливается на том угле, где остановился
             // (раньше угол мгновенно сбрасывался в 0, и лопасти перескакивали)
-            spinSmooth = 0f
-            spinSmoothO = 0f
             propSpeed *= PROPELLER_COAST_DECAY
             if (propSpeed < PROPELLER_COAST_MIN_SPEED) propSpeed = 0f
             propPowerFactor = propellerSpeedFactor(RAIL_POWER_START)
         } else {
-            // Целевые обороты: кривая раскрутки; пока двигатель не схватился, запуск крутит винт не быстрее CRANK_SPIN_MAX.
-            // После зажигания обороты плавно подтягиваются к кривой, а не прыгают
-            val u = (ticks.toFloat() / ENGINE_SPINUP_TICKS).coerceIn(0f, 1f)
-            val curve = u * u * u * (u * (u * 6f - 15f) + 10f)
-            val targetSpin = if (isEngineIgnited()) curve else minOf(curve, CRANK_SPIN_MAX)
-            spinSmooth += (targetSpin - spinSmooth) * SPIN_SMOOTHING
             // Обороты винта прямо пропорциональны мощности (чем меньше, тем медленнее); во время раскрутки растут по кривой раскрутки
             var target = propellerSpeedFactor(getRailPower().coerceAtLeast(RAIL_POWER_START))
-            // Работающий двигатель без топлива кашляет: винт подёргивается, пока двигатель не заглохнет
-            if (isEngineIgnited() && isTankEmpty()) target *= NO_FUEL_PROP_FACTOR * (0.7f + 0.3f * Mth.sin(propAngle * 0.05f))
+            // Без энергии винт еле вертится и подёргивается, пока двигатель не заглохнет
+            if (isTankEmpty()) target *= NO_ENERGY_PROP_FACTOR * (0.7f + 0.3f * Mth.sin(propAngle * 0.05f))
             propPowerFactor += (target - propPowerFactor) * PROPELLER_POWER_SMOOTHING
-            propSpeed = (PROPELLER_MAX_SPEED * spinSmooth * propPowerFactor).toFloat()
+            propSpeed = (PROPELLER_MAX_SPEED * getEngineSpin(0f) * propPowerFactor).toFloat()
         }
         propAngle = (propAngle + propSpeed) % 360f
     }
 
-    /** Доля оборотов винта от 0 до 1: по ней звук нарастает вместе с винтом, а тряска усиливается. */
+    /** Доля оборотов винта от 0 до 1 (та же кривая smootherstep, что и у угла): по ней звук нарастает вместе с винтом. */
     fun getEngineSpin(partialTick: Float): Float {
-        if (this.entityData.get(ENGINE_TICKS) <= 0) return 0f
-        return Mth.lerp(partialTick, spinSmoothO, spinSmooth)
+        val ticks = this.entityData.get(ENGINE_TICKS)
+        if (ticks <= 0) return 0f
+        val u = ((ticks + partialTick) / ENGINE_SPINUP_TICKS).coerceIn(0f, 1f)
+        return u * u * u * (u * (u * 6f - 15f) + 10f)
     }
 
     /** UUID игрока, к чьему монитору подключена установка, или "none". */
@@ -1074,7 +1026,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Дым прямо в момент отрисовки, в той точке, где в этом кадре нарисован срез трубы. Раз в тик. */
     fun emitExhaustFromRender(partialTick: Float) {
         if (emittedExhaustTick == tickCount) return
-        if (!hasDrone() || !isEngineIgnited() || getDroneSettle(1f) < 1f) return
+        if (!hasDrone() || !isEngineRunning() || getDroneSettle(1f) < 1f) return
         val offset = renderedExhaustOffset ?: return
         val back = renderedExhaustBack ?: return
         emittedExhaustTick = tickCount
@@ -1088,7 +1040,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     private fun tickExhaust() {
-        if (!hasDrone() || !isEngineIgnited() || getDroneSettle(1f) < 1f) return
+        if (!hasDrone() || !isEngineRunning() || getDroneSettle(1f) < 1f) return
         // Если установка рисуется, дым создаёт рендерер в точке трубы текущего кадра
         if (tickCount - emittedExhaustTick <= 2) return
         val muzzle: Vec3
@@ -1203,153 +1155,101 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     }
 
     /**
-     * Двигатель аппарата на направляющей (сервер, раз в тик). Состояния: выключен -> запуск -> работает (холостой ход и мощность).
-     *
-     * - Клавиша запуска при выключенном двигателе включает запуск: винт медленно крутится [IGNITION_TICKS] тиков, рычаг мощности не действует.
-     * - В момент зажигания проверяется топливо. Есть: двигатель схватывается и выходит на холостые (мощность 0%, он не глохнет).
-     *   Нет: запуск прерывается, двигатель не схватился (сообщение «Нет топлива»).
-     * - Ctrl добавляет мощность, Shift убавляет. Удержание Shift при мощности 0% в течение [SHUTDOWN_HOLD_TICKS] глушит двигатель.
-     * - Пробел при работающем двигателе и мощности не ниже [TAKEOFF_POWER] отпускает аппарат (каждый взлёт - новое нажатие).
-     * - Двигатель сжигает топливо: на холостых мало, на полной мощности больше всего. Бак опустел - двигатель кашляет и глохнет.
-     * - Оператор вышел из монитора: мощность падает до холостых, а через [NO_OPERATOR_SHUTDOWN_TICKS] (30 с) двигатель глушится.
+     * Мощность аппарата на направляющей. По умолчанию 0%: ключа запуска нет. Пока оператор в мониторе, Ctrl добавляет мощность,
+     * Shift убавляет. Как только мощность стала больше нуля, двигатель заводится сам (3 с раскрутки винта), на 0% он глохнет.
+     * Достигнув [TAKEOFF_POWER] (после раскрутки), аппарат начинает разбег по направляющей и взлетает с этой мощностью:
+     * чем она ниже, тем он медленнее. Выход из монитора мощность не меняет. Без монитора аппарат взлететь не может.
      */
     private fun tickRailPower() {
         val level = this.level()
         if (!hasDrone()) {
             railThrottleInput = 0
-            spaceWasDown = false
-            startWasDown = false
             setRailPower(0.0)
             return
         }
         val controller = EntityFindUtil.findPlayer(level, getController())
         val active = controller != null && canBeControlledBy(controller)
-        if (!active || level.gameTime - railInputTime > 5L) {
-            // Нет оператора или пакеты перестали приходить: клавиши считаются отпущенными
+        if (!active) {
+            // Оператор не в мониторе: ввод не принимается, мощность сама плавно падает до нуля (винт замедляется, звук затихает),
+            // на нуле двигатель глохнет
             railThrottleInput = 0
-            spaceWasDown = false
-            startWasDown = false
+            if (railPowerExact > 0.0) {
+                setRailPower(railPowerExact - RAIL_POWER_IDLE_DECAY)
+                if (railPowerExact <= 0.0 && isEngineRunning()) stopEngine(true)
+            }
+            // Без энергии двигатель глохнет и без оператора
+            if (isTankEmpty() && isEngineRunning() && getEngineTicks() >= NO_ENERGY_STALL_TICKS) {
+                engineDiedNoEnergy = true
+                stopEngine(true)
+            }
+            return
         }
-        val up = active && (railThrottleInput and 16) != 0
-        val down = active && (railThrottleInput and 32) != 0
+        if (level.gameTime - railInputTime > 5L) railThrottleInput = 0
+        val up = (railThrottleInput and 16) != 0
+        val down = (railThrottleInput and 32) != 0
 
-        // 1. Зажигание: по окончании прокрутки при запуске проверяем топливо (независимо от того, в мониторе ли оператор)
-        if (isEngineStarting() && getEngineTicks() >= IGNITION_TICKS) {
-            if (hasFuel()) {
-                this.entityData.set(ENGINE_IGNITED, true)
-                noFuelTicks = 0
-            } else {
-                // Топлива нет: двигатель не схватился, запуск прерывается, винт выбегает по инерции
-                stopEngine(false)
-                level.playSound(
-                    null, this.x, this.y, this.z,
-                    ModSounds.WING_DRONE_ENGINE_STOP.get(), SoundSource.NEUTRAL, 1.2f, 1.4f
-                )
-                controller?.displayClientMessage(
+        // Двигатель заглох без топлива: рычаг не держится, мощность сама сходит к нулю, даже если оператор в мониторе и жмёт Ctrl.
+        // Заводить двигатель с пустым баком можно (он покашляет и заглохнет), выше NO_ENERGY_POWER_CAP мощность не поднимается.
+        if (engineDiedNoEnergy) {
+            if (up && level.gameTime >= noEnergyHintTick) {
+                noEnergyHintTick = level.gameTime + 60L
+                controller!!.displayClientMessage(
                     Component.translatable("tips.superbwarfare.wing_drone_launcher.no_energy").withStyle(ChatFormatting.RED), true
                 )
             }
+            if (railPowerExact > 0.0) setRailPower(railPowerExact - RAIL_POWER_IDLE_DECAY)
+        } else if (up != down) {
+            setRailPower(railPowerExact + if (up) RAIL_POWER_STEP else -RAIL_POWER_STEP)
         }
 
-        // 2. Мощность и остановка двигателя
-        if (isEngineIgnited()) {
-            if (active) {
-                noOperatorTicks = 0
-                if (up != down) setRailPower(railPowerExact + if (up) RAIL_POWER_STEP else -RAIL_POWER_STEP)
-                // Удержание Shift на нуле: двигатель глохнет
-                if (down && railPowerExact <= 0.0) {
-                    if (++shutdownHoldTicks >= SHUTDOWN_HOLD_TICKS) {
-                        stopEngine(true)
-                        return
-                    }
-                } else {
-                    shutdownHoldTicks = 0
-                }
-            } else {
-                // Оператора нет: мощность плавно падает до холостых, через 30 с двигатель глушится сам
-                shutdownHoldTicks = 0
-                if (railPowerExact > 0.0) setRailPower(railPowerExact - RAIL_POWER_IDLE_DECAY)
-                if (++noOperatorTicks >= NO_OPERATOR_SHUTDOWN_TICKS) {
-                    stopEngine(true)
-                    return
-                }
+        // Пустой бак (нет батареи или она села): мощность не выше 5%, двигатель покашляет и глохнет
+        val noEnergy = isTankEmpty()
+        if (noEnergy) {
+            if (railPowerExact > NO_ENERGY_POWER_CAP) setRailPower(NO_ENERGY_POWER_CAP)
+            if (up && railPowerExact >= NO_ENERGY_POWER_CAP && level.gameTime >= noEnergyHintTick) {
+                noEnergyHintTick = level.gameTime + 60L
+                controller!!.displayClientMessage(
+                    Component.translatable("tips.superbwarfare.wing_drone_launcher.no_energy").withStyle(ChatFormatting.RED), true
+                )
             }
-            if (!tickFuelBurn(controller, active)) return
         } else {
-            // Выключен или идёт запуск: мощности нет
-            shutdownHoldTicks = 0
-            noOperatorTicks = 0
-            if (railPowerExact > 0.0) setRailPower(0.0)
+            engineDiedNoEnergy = false
         }
+        if (railPowerExact <= 0.0 && !up) engineDiedNoEnergy = false
 
-        // 3. Клавиша запуска заводит выключенный двигатель, клавиша взлёта отпускает аппарат с работающим
-        if (active && level.gameTime - startPressTick <= LAUNCH_LATCH_TICKS) {
-            startPressTick = Long.MIN_VALUE / 2
-            if (!isEngineRunning() && getDroneSettle(1f) >= 1f) startEngine()
-        }
-        if (active && level.gameTime - spacePressTick <= LAUNCH_LATCH_TICKS) {
-            spacePressTick = Long.MIN_VALUE / 2
-            if (isEngineIgnited()) launchWingDrone(controller!!)
-        }
-    }
-
-    /** Есть ли чем питать двигатель: топливо отключено в json (ёмкость 0) или в баке есть энергия. */
-    private fun hasFuel(): Boolean =
-        this.entityData.get(DRONE_CAPACITY) <= 0 || this.entityData.get(DRONE_ENERGY) > 0
-
-    /**
-     * Расход топлива работающим двигателем на рельсе: [FUEL_IDLE_FRACTION] полной мощности на холостых, пропорционально мощности выше.
-     * Бак пуст: двигатель кашляет [NO_FUEL_STALL_TICKS] тиков (винт подёргивается, мощность падает) и глохнет.
-     * Возвращает false, если двигатель заглох (вызывающий код дальше не работает с этим тиком).
-     */
-    private fun tickFuelBurn(controller: Player?, active: Boolean): Boolean {
-        val capacity = this.entityData.get(DRONE_CAPACITY)
-        if (capacity <= 0) return true
-        val energy = this.entityData.get(DRONE_ENERGY)
-        if (energy > 0) {
-            noFuelTicks = 0
-            fuelBurnAccum += WingDroneConfig.ENERGY_COST_RATE.get().toDouble() * RAIL_FUEL_FACTOR *
-                maxOf(railPowerExact / 100.0, FUEL_IDLE_FRACTION)
-            if (this.tickCount % FUEL_BURN_PERIOD == 0) {
-                val cost = fuelBurnAccum.toInt()
-                fuelBurnAccum -= cost
-                if (cost > 0) this.entityData.set(DRONE_ENERGY, (energy - cost).coerceAtLeast(0))
-            }
-            return true
-        }
-        // Бак пуст: мощность падает, двигатель кашляет и глохнет
-        if (railPowerExact > 0.0) setRailPower(railPowerExact - RAIL_POWER_IDLE_DECAY)
-        if (++noFuelTicks >= NO_FUEL_STALL_TICKS) {
+        // Двигатель заводится сам, когда есть мощность, и глохнет на нуле
+        if (railPowerExact > 0.0 && !isEngineRunning() && !engineDiedNoEnergy) startEngine()
+        else if (railPowerExact <= 0.0 && isEngineRunning()) stopEngine(true)
+        else if (noEnergy && isEngineRunning() && getEngineTicks() >= NO_ENERGY_STALL_TICKS) {
+            // Без энергии двигатель не держится: звук остановки, винт выбегает по инерции. Завести снова можно, только вернув рычаг на 0
+            engineDiedNoEnergy = true
             stopEngine(true)
-            if (active && this.level().gameTime >= noEnergyHintTick) {
-                noEnergyHintTick = this.level().gameTime + 60L
-                controller?.displayClientMessage(
-                    Component.translatable("tips.superbwarfare.wing_drone_launcher.no_energy").withStyle(ChatFormatting.RED), true
-                )
-            }
-            return false
         }
-        return true
+
+        if (railPowerExact >= TAKEOFF_POWER && getEngineTicks() >= ENGINE_SPINUP_TICKS && getDroneSettle(1f) >= 1f &&
+            level.gameTime >= launchRetryTick && (railThrottleInput and 64) != 0
+        ) {
+            launchWingDrone(controller!!)
+            // Если взлёт не состоялся (путь закрыт, нет энергии), следующая попытка не раньше чем через 2 с
+            if (hasDrone()) {
+                launchRetryTick = level.gameTime + 40L
+            }
+        }
     }
 
     private fun startEngine() {
-        // Запуск: винт медленно крутится, звук запуска играет клиент (WingDroneLauncherClient), привязанный к пусковой.
-        // Цикл звука двигателя, дым и рычаг мощности включаются только после зажигания (см. tickRailPower).
-        this.entityData.set(ENGINE_IGNITED, false)
+        // Звук запуска играет клиент (WingDroneLauncherClient): он привязан к пусковой, нарастает вместе с винтом
+        // и не зависит от того, дошёл ли до игрока серверный звуковой пакет.
         this.entityData.set(ENGINE_TICKS, 1)
-        shutdownHoldTicks = 0
-        noOperatorTicks = 0
-        noFuelTicks = 0
-        fuelBurnAccum = 0.0
     }
 
 
     /**
      * Отделяет аппарат от направляющей и создаёт отдельную летающую сущность.
-     * Вызывается по новому нажатию пробела при работающем двигателе (см. tickRailPower); мощность должна быть не ниже [TAKEOFF_POWER].
+     * Вызывается по пробелу, когда мощность не ниже [TAKEOFF_POWER] (см. tickRailPower).
      */
     private fun launchWingDrone(player: Player) {
-        if (!hasDrone() || !isEngineIgnited()) return
+        if (!hasDrone() || !isEngineRunning()) return
         if (getEngineTicks() < ENGINE_SPINUP_TICKS) {
             player.displayClientMessage(
                 Component.translatable("tips.superbwarfare.wing_drone_launcher.engine_spooling")
@@ -1468,11 +1368,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     private fun stopEngine(playSound: Boolean) {
         this.entityData.set(ENGINE_TICKS, 0)
-        this.entityData.set(ENGINE_IGNITED, false)
-        setRailPower(0.0)
-        shutdownHoldTicks = 0
-        noOperatorTicks = 0
-        noFuelTicks = 0
         if (playSound) {
             this.level().playSound(
                 null, this.x, this.y, this.z,
@@ -1999,8 +1894,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         /** Сколько блоков после конца рельсы путь должен быть свободен для взлёта. */
         /** Коридор запуска (3 в ширину = хитбокс аппарата 3,0, 4 в длину = модель 2,6 + рельса 1 + запас): длина (блоков), блоков свободно с каждой стороны от центральной линии и половина ширины ячейки проверки (чуть больше 0,5: ячейки перекрываются на диагонали). */
-        /** Сколько тиков команда запуска ждёт выполнения условий (раскрутка, мощность). */
-        private const val LAUNCH_LATCH_TICKS = 10L
         private const val LAUNCH_LENGTH_BLOCKS = 3
         private const val LAUNCH_SIDE_BLOCKS = 0
         private const val LAUNCH_CELL_HALF = 0.55
@@ -2080,11 +1973,6 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val ENGINE_TICKS: EntityDataAccessor<Int> =
             SynchedEntityData.defineId(WingDroneLauncherEntity::class.java, EntityDataSerializers.INT)
 
-        /** Двигатель схватился (зажигание прошло): до этого идёт только прокрутка при запуске, без дыма и без цикла звука двигателя. */
-        @JvmField
-        val ENGINE_IGNITED: EntityDataAccessor<Boolean> =
-            SynchedEntityData.defineId(WingDroneLauncherEntity::class.java, EntityDataSerializers.BOOLEAN)
-
         const val NO_CONTROLLER = "none"
 
         /** Число ячеек инвентаря пусковой (один ряд, как маленький сундук). */
@@ -2121,29 +2009,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         fun propellerSpeedFactor(powerPercent: Int): Float =
             PROPELLER_MIN_FACTOR + (1f - PROPELLER_MIN_FACTOR) * powerPercent.coerceIn(0, 100) / 100f
 
-        /** Прокрутка при запуске до зажигания (1,5 с): на этом тике проверяется топливо. */
-        private const val IGNITION_TICKS = 30
-
-        /** Предел оборотов винта при прокрутке запуском (доля от полных), пока двигатель не схватился. */
-        private const val CRANK_SPIN_MAX = 0.3f
-
-        /** Как быстро (доля разницы за тик) обороты подтягиваются к кривой раскрутки. */
-        private const val SPIN_SMOOTHING = 0.2f
-
-        /** Удержание Shift при мощности 0%, чтобы заглушить двигатель: 1,25 с. */
-        private const val SHUTDOWN_HOLD_TICKS = 25
-
-        /** Через сколько тиков двигатель без оператора в мониторе глушится сам: 30 с. */
-        private const val NO_OPERATOR_SHUTDOWN_TICKS = 600
-
-        /** Сколько тиков двигатель кашляет на пустом баке, прежде чем заглохнуть (2,5 с); множитель скорости винта при кашле. */
-        private const val NO_FUEL_STALL_TICKS = 50
-        private const val NO_FUEL_PROP_FACTOR = 0.6f
-
-        /** Расход топлива на рельсе: доля расхода полной мощности на холостых, множитель как в полёте (EASY_FUEL_FACTOR), период списания в тиках. */
-        private const val FUEL_IDLE_FRACTION = 0.1
-        private const val RAIL_FUEL_FACTOR = 1.5
-        private const val FUEL_BURN_PERIOD = 5
+        /** Без энергии: потолок мощности на рельсе (%), через сколько тиков работы двигатель глохнет, множитель скорости винта. */
+        private const val NO_ENERGY_POWER_CAP = 5.0
+        private const val NO_ENERGY_STALL_TICKS = 50
+        private const val NO_ENERGY_PROP_FACTOR = 0.6f
 
         /** Мощность по умолчанию на направляющей. */
         const val RAIL_POWER_START = 0
