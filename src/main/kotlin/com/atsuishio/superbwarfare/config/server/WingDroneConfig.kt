@@ -216,6 +216,13 @@ object WingDroneConfig {
     }
 
     @JvmField
+    val AILERON_DAMAGE_LIMIT = buildServerConfig {
+        comment("Damage the ailerons (trailing edge of the wings) must take to break: the drone loses control and falls. 0 = never")
+        comment("Сколько урона должны получить элероны, чтобы отказать: аппарат теряет управление и падает. 0 = никогда")
+        defineInRange("aileron_node_damage", 1.0, 0.0, 10000.0)
+    }
+
+    @JvmField
     val ANTENNA_DAMAGE_LIMIT = buildServerConfig {
         comment("Damage the antenna (middle of the fuselage) must take to be damaged: shorter control range and static on the picture. 0 = never")
         comment("Сколько урона должна получить антенна (середина фюзеляжа), чтобы повредиться: меньше радиус связи и помехи на картинке. 0 = никогда")
@@ -297,6 +304,13 @@ object WingDroneConfig {
         comment("Throttle limit while the engine is overheated (never above overheat_power_percent)")
         comment("Предел мощности при перегреве (не выше overheat_power_percent)")
         defineInRange("overheated_power_percent", 60, 15, 100)
+    }
+
+    @JvmField
+    val HIT_LAG_EXTRA_TICKS = buildServerConfig {
+        comment("Lag compensation for bullets hitting the drone: besides the shooter's ping, the hitbox is moved back by this many ticks (1 tick = 0.05 s), which is the delay of the drone picture on the shooter's screen (entity interpolation). If shots go behind the drone, increase it; if they go ahead of it, decrease it. 0 = only the ping")
+        comment("Компенсация задержки для пуль, попадающих по аппарату: кроме пинга стрелка хитбокс отодвигается назад на столько тиков (1 тик = 0,05 с) - это запаздывание картинки аппарата на экране стрелка (интерполяция сущности). Если выстрелы уходят позади аппарата, увеличьте; если впереди - уменьшите. 0 = только пинг")
+        defineInRange("hit_lag_extra_ticks", 3.0, 0.0, 10.0)
     }
 
     @JvmField
