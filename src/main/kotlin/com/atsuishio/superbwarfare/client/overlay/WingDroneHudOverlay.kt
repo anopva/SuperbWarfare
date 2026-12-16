@@ -48,6 +48,15 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
 
     /** Одинаковый видимый зазор между краем лестницы и шкалой мощности (слева) / зума (справа). */
     private const val GAUGE_GAP = 12f
+    /** На сколько пикселей опущен нижний левый блок текста (и температура двигателя, чтобы остаться на одной строке с ВЫРАВНИВАНИЕМ) */
+    private const val HUD_TEXT_SHIFT_Y = 8
+    /** Индикатор связи: высота полосок и нижняя граница блока (y), под ним начинаются подсказки клавиш. */
+    private const val SIGNAL_BARS_HEIGHT = 9
+    private const val SIGNAL_BARS_BLOCK_BOTTOM = 12 + SIGNAL_BARS_HEIGHT
+    /** На сколько пикселей индикатор сдвинул вниз левый верхний текст (подсказки и предупреждения о повреждениях). */
+    private const val SIGNAL_BARS_SHIFT = SIGNAL_BARS_HEIGHT + 6
+    /** Зона высоты (блоков до потолка), на которой качество связи падает от 100% до 0 (по дальности — вся дальность управления). */
+    private const val SIGNAL_ALTITUDE_ZONE = 80.0
 
     private fun currentWingDrone(): WingDroneEntity? {
         val player = com.atsuishio.superbwarfare.tools.localPlayer ?: return null
@@ -192,7 +201,10 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
      * (длиннее на 0/50/100), тонкая белая полоса заполнения до текущей мощности, треугольный указатель и мощность числом.
      * Над линейкой подпись «ТЯГА». На направляющей белая метка показывает порог взлёта.
      */
-    private fun RenderContext.renderPowerGauge(percent: Int, takeoffMark: Int? = null) {
+    private fun RenderContext.renderPowerGauge(
+        percent: Int, takeoffMark: Int? = null,
+        rpm: Int? = null, rpmTarget: Int = 0, rpmStateKey: String? = null
+    ) {
         val g = guiGraphics
         val font = mc.font
         val level = percent.coerceIn(0, 100)
@@ -229,6 +241,36 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         g.pose().translate(axisX.toDouble(), (top - 10).toDouble(), 0.0)
         g.pose().scale(0.6f, 0.6f, 1f)
         g.drawString(font, title, -font.width(title) / 2, 0, white, false)
+        g.pose().popPose()
+        if (rpm != null && rpmStateKey != null) renderRpmIndicator(axisX, top, bottom, rpm, rpmTarget, rpmStateKey)
+    }
+
+    /**
+     * Индикатор оборотов (оранжевый): тонкая полоска справа от шкалы тяги, белая риска на ней показывает целевые обороты,
+     * под шкалой подпись «ОБОРОТЫ», число и режим (раскрутка / перезапуск / выбег). Рисуется только пока обороты
+     * отличаются от цели (rpmStateKey != null), в установившемся полёте его нет.
+     */
+    private fun RenderContext.renderRpmIndicator(axisX: Int, top: Int, bottom: Int, rpm: Int, target: Int, stateKey: String) {
+        val g = guiGraphics
+        val orange = 0xFFFFAA00.toInt()
+        val x = axisX + 11
+        val height = bottom - top
+        g.fill(x, top, x + 3, bottom + 1, 0x32FFFFFF)
+        val ry = bottom - height * rpm.coerceIn(0, 100) / 100
+        g.fill(x, ry, x + 3, bottom + 1, orange)
+        val ty = bottom - height * target.coerceIn(0, 100) / 100
+        g.fill(x - 2, ty, x + 5, ty + 1, -1)
+        drawCentered(Component.translatable("hud.superbwarfare.wing_drone.rpm_label"), axisX, bottom + 8, 0.65f, orange)
+        drawCentered(Component.literal("$rpm%"), axisX, bottom + 18, 0.75f, orange)
+        drawCentered(Component.translatable("hud.superbwarfare.wing_drone.$stateKey"), axisX, bottom + 29, 0.6f, orange)
+    }
+
+    private fun RenderContext.drawCentered(text: Component, centerX: Int, y: Int, scale: Float, color: Int) {
+        val g = guiGraphics
+        g.pose().pushPose()
+        g.pose().translate(centerX.toDouble(), y.toDouble(), 0.0)
+        g.pose().scale(scale, scale, 1f)
+        g.drawString(mc.font, text, -mc.font.width(text) / 2, 0, color, false)
         g.pose().popPose()
     }
 
@@ -412,7 +454,18 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         }
         // Мощность двигателя: то же место, что и в полёте (место «ПТР» у FPV). Взлёт по пробелу, когда мощность
         // не ниже порога (Ctrl добавляет, Shift убавляет).
-        renderPowerGauge(launcher.getRailPower(), com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER)
+        val railRpm = Math.round(launcher.getPropellerSpeedFraction(0f) * 100f)
+        val railTarget = if (launcher.isEngineRunning())
+            Math.round(com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.propellerSpeedFactor(launcher.getRailPower()) * 100f) else 0
+        val railRpmState = when {
+            launcher.isEngineRunning() && railRpm < railTarget - 3 -> "rpm_spool_up"
+            !launcher.isEngineRunning() && railRpm > 1 -> "rpm_spool_down"
+            else -> null
+        }
+        renderPowerGauge(
+            launcher.getRailPower(), com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER,
+            railRpm, railTarget, railRpmState
+        )
     }
 
     // Цели для рамок считаются раз в тик: поиск с проверкой видимости (noClip) дорогой, а в кадре меняются только позиции.
@@ -539,6 +592,59 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         if (strength > 0.005f) WingDroneSignalGlitch.draw(guiGraphics, screenWidth, screenHeight, strength.coerceIn(0f, 1f))
     }
 
+    /**
+     * Качество связи 0..1 = сколько запаса осталось: 1 у оператора и под потолком, 0 на пределе дальности или высоты
+     * и после потери связи. Берётся худшее из запаса по дальности (от всей дальности управления) и запаса по высоте.
+     * Повреждённая антенна не даёт связи лучше половины.
+     */
+    private fun signalQuality(wingDrone: WingDroneEntity): Float {
+        if (wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE) != 0) return 0f
+        val player = mc.player ?: return 0f
+        var q = 1.0
+        val controlRange = wingDrone.entityData.get(WingDroneEntity.CONTROL_RANGE).toDouble()
+        if (controlRange > 0.0) {
+            val left = controlRange - Math.hypot(player.x - wingDrone.x, player.z - wingDrone.z)
+            q = minOf(q, left / controlRange)
+        }
+        val ceiling = wingDrone.entityData.get(WingDroneEntity.MAX_ALTITUDE)
+        if (ceiling > 0) {
+            q = minOf(q, (ceiling - wingDrone.y) / SIGNAL_ALTITUDE_ZONE)
+        }
+        if (wingDrone.isAntennaDamaged()) q = minOf(q, 0.5)
+        return q.coerceIn(0.0, 1.0).toFloat()
+    }
+
+    /** Индикатор связи слева сверху: 4 полоски, зелёные (4-3), жёлтая зона (2), красные (1 и потеря связи). */
+    private fun RenderContext.renderSignalBars(wingDrone: WingDroneEntity) {
+        if (wingDrone.isCrashing() && wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE) == 0) return
+        val q = signalQuality(wingDrone)
+        val bars = when {
+            q > 0.75f -> 4
+            q > 0.50f -> 3
+            q > 0.25f -> 2
+            q > 0f -> 1
+            else -> 0
+        }
+        val color = when {
+            bars >= 3 -> 0xFF55FF55.toInt()
+            bars == 2 -> 0xFFFFD83A.toInt()
+            else -> 0xFFFF5555.toInt()
+        }
+        val lost = bars == 0
+        val g = guiGraphics
+        val baseX = 12
+        val bottom = 12 + SIGNAL_BARS_HEIGHT
+        val dim = 0x66808080
+        for (i in 0 until 4) {
+            val h = 3 + i * 2
+            val x = baseX + i * 4
+            // При полной потере все полоски красные и мигают; остальное время горят первые `bars` штук, остальные тусклые
+            val c = if (lost) (if (WingDroneWarningClient.blinkOn()) color else dim)
+            else if (i < bars) color else dim
+            g.fill(x, bottom - h, x + 3, bottom, c)
+        }
+    }
+
     /** Сила помех 0..1: 0 вне зоны предупреждения, 1 у предела связи, во время отсчёта потери и при падении после неё. */
     private fun interferenceStrength(wingDrone: WingDroneEntity): Float {
         val state = wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE)
@@ -573,7 +679,8 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         // При виде спереди рамка монитора заменена значком оператора: без картинки его не показываем
         if (!noVideo || mc.options.cameraType != CameraType.THIRD_PERSON_FRONT) renderFpvFrame()
         renderAttitude(wingDrone)
-        renderKeyHints(12)
+        renderSignalBars(wingDrone)
+        renderKeyHints(SIGNAL_BARS_BLOCK_BOTTOM + 6)
         val graphics = guiGraphics
         val font = mc.font
         // Под подсказками клавиш: отказы, не влияющие на полёт
@@ -585,20 +692,21 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             val line = Component.translatable("hud.superbwarfare.wing_drone.engine_temp", wingDrone.getEngineTemp())
             val color = if (overheat || heat >= 80) 0xFFFF5555.toInt() else if (heat >= 40) 0xFFAA00 else -1
             val tempX = (screenWidth / 2 + LADDER_HALF.toInt() + GAUGE_GAP.toInt())
-                .coerceAtMost(screenWidth - font.width(line) - 8)
-            graphics.drawString(font, line, tempX, screenHeight / 2 + 33 + 45, color, false)
+                .coerceAtMost(screenWidth - font.width(line) - 8) - 10
+            graphics.drawString(font, line, tempX, screenHeight / 2 + 33 + 45 + HUD_TEXT_SHIFT_Y, color, false)
         }
         if (wingDrone.isAntennaDamaged() && !wingDrone.isCrashing()) {
-            graphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.antenna_damaged"), 12, 56, 0xFF6B00, false)
+            graphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.antenna_damaged"), 12, 56 + SIGNAL_BARS_SHIFT, 0xFF6B00, false)
         }
         if (wingDrone.isCameraDamaged() && !wingDrone.isCrashing()) {
             val key = if (wingDrone.isCameraDead()) "no_video" else "camera_damaged"
-            graphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.$key"), 12, 66, if (wingDrone.isCameraDead()) 0xFFFF5555.toInt() else 0xFF6B00, false)
+            graphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.$key"), 12, 66 + SIGNAL_BARS_SHIFT, if (wingDrone.isCameraDead()) 0xFFFF5555.toInt() else 0xFF6B00, false)
         }
         // Раскладка как у FPV Drone (DroneHudOverlay): левая колонка начинается там же, где у FPV «ЗДР» (центр - 77, центр + 33),
         // строки идут вниз с шагом 9 px; МОЩНОСТЬ стоит там же, где у FPV «ПТР» (центр + 12, центр - 37).
         val x = screenWidth / 2 - 77
-        val y = screenHeight / 2 + 33
+        // Нижний левый блок (ДИСТ, ДАЛЬН, НАД ЗЕМЛЁЙ, ТОПЛИВО, ВЫРАВНИВАНИЕ, УДЕРЖАНИЕ) сдвинут вниз на HUD_TEXT_SHIFT_Y; текст левого верхнего угла не затронут
+        val y = screenHeight / 2 + 33 + HUD_TEXT_SHIFT_Y
         val white = -1
         val warning = 0xFFFF5555.toInt()
 
@@ -649,7 +757,17 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
 
         // ВЫС и СКОР убраны: высота и скорость уже есть в центральном блоке (renderAttitude: «73m», «51km/h»)
         val engineStalled = wingDrone.getEngineState() != WingDroneEntity.ENGINE_RUNNING
-        renderPowerGauge(wingDrone.entityData.get(WingDroneEntity.ENGINE_POWER))
+        val flightRpm = wingDrone.getRpmPercent()
+        val flightRpmTarget = wingDrone.getRpmTargetPercent()
+        val flightEngineState = wingDrone.getEngineState()
+        val flightRpmState = when {
+            wingDrone.isCrashing() -> null
+            flightEngineState == WingDroneEntity.ENGINE_RESTARTING -> "rpm_restart"
+            flightEngineState == WingDroneEntity.ENGINE_STALLED && flightRpm > 1 -> "rpm_spool_down"
+            flightEngineState == WingDroneEntity.ENGINE_RUNNING && !wingDrone.isEngineChoking() && flightRpm < flightRpmTarget - 4 -> "rpm_spool_up"
+            else -> null
+        }
+        renderPowerGauge(wingDrone.entityData.get(WingDroneEntity.ENGINE_POWER), null, flightRpm, flightRpmTarget, flightRpmState)
         if (engineStalled) {
             graphics.drawString(
                 font, Component.translatable("hud.superbwarfare.wing_drone.engine_stalled"),
