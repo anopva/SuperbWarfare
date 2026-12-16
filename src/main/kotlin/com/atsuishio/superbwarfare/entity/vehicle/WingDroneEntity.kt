@@ -98,6 +98,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private var previousGimbalPitch = 0f
     private var flightTicks = 0
 
+    /** Сервер: позиции аппарата за последние тики, самая новая первой (компенсация задержки при попадании пуль, см. lagCompensatedBox). */
+    private val positionHistory = kotlin.collections.ArrayDeque<Vec3>()
+
     /** Сглаженная мощность винта (клиент и сервер). */
     private var propellerPower = 1f
     private var propellerPowerInitialized = false
@@ -198,6 +201,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private var engineHeat = 0.0
     private var overheated = false
 
+    /** Рабочая температура двигателя в °C без учёта перегрева (NaN = ещё не задана). Только для прибора, на полёт не влияет. */
+    private var engineTemp = Double.NaN
+
     /** Начальный увод в момент повреждения крыла (доля полного крена со знаком, плавно затухает до постоянного увода). Только сервер. */
     private var controlsKick = 0f
 
@@ -248,6 +254,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         entityData.define(NODE_FLAGS, 0)
         entityData.define(ENGINE_COUGH, false)
         entityData.define(ENGINE_HEAT, 0)
+        entityData.define(ENGINE_TEMP, TEMP_AT_LAUNCH.toInt())
         entityData.define(ENGINE_OVERHEAT, false)
         entityData.define(LOW_POWER_STATE, 0)
         entityData.define(CONTROL_RANGE, 0)
@@ -295,6 +302,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         tag.putDouble("AntennaAnchorX", antennaAnchorX)
         tag.putDouble("AntennaAnchorZ", antennaAnchorZ)
         tag.putDouble("EngineHeat", engineHeat)
+        if (!engineTemp.isNaN()) tag.putDouble("EngineTemp", engineTemp)
         tag.putBoolean("Overheated", overheated)
         tag.putFloat("ControlsKick", controlsKick)
     }
@@ -341,6 +349,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         antennaAnchorX = tag.getDouble("AntennaAnchorX")
         antennaAnchorZ = tag.getDouble("AntennaAnchorZ")
         engineHeat = tag.getDouble("EngineHeat")
+        if (tag.contains("EngineTemp")) engineTemp = tag.getDouble("EngineTemp")
         overheated = tag.getBoolean("Overheated")
         controlsKick = tag.getFloat("ControlsKick")
         previousPropellerAngle = propellerAngle
@@ -442,6 +451,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         // (VehicleEntity.handleClientSync, как у FPV).
         serverYaw = yRot
         serverPitch = xRot
+        recordPositionHistory()
         updateEnginePitchPower()
     }
 
@@ -580,6 +590,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         }
     }
 
+    /** Рычаг мощности 0..1 (из синхронизируемого ENGINE_POWER, поэтому одинаков на клиенте и сервере). */
+    fun getEngineThrottle(): Float = (entityData.get(ENGINE_POWER) / 100f).coerceIn(0f, 1f)
+
     /** Громкость двигателя 0..1: 1 работает, 0 заглох или связи нет (клиент и сервер). */
     fun getEngineFade(): Float = engineFade
 
@@ -609,7 +622,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
      * Сам по себе power ничего другого у аппарата не делает: полёт использует throttle.
      */
     private fun updateEnginePitchPower() {
-        val speedPitch = Mth.clamp(0.82f + deltaMovement.length().toFloat() * 0.28f, 0.8f, 1.15f)
+        // Как у FPV тон ведёт «мощность» (рычаг), а не мгновенная скорость: скорость в полёте скачет (пикирование, крен, порывы), рычаг меняется плавно.
+        // 0,78 на малом газу .. 1,18 на полном, скорость добавляет не больше 0,07.
+        val speedPitch = Mth.clamp(0.78f + getEngineThrottle() * 0.40f + deltaMovement.length().toFloat() * 0.05f, 0.78f, 1.25f)
         val running = if (speedPitch <= 1f) (speedPitch - 0.6f) / 0.4f else speedPitch
         val target = when (entityData.get(ENGINE_STATE)) {
             ENGINE_STALLED -> 0f
@@ -789,6 +804,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
      */
     private fun tickRail() {
         keepChunkTicking()
+        updateEngineTemp(true)
         if (railStart == Vec3.ZERO && railTicks == 0) railStart = position()
         railTicks++
         val t = railTicks.toDouble()
@@ -856,6 +872,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
 
     /** Сервер: сколько тиков двигатель стоит заглохший без топлива (0, пока есть топливо или двигатель ещё кашляет). */
     private var noFuelStalledTicks = 0
+
+    /** Сколько тиков повреждённый двигатель уже работает без остановки (отсрочка перед следующим срывом). */
+    private var damagedRunTicks = 0
 
     /** Бак пуст (клиент и сервер): топливо включено в json, а энергии нет. */
     fun isTankEmpty(): Boolean = hasEnergyStorage() && energy <= 0
@@ -930,6 +949,13 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             if (lowPowerFalling || !hasFuel() || signalLost) pendingStallTicks = 0
             else if (--pendingStallTicks == 0) lowPowerFalling = true
         }
+        // Повреждённый двигатель может заглохнуть в полёте в любой момент; перезапуск тот же, что после низкой мощности (рычаг вверх)
+        if (damagedRunTicks < DAMAGED_STALL_GRACE_TICKS) damagedRunTicks++
+        if (entityData.get(NODE_FLAGS) and FLAG_ENGINE == 0 || lowPowerFalling) {
+            damagedRunTicks = 0
+        } else if (damagedRunTicks >= DAMAGED_STALL_GRACE_TICKS && restartTicks == 0 && !signalLost && hasFuel() &&
+            random.nextFloat() < DAMAGED_STALL_CHANCE
+        ) lowPowerFalling = true
         val fuelEmpty = burnFuel()
         // После запуска мощность сама плавно растёт до рабочей (не прыжком), рычаг оператора добавляется сверху
         if (restartRamp) {
@@ -1513,6 +1539,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     /** Подбит: здоровье ниже порога «подбит», управление выключено, аппарат падает. Работает и на клиенте. */
     fun isShotUp(): Boolean = entityData.get(DAMAGE_STATE) >= 2
 
+    /** Элевоны разбиты: управление потеряно, аппарат падает. Работает и на клиенте. */
+    fun isElevonDamaged(): Boolean = entityData.get(NODE_FLAGS) and FLAG_AILERON != 0
+
     /** Двигатель работает с перебоями: пустой бак или приступ кашля после повреждения. Клиент и сервер. */
     fun isEngineChoking(): Boolean = isTankEmpty() || entityData.get(ENGINE_COUGH)
 
@@ -1544,6 +1573,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val shotUpAt = WingDroneConfig.SHOT_UP_HEALTH_PERCENT.get() / 100.0
         val state = when {
             shotUpAt > 0.0 && fraction <= shotUpAt -> 2
+            entityData.get(NODE_FLAGS) and FLAG_AILERON != 0 -> 2
             entityData.get(NODE_FLAGS) and FLAG_ENGINE != 0 -> 1
             else -> 0
         }
@@ -1566,6 +1596,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         if (broken(WingDroneHitZones.Node.ANTENNA, WingDroneConfig.ANTENNA_DAMAGE_LIMIT.get())) flags = flags or FLAG_ANTENNA
         if (broken(WingDroneHitZones.Node.CAMERA, WingDroneConfig.CAMERA_NOISE_LIMIT.get())) flags = flags or FLAG_CAMERA_NOISE
         if (broken(WingDroneHitZones.Node.CAMERA, WingDroneConfig.CAMERA_DEAD_LIMIT.get())) flags = flags or FLAG_CAMERA_DEAD
+        if (broken(WingDroneHitZones.Node.AILERON, WingDroneConfig.AILERON_DAMAGE_LIMIT.get())) flags = flags or FLAG_AILERON
         return flags
     }
 
@@ -1583,6 +1614,38 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         if (new and FLAG_RIGHT_WING != 0) controlsKick += kick
     }
 
+    /** Сервер: запомнить позицию в конце тика полёта (для [positionTicksAgo]). */
+    private fun recordPositionHistory() {
+        positionHistory.addFirst(position())
+        while (positionHistory.size > POSITION_HISTORY_TICKS) positionHistory.removeLast()
+    }
+
+    /**
+     * Сервер: где аппарат был [ticksBack] тиков назад (дробное значение интерполируется между тиками). 0 - сейчас.
+     * Ранее записанных позиций нет (аппарат только появился) - берётся самая старая из имеющихся.
+     */
+    fun positionTicksAgo(ticksBack: Double): Vec3 {
+        if (ticksBack <= 0.0 || positionHistory.isEmpty()) return position()
+        val i = Mth.floor(ticksBack)
+        val frac = ticksBack - i
+        val last = positionHistory.size - 1
+        val a = positionHistory[minOf(i, last)]
+        val b = positionHistory[minOf(i + 1, last)]
+        return Vec3(a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac, a.z + (b.z - a.z) * frac)
+    }
+
+    /**
+     * Сервер: хитбокс для пуль с компенсацией задержки. Стрелок целится в то место, где аппарат был [ticksBack] тиков назад
+     * (пинг плюс запаздывание картинки), поэтому коробка берётся там, а не в текущем положении. Коробка охватывает путь аппарата
+     * за один тик (от [ticksBack] + 1 до [ticksBack]), чтобы быстрая пуля не проскакивала между тиками.
+     */
+    fun lagCompensatedBox(ticksBack: Double): AABB {
+        val now = position()
+        val a = boundingBox.move(positionTicksAgo(ticksBack).subtract(now))
+        val b = boundingBox.move(positionTicksAgo(ticksBack + 1.0).subtract(now))
+        return a.minmax(b)
+    }
+
     /**
      * В какой узел пришёлся урон [source]; null, если у урона нет места (огонь, команда).
      * Взрыв: узел, ближайший к центру взрыва. Снаряд: по его траектории. Удар вблизи: по взгляду бьющего.
@@ -1591,7 +1654,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val fwd = getForwardVector()
         val up = upVector().normalize()
         val left = up.cross(fwd).normalize()
-        val center = position().add(0.0, COLLISION_CENTER_Y, 0.0)
+        var center = position().add(0.0, COLLISION_CENTER_Y, 0.0)
         val direct = source.directEntity
         val explosion = source.`is`(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION) ||
             source.`is`(com.atsuishio.superbwarfare.init.ModDamageTypes.CUSTOM_EXPLOSION) ||
@@ -1601,7 +1664,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             val at = source.sourcePosition?.subtract(center) ?: return null
             return WingDroneHitZones.byPoint(at.dot(left), at.dot(up), at.dot(fwd))
         }
-        var origin: Vec3
+        val origin: Vec3
         val dir: Vec3
         if (direct is net.minecraft.world.entity.LivingEntity) {
             origin = direct.eyePosition
@@ -1609,10 +1672,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         } else if (direct != null) {
             origin = direct.position()
             dir = direct.deltaMovement
-            // Пули мода проверяют хитбокс, отодвинутый назад на 5 тиков движения цели (компенсация задержки, см.
-            // ProjectileEntity.getHitResult): тот же сдвиг переносит траекторию на настоящую модель
+            // Пули мода проверяют хитбокс, отодвинутый назад по задержке стрелка (lagCompensatedBox): траектория сравнивается
+            // с аппаратом в том же месте, где его проверяла пуля
             if (direct is com.atsuishio.superbwarfare.entity.projectile.ProjectileEntity) {
-                origin = origin.add((x - xOld) * 5.0, (y - yOld) * 5.0, (z - zOld) * 5.0)
+                center = positionTicksAgo(lagTicksFor(direct.owner)).add(0.0, COLLISION_CENTER_Y, 0.0)
             }
         } else return null
         val at = origin.subtract(center)
@@ -1640,7 +1703,25 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val percent = (engineHeat * 100.0).toInt()
         if (entityData.get(ENGINE_HEAT) != percent) entityData.set(ENGINE_HEAT, percent)
         if (entityData.get(ENGINE_OVERHEAT) != overheated) entityData.set(ENGINE_OVERHEAT, overheated)
+        updateEngineTemp(running)
     }
+
+    /**
+     * Температура для прибора (только сервер). Двигатель прогрет перед пуском, в работе плавно выходит на рабочую температуру
+     * (зависит от мощности и воздуха за бортом), заглохший остывает до температуры воздуха. Нагрев [engineHeat] добавляется сверху.
+     */
+    private fun updateEngineTemp(running: Boolean) {
+        // Базовая температура биома: равнины 0.8 -> 20 °C, пустыня 2.0 -> 45 °C, снежные равнины 0.0 -> 0 °C
+        val air = (level().getBiome(blockPosition()).value().baseTemperature * 25.0).coerceIn(-20.0, 45.0)
+        if (engineTemp.isNaN()) engineTemp = TEMP_AT_LAUNCH
+        val target = if (running) TEMP_IDLE + air * 0.5 + TEMP_LOAD * throttle.coerceIn(0.0, 1.0) else air
+        engineTemp += (target - engineTemp) * if (running) TEMP_WARM_RATE else TEMP_COOL_RATE
+        val shown = Math.round(engineTemp + engineHeat * TEMP_OVERHEAT_ADD).toInt()
+        if (entityData.get(ENGINE_TEMP) != shown) entityData.set(ENGINE_TEMP, shown)
+    }
+
+    /** Температура двигателя, °C. Клиент и сервер. */
+    fun getEngineTemp(): Int = entityData.get(ENGINE_TEMP)
 
     /** Нагрев двигателя, проценты 0..100. Клиент и сервер. */
     fun getEngineHeat(): Int = entityData.get(ENGINE_HEAT)
@@ -1957,6 +2038,26 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     }
 
     companion object {
+        /** Сколько тиков истории позиций хранится (для компенсации задержки). */
+        private const val POSITION_HISTORY_TICKS = 64
+
+        /** Предел сдвига хитбокса назад, тиков (0,6 с): большой пинг не даёт стрелять «в прошлое» дальше этого. */
+        private const val MAX_LAG_TICKS = 12.0
+
+        /** Радиус поиска аппарата вокруг пути пули, блоков: хитбокс отодвинут назад до MAX_LAG_TICKS тиков движения (около 19 блоков). */
+        const val LAG_SEARCH_RADIUS = 24.0
+
+        /**
+         * На сколько тиков назад сдвигать хитбокс для пули стрелка [shooter]: его пинг плюс запаздывание картинки аппарата
+         * на экране (hit_lag_extra_ticks). Для стрелка не игрока (турель, моб) задержки нет.
+         */
+        @JvmStatic
+        fun lagTicksFor(shooter: net.minecraft.world.entity.Entity?): Double {
+            if (shooter !is net.minecraft.server.level.ServerPlayer) return 0.0
+            val ticks = shooter.latency / 50.0 + WingDroneConfig.HIT_LAG_EXTRA_TICKS.get()
+            return ticks.coerceIn(0.0, MAX_LAG_TICKS)
+        }
+
         /**
          * Взрыв «Wing Drone» в точке (сервер): в точности взрыв снаряда РПГ (RpgRocketStandardEntity -> FastThrowableProjectile.buildExplosion).
          * Тот же CustomExplosion.Builder: тип урона CUSTOM_EXPLOSION с виновником [attacker] (оператор), тот же расчёт урона и блоков
@@ -2196,8 +2297,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         /** Прибавка предельного крена на полной мощности: 0,5 = до 22,5 градуса вместо 15. Скорость разворота от предела крена не зависит. */
         private const val EASY_BANK_POWER_GAIN = 0.25f
 
-        /** Во сколько раз сильнее постоянный увод в сторону с повреждёнными рулями (поверх damaged_controls_drift_percent). 40/22: при значении конфига 22% увод равен 40%. */
-        private const val DAMAGED_DRIFT_MULTIPLIER = 40f / 22f
+        /** Во сколько раз сильнее постоянный увод в сторону с повреждёнными рулями (поверх damaged_controls_drift_percent). 47/22: при значении конфига 22% увод равен 47%. */
+        private const val DAMAGED_DRIFT_MULTIPLIER = 47f / 22f
         /** Автопилот: усиление по высоте (на блок ошибки), гашение вертикальной скорости, усиление по курсу (на градус), гашение крена. */
         private const val AUTOPILOT_ALT_GAIN = 0.04
         private const val AUTOPILOT_VY_DAMP = 0.8
@@ -2228,6 +2329,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val RESTART_STARTER_TICKS = 24
         /** Шанс, что при нажатии рычага мощности (и при перезапуске) двигатель запустится и заглохнет. */
         private const val ENGINE_FAIL_CHANCE = 0.10f
+        // Повреждённый двигатель: 5 секунд гарантированной работы, дальше в среднем остановка раз в 20 секунд
+        private const val DAMAGED_STALL_GRACE_TICKS = 100
+        private const val DAMAGED_STALL_CHANCE = 1f / 400f
         private const val ENGINE_FAIL_MIN_TICKS = 8
         private const val ENGINE_FAIL_EXTRA_TICKS = 22
         private const val RESTART_RAMP_STEP = 0.008
@@ -2247,6 +2351,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
 
         /** Биты [NODE_FLAGS]. */
         private const val FLAG_ENGINE = 1
+        private const val FLAG_AILERON = 128
         private const val FLAG_LEFT_WING = 2
         private const val FLAG_RIGHT_WING = 4
         private const val FLAG_ANTENNA = 8
@@ -2255,6 +2360,13 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
 
         /** Нагрев: остывание за тик (полное за 20 с), уровень, при котором перегрев снимается, и ускорение у повреждённого. */
         private const val HEAT_COOLING = 1.0 / 400.0
+
+        private const val TEMP_AT_LAUNCH = 150.0
+        private const val TEMP_IDLE = 110.0
+        private const val TEMP_LOAD = 100.0
+        private const val TEMP_OVERHEAT_ADD = 45.0
+        private const val TEMP_WARM_RATE = 1.0 / 300.0
+        private const val TEMP_COOL_RATE = 1.0 / 900.0
         private const val HEAT_RECOVERED = 0.6
         private const val HEAT_DAMAGED_FACTOR = 1.5
         /** Скорость нагрева сразу над порогом, доля от скорости на 100%: при 0.5 и 15 с на 100% выходит 20 с на 90%. */
@@ -2396,6 +2508,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         /** Нагрев двигателя в процентах и флаг перегрева. */
         @JvmField
         val ENGINE_HEAT: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
+        @JvmField
+        val ENGINE_TEMP: EntityDataAccessor<Int> =
             SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
 
         @JvmField
