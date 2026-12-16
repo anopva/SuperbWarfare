@@ -70,6 +70,13 @@ object WingDroneKeyMappings {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_SPACE, ModKeyMappings.CATEGORY
     )
 
+    /** Запуск двигателя: на пусковой и после остановки в полёте (по умолчанию I). */
+    @JvmField
+    val ENGINE_START = KeyMapping(
+        "key.superbwarfare.wing_drone_engine_start", MonitorContext, KeyModifier.NONE,
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_I, ModKeyMappings.CATEGORY
+    )
+
     @JvmField
     val THROTTLE_DOWN = KeyMapping(
         "key.superbwarfare.wing_drone_throttle_down", MonitorContext, KeyModifier.NONE,
@@ -113,6 +120,7 @@ object WingDroneKeyMappings {
         event.register(THROTTLE_UP)
         event.register(THROTTLE_DOWN)
         event.register(LAUNCH)
+        event.register(ENGINE_START)
         event.register(FREE_LOOK)
         event.register(THERMAL)
         event.register(AUTO_LEVEL)

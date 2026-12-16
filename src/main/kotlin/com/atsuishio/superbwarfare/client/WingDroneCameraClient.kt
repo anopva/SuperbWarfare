@@ -173,8 +173,6 @@ object WingDroneCameraClient {
     /** Сглаженная позиция камеры минус сырая позиция (интерполированная по кадру) за последний кадр. */
     private var cameraRenderOffset: Vec3 = Vec3.ZERO
 
-    /** Отставание сглаженной позиции камеры от несглаженной, блоков: выше порога корпус скрывается. */
-    private const val OWN_BODY_HIDE_LAG = 0.35
     private var cameraLag = 0.0
     private var cameraLagEntityId = -1
 

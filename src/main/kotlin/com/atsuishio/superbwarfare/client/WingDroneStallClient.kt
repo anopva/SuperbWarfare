@@ -1,5 +1,6 @@
 package com.atsuishio.superbwarfare.client
 
+import com.atsuishio.superbwarfare.client.sound.WingDroneRestartSoundInstance
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
 import com.atsuishio.superbwarfare.init.ModItems
 import com.atsuishio.superbwarfare.init.ModSounds
@@ -20,7 +21,9 @@ object WingDroneStallClient {
     fun onStateChange(drone: WingDroneEntity, from: Int, to: Int) {
         when (to) {
             WingDroneEntity.ENGINE_STALLED -> play(drone, ModSounds.WING_DRONE_ENGINE_STOP.get(), 1.15f, 1.6f)
-            WingDroneEntity.ENGINE_RESTARTING -> play(drone, ModSounds.WING_DRONE_ENGINE_START.get(), 1.2f, 1.6f)
+            WingDroneEntity.ENGINE_RESTARTING -> Minecraft.getInstance().soundManager.play(
+                WingDroneRestartSoundInstance(drone, isOperator(drone), if (isOperator(drone)) 1f else 1.6f)
+            )
             WingDroneEntity.ENGINE_RUNNING -> if (from == WingDroneEntity.ENGINE_RESTARTING) puff(drone)
         }
     }

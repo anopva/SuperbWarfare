@@ -29,16 +29,22 @@ object WingDroneLauncherClient {
         // (ADJUST_FOV в AdjustWingDroneLauncherAngleMessage).
 
         // Звук работающего двигателя: ближний и дальний циклы стартуют один раз и сами гаснут
-        val engine = launcher.isEngineRunning()
-        if (engine && !launcher.engineSoundPlaying) {
-            // Звук запуска только если двигатель действительно только что завели (не при загрузке чанка с уже работающим)
-            if (launcher.getEngineTicks() < WingDroneLauncherEntity.ENGINE_SPINUP_TICKS) {
-                mc.soundManager.play(WingDroneEngineStartSoundInstance(launcher, ModSounds.WING_DRONE_ENGINE_START.get()))
-            }
+        // Звук запуска играет, пока крутит запуск (и дальше, плавно уходя под цикл), только если двигатель действительно только что
+        // завели (не при загрузке чанка с уже работающим)
+        val cranking = launcher.isEngineRunning()
+        if (cranking && !launcher.startSoundPlaying &&
+            launcher.getEngineTicks() < WingDroneLauncherEntity.ENGINE_SPINUP_TICKS
+        ) {
+            mc.soundManager.play(WingDroneEngineStartSoundInstance(launcher, ModSounds.WING_DRONE_ENGINE_START.get()))
+        }
+        launcher.startSoundPlaying = cranking
+        // Цикл звука двигателя включается только после зажигания: без топлива двигатель не схватывается, и цикла нет
+        val ignited = launcher.isEngineIgnited()
+        if (ignited && !launcher.engineSoundPlaying) {
             mc.soundManager.play(WingDroneEngineSoundInstance(launcher, ModSounds.WING_DRONE_ENGINE_LOOP.get(), false))
             mc.soundManager.play(WingDroneEngineSoundInstance(launcher, ModSounds.WING_DRONE_ENGINE_LOOP_FAR.get(), true))
         }
-        launcher.engineSoundPlaying = engine
+        launcher.engineSoundPlaying = ignited
     }
 
     /** Shift + колесо мыши, когда игрок смотрит на пусковую: изменить угол подъёма. */
