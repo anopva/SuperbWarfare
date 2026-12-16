@@ -283,6 +283,14 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Сервер: не пытаться взлететь повторно до этого игрового тика (после отказа «путь закрыт» сообщение не должно повторяться при зажатом Ctrl). */
     private var launchRetryTick = 0L
 
+    /**
+     * Запрос на взлёт по пробелу: нажатие запоминается на [LAUNCH_REQUEST_TICKS] тиков. Раньше условия (раскрутка винта 3 с, посадка аппарата,
+     * мощность) проверялись молча в момент нажатия, и если хоть одно не выполнено, нажатие терялось: взлетало только со 2-3 раза.
+     */
+    private var launchRequestUntil = 0L
+    private var lastPacketLaunchBit = false
+    private var launchPressPending = false
+
     /** Сервер: двигатель заглох из-за пустого бака; пока не вернули рычаг на 0 или не зарядили бак, заново не заводится. */
     private var engineDiedNoEnergy = false
     private var noEnergyHintTick = 0L
@@ -311,6 +319,11 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (!canBeControlledBy(player)) return
         railThrottleInput = keys.toInt() and (16 or 32 or 64)
         railInputTime = this.level().gameTime
+        // Фронт пробела запоминается по пакетам, а не по состоянию на тике сервера: два пакета (с битом и без) могут прийти за один тик,
+        // и короткий тап пропадал бы
+        val launchBit = (keys.toInt() and 64) != 0
+        if (launchBit && !lastPacketLaunchBit) launchPressPending = true
+        lastPacketLaunchBit = launchBit
     }
 
     /** Прогресс посадки аппарата на направляющую: 0 сразу после установки, 1 когда он лёг на место. */
@@ -1164,12 +1177,16 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         val level = this.level()
         if (!hasDrone()) {
             railThrottleInput = 0
+            launchRequestUntil = 0L
+            launchPressPending = false
             setRailPower(0.0)
             return
         }
         val controller = EntityFindUtil.findPlayer(level, getController())
         val active = controller != null && canBeControlledBy(controller)
         if (!active) {
+            launchRequestUntil = 0L
+            launchPressPending = false
             // Оператор не в мониторе: ввод не принимается, мощность сама плавно падает до нуля (винт замедляется, звук затихает),
             // на нуле двигатель глохнет
             railThrottleInput = 0
@@ -1226,9 +1243,30 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             stopEngine(true)
         }
 
-        if (railPowerExact >= TAKEOFF_POWER && getEngineTicks() >= ENGINE_SPINUP_TICKS && getDroneSettle(1f) >= 1f &&
-            level.gameTime >= launchRetryTick && (railThrottleInput and 64) != 0
+        // Пробел: нажатие запоминается, пока не выполнятся все условия взлёта (раскрутка, посадка аппарата), и игрок видит, чего не хватает
+        val launchKey = (railThrottleInput and 64) != 0
+        if (launchPressPending) {
+            launchPressPending = false
+            launchRequestUntil = level.gameTime + LAUNCH_REQUEST_TICKS
+            when {
+                !isEngineRunning() || railPowerExact < TAKEOFF_POWER -> {
+                    launchRequestUntil = 0L
+                    controller!!.displayClientMessage(
+                        Component.translatable("tips.superbwarfare.wing_drone_launcher.need_power", TAKEOFF_POWER)
+                            .withStyle(ChatFormatting.YELLOW), true
+                    )
+                }
+                getEngineTicks() < ENGINE_SPINUP_TICKS -> controller!!.displayClientMessage(
+                    Component.translatable("tips.superbwarfare.wing_drone_launcher.engine_spooling")
+                        .withStyle(ChatFormatting.YELLOW), true
+                )
+            }
+        }
+        val wantsLaunch = launchKey || level.gameTime <= launchRequestUntil
+        if (wantsLaunch && railPowerExact >= TAKEOFF_POWER && getEngineTicks() >= ENGINE_SPINUP_TICKS && getDroneSettle(1f) >= 1f &&
+            level.gameTime >= launchRetryTick
         ) {
+            launchRequestUntil = 0L
             launchWingDrone(controller!!)
             // Если взлёт не состоялся (путь закрыт, нет энергии), следующая попытка не раньше чем через 2 с
             if (hasDrone()) {
@@ -1402,7 +1440,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
      * Коробка установки: весь хитбокс пусковой (коробка всех частей и сама коробка сущности вместе) с запасом [INSTALL_MARGIN]
      * со всех сторон. Клик по любой точке этой коробки ставит аппарат.
      */
-    private fun installBox(): AABB {
+    fun installBox(): AABB {
         val body = this.boundingBox
         val box = if (partsBox.xsize > 0.0) partsBox.minmax(body) else body
         return box.inflate(INSTALL_MARGIN)
@@ -1439,7 +1477,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
     /** Ставит аппарат из стопки [stack] на рельсу (сервер). Возвращает true, если установлен. */
     fun tryInstallDrone(player: Player, stack: ItemStack): Boolean {
         if (this.level().isClientSide || !canAcceptDrone() || !stack.`is`(ModItems.WING_DRONE.get())) return false
-        if (!isInInstallRange(player, INSTALL_SERVER_TOLERANCE)) return false
+        if (!isInInstallRange(player, INSTALL_SERVER_TOLERANCE)) {
+            if (INSTALL_DEBUG) installFailReason(player)?.let { player.displayClientMessage(Component.literal(it), true) }
+            return false
+        }
         installDrone(player, stack)
         return true
     }
@@ -1822,20 +1863,49 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
          * Запас коробки для установки аппарата по взгляду, блоков со всех сторон. Коробка точно по модели давала «мёртвые» места
          * у кромок рельсы, сошек и основания (луч скользил мимо на долю блока, клиент и сервер расходились на границе).
          */
-        private const val INSTALL_MARGIN = 0.35
+        private const val INSTALL_MARGIN = 0.0
 
         /** Не используется: дальность установки ограничена [INSTALL_MAX_DISTANCE]. */
         private const val INSTALL_EXTRA_REACH = 0.0
 
         /** Максимальное расстояние от глаз игрока до коробки установки, с которого можно поставить аппарат, блоков. */
-        private const val INSTALL_MAX_DISTANCE = 2.0
+        private const val INSTALL_MAX_DISTANCE = 3.0
 
         /** Допуск сервера на рассинхрон клиента при проверке дальности установки, блоков. */
         private const val INSTALL_SERVER_TOLERANCE = 0.5
 
+        /** Отладка установки: показывать над хотбаром, почему клик аппаратом не ставит его. Выключить после проверки. */
+        const val INSTALL_DEBUG = true
+
+        /**
+         * Причина, по которой аппарат не встал, для ближайшей пусковой в 8 блоках (или null, если пусковых рядом нет).
+         * Показывает размер коробки и расстояния, чтобы было видно, что считает игра.
+         */
+        @JvmStatic
+        fun installFailReason(player: Player): String? {
+            val eye = player.eyePosition
+            val look = player.lookAngle
+            val near = player.level().getEntitiesOfClass(WingDroneLauncherEntity::class.java, player.boundingBox.inflate(8.0))
+                .minByOrNull { it.distanceToInstallBox(eye) } ?: return null
+            val side = if (player.level().isClientSide) "клиент" else "сервер"
+            val box = near.installBox()
+            val dim = "коробка %.1fx%.1fx%.1f".format(box.xsize, box.ysize, box.zsize)
+            val toBox = "до коробки %.2f".format(near.distanceToInstallBox(eye))
+            val ray = near.installRayDistance(eye, look, INSTALL_MAX_DISTANCE + 1.0)
+            val why = when {
+                !near.isDeployed() -> "не развёрнута"
+                near.hasDrone() -> "рельса занята"
+                near.locked -> "замок"
+                ray < 0.0 -> "луч взгляда мимо коробки"
+                ray > INSTALL_MAX_DISTANCE -> "дальше %.1f блока (луч %.2f)".format(INSTALL_MAX_DISTANCE, ray)
+                else -> "перед коробкой блок (луч %.2f)".format(ray)
+            }
+            return "[установка/$side] $why; $dim; $toBox"
+        }
+
         /**
          * Пусковая, на которую игрок смотрит и куда можно поставить аппарат: ближайшая по лучу взгляда из подходящих.
-         * Луч длиной до [INSTALL_MAX_DISTANCE] (два блока) должен попасть в любую точку коробки установки (весь хитбокс пусковой
+         * Луч длиной до [INSTALL_MAX_DISTANCE] (три блока; на сервере плюс [INSTALL_SERVER_TOLERANCE]) должен попасть в любую точку коробки установки (весь хитбокс пусковой
          * с запасом), а не только в узкую деталь, куда попадает обычный прицел сущности.
          */
         @JvmStatic
@@ -1843,13 +1913,26 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         fun findForInstall(player: Player, maxDistance: Double = Double.MAX_VALUE): WingDroneLauncherEntity? {
             val eye = player.eyePosition
             val look = player.lookAngle
-            val area = player.boundingBox.inflate(INSTALL_MAX_DISTANCE + 6.0)
+            // Сервер получает взгляд с небольшим расхождением от клиента: без допуска клик у самой границы три блока проходил на клиенте и пропадал на сервере
+            val reach = INSTALL_MAX_DISTANCE + if (player.level().isClientSide) 0.0 else INSTALL_SERVER_TOLERANCE
+            val area = player.boundingBox.inflate(reach + 6.0)
             var best: WingDroneLauncherEntity? = null
             var bestDist = Double.MAX_VALUE
             for (l in player.level().getEntitiesOfClass(WingDroneLauncherEntity::class.java, area)) {
                 if (!l.canAcceptDrone()) continue
-                val d = l.installRayDistance(eye, look, INSTALL_MAX_DISTANCE)
-                if (d >= 0.0 && d <= maxDistance && d < bestDist) {
+                val d = l.installRayDistance(eye, look, reach)
+                if (d < 0.0 || d > maxDistance || d >= bestDist) continue
+                // Только по видимому хитбоксу: если между глазами и хитбоксом стоит блок, луч упирается в него и установки нет
+                val level = player.level()
+                val blockHit = level.clip(
+                    net.minecraft.world.level.ClipContext(
+                        eye, eye.add(look.scale(d)),
+                        net.minecraft.world.level.ClipContext.Block.OUTLINE,
+                        net.minecraft.world.level.ClipContext.Fluid.NONE, player
+                    )
+                )
+                if (blockHit.type != net.minecraft.world.phys.HitResult.Type.MISS) continue
+                run {
                     bestDist = d
                     best = l
                 }
@@ -2044,6 +2127,9 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         /** Раскрутка винта 3 секунды, как в анимации engine_start и звуке wing_drone_engine_start. */
         const val ENGINE_SPINUP_TICKS = 60
+
+        /** Сколько тиков помнится нажатие пробела, пока двигатель раскручивается (5 с). */
+        private const val LAUNCH_REQUEST_TICKS = 100L
 
         /** Сколько тиков после раскрутки винта дым остаётся усиленным (2 секунды), потом становится обычным. */
         private const val EXHAUST_STRONG_EXTRA_TICKS = 40
