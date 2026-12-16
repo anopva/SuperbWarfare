@@ -64,7 +64,6 @@ import net.minecraft.world.phys.Vec3
 import software.bernie.geckolib.core.animation.AnimatableManager
 import software.bernie.geckolib.core.animation.AnimationController
 import software.bernie.geckolib.core.animation.RawAnimation
-import java.util.Optional
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -137,9 +136,15 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     /** Клиент: предыдущее состояние двигателя, чтобы заметить смену и сыграть звук. */
     private var lastEngineState = 0
     /** Клиент: рули были повреждены в прошлом тике (для одноразового отклика в момент повреждения). */
-    private var lastControlsDamaged = false
+    private var lastWingFlags = 0
     private var controllerId: String = "none"
     private var lastInputTime = 0L
+
+    /** Сервер: зажата клавиша запуска двигателя. Не сохраняется. */
+    private var startInputDown = false
+
+    /** Клиент: ближний цикл двигателя (WingDroneSmoothEngineSoundInstance); тип Any, чтобы сервер не грузил клиентский класс. */
+    @JvmField var nearEngineSound: Any? = null
 
     // Клиент: состояние звука пролёта (см. WingDroneFlybyClient)
     @JvmField
@@ -172,10 +177,25 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private var fadeLastState = 0
 
 
-    /** Сторона увода с повреждёнными рулями: 0 пока рули целы, потом 1 или -1 (случайно, один раз). */
-    private var controlsDriftSign = 0f
+    /** Урон, накопленный каждым узлом (по порядку WingDroneHitZones.Node). Только сервер. */
+    private val nodeDamage = FloatArray(WingDroneHitZones.Node.values().size)
 
-    /** Начальный увод в момент повреждения рулей (доля полного крена, плавно затухает до постоянного увода). Только сервер. */
+    /** Повреждённый двигатель: тиков до следующего приступа кашля и сколько ещё длится текущий. Только сервер. */
+    private var coughWait = 0
+    private var coughTicks = 0
+
+    /** Повреждённая антенна: текущий предел связи в блоках (0, пока антенна цела). Только сервер. */
+    private var antennaRange = 0.0
+
+    /** Где стоял оператор в момент повреждения антенны: от этой точки считается предел связи. */
+    private var antennaAnchorX = 0.0
+    private var antennaAnchorZ = 0.0
+
+    /** Нагрев двигателя 0..1 и перегрет ли он (снимается, когда остынет до [HEAT_RECOVERED]). Только сервер. */
+    private var engineHeat = 0.0
+    private var overheated = false
+
+    /** Начальный увод в момент повреждения крыла (доля полного крена со знаком, плавно затухает до постоянного увода). Только сервер. */
     private var controlsKick = 0f
 
     /** Оператор выключил авто-выравнивание клавишей (бит 128 ввода). По умолчанию выравнивание выключено. Не сохраняется. */
@@ -222,7 +242,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         entityData.define(FLIGHT_TICKS, 0)
         entityData.define(SIGNAL_STATE, 0)
         entityData.define(DAMAGE_STATE, 0)
-        entityData.define(CONTROLS_DAMAGED, false)
+        entityData.define(NODE_FLAGS, 0)
+        entityData.define(ENGINE_COUGH, false)
+        entityData.define(ENGINE_HEAT, 0)
+        entityData.define(ENGINE_OVERHEAT, false)
         entityData.define(LOW_POWER_STATE, 0)
         entityData.define(CONTROL_RANGE, 0)
         entityData.define(MAX_ALTITUDE, 0)
@@ -237,7 +260,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         entityData.define(LOAD_TENTHS, 0)
         entityData.define(CAMERA_YAW, 0f)
         entityData.define(CAMERA_PITCH, 0f)
-        entityData.define(LAUNCH_POS, Optional.empty())
     }
 
     override fun addAdditionalSaveData(tag: CompoundTag) {
@@ -256,11 +278,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         tag.putInt("MonitorOffTicks", monitorOffTicks)
         tag.putBoolean("SignalLost", signalLost)
         tag.putBoolean("LowPowerFall", lowPowerFalling)
-        entityData.get(LAUNCH_POS).ifPresent {
-            tag.putDouble("LaunchX", it.x.toDouble())
-            tag.putDouble("LaunchY", it.y.toDouble())
-            tag.putDouble("LaunchZ", it.z.toDouble())
-        }
         tag.putInt("RailTicks", railTicks)
         tag.putInt("RunTicks", runTicks)
         tag.putDouble("RunAccel", runAccel)
@@ -270,7 +287,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         tag.putDouble("RailStartZ", railStart.z)
         tag.putFloat("RailYaw", railYaw)
         tag.putFloat("RailElevation", railElevation)
-        tag.putFloat("ControlsDriftSign", controlsDriftSign)
+        for (node in WingDroneHitZones.Node.values()) tag.putFloat("Damage_" + node.name, nodeDamage[node.ordinal])
+        tag.putDouble("AntennaRange", antennaRange)
+        tag.putDouble("AntennaAnchorX", antennaAnchorX)
+        tag.putDouble("AntennaAnchorZ", antennaAnchorZ)
+        tag.putDouble("EngineHeat", engineHeat)
+        tag.putBoolean("Overheated", overheated)
         tag.putFloat("ControlsKick", controlsKick)
     }
 
@@ -296,12 +318,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         monitorOffTicks = tag.getInt("MonitorOffTicks")
         signalLost = tag.getBoolean("SignalLost")
         lowPowerFalling = tag.getBoolean("LowPowerFall")
-        if (tag.contains("LaunchX")) {
-            entityData.set(
-                LAUNCH_POS,
-                Optional.of(BlockPos.containing(tag.getDouble("LaunchX"), tag.getDouble("LaunchY"), tag.getDouble("LaunchZ")))
-            )
-        }
         if (!tag.contains("Health") && tag.contains("DamageTaken")) {
             // Сохранение до этапа 105: там хранился полученный урон (Health читает база)
             health = getMaxHealth() - tag.getFloat("DamageTaken")
@@ -315,7 +331,14 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         }
         if (tag.contains("RailYaw")) railYaw = tag.getFloat("RailYaw")
         if (tag.contains("RailElevation")) railElevation = tag.getFloat("RailElevation")
-        controlsDriftSign = tag.getFloat("ControlsDriftSign")
+        for (node in WingDroneHitZones.Node.values()) nodeDamage[node.ordinal] = tag.getFloat("Damage_" + node.name)
+        // Без начального увода при загрузке: он уже был в момент повреждения
+        entityData.set(NODE_FLAGS, nodeFlags())
+        antennaRange = tag.getDouble("AntennaRange")
+        antennaAnchorX = tag.getDouble("AntennaAnchorX")
+        antennaAnchorZ = tag.getDouble("AntennaAnchorZ")
+        engineHeat = tag.getDouble("EngineHeat")
+        overheated = tag.getBoolean("Overheated")
         controlsKick = tag.getFloat("ControlsKick")
         previousPropellerAngle = propellerAngle
         previousBank = bank
@@ -349,7 +372,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             // Пустой бак: винт еле крутится и подёргивается (двигатель кашляет перед остановкой)
             else -> {
                 val base = WingDroneLauncherEntity.propellerSpeedFactor(entityData.get(ENGINE_POWER))
-                if (isTankEmpty()) base * NO_FUEL_PROP_FACTOR * (0.7f + 0.3f * Mth.sin(tickCount * 0.8f)) else base
+                if (isEngineChoking()) base * NO_FUEL_PROP_FACTOR * (0.7f + 0.3f * Mth.sin(tickCount * 0.8f)) else base
             }
         }
         if (!propellerPowerInitialized) {
@@ -362,7 +385,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val roughTarget = when {
             isCrashing() || entityData.get(ENGINE_STATE) == ENGINE_STALLED -> 1f
             entityData.get(ENGINE_STATE) == ENGINE_RESTARTING -> 0.9f
-            isTankEmpty() -> 0.6f
+            isEngineChoking() -> 0.6f
             isEngineDamaged() -> 0.7f
             else -> 0f
         }
@@ -377,22 +400,22 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         updateControlSurfaces()
         if (level().isClientSide) {
             WingDroneFlybyClient.tick(this)
+            WingDroneEngineSoundClient.tickNear(this)
             val engineState = entityData.get(ENGINE_STATE)
             if (engineState != lastEngineState) {
                 WingDroneStallClient.onStateChange(this, lastEngineState, engineState)
                 lastEngineState = engineState
             }
-            // Повреждённые рули: в момент повреждения хруст и всплеск искр, дальше редкие искры по аппарату
-            val controlsDamaged = areControlsDamaged()
-            if (controlsDamaged != lastControlsDamaged) {
-                lastControlsDamaged = controlsDamaged
-                if (controlsDamaged) onControlsDamagedClient()
-            }
-            if (controlsDamaged && !isCrashing()) spawnControlSparks()
+            // Повреждённое крыло: в момент повреждения хруст и всплеск искр, дальше редкие искры с этой стороны
+            val wingFlags = entityData.get(NODE_FLAGS) and (FLAG_LEFT_WING or FLAG_RIGHT_WING)
+            if (wingFlags and lastWingFlags.inv() != 0) onControlsDamagedClient()
+            lastWingFlags = wingFlags
+            if (wingFlags != 0 && !isCrashing()) spawnControlSparks()
             // Повреждённый двигатель: те же дым и огонь, что при падении, но из двигателя (обычный выхлоп не нужен)
             when {
                 isCrashing() -> spawnCrashSmoke(position())
                 isEngineDamaged() -> spawnCrashSmoke(getExhaustMuzzle())
+                isOverheated() -> spawnOverheatSmoke(getExhaustMuzzle())
                 else -> spawnExhaustSmoke(engineState)
             }
         }
@@ -469,11 +492,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     override fun engineRunning(): Boolean = !isRemoved && engineFade > ENGINE_FADE_MIN
 
     /**
-     * Громкость ближнего цикла (только клиент). База умножает её на свой разгон 0..3 (VehicleSoundInstance.tick), поэтому
-     * значение делится на 3: в установившемся режиме получается ровно [WingDroneEngineSoundClient.nearVolume].
+     * Базовый звук двигателя (VehicleSoundInstance.EngineSound) заглушён: на высокой скорости его доплер дёргал тон.
+     * Ближний цикл играет WingDroneSmoothEngineSoundInstance (громкость [WingDroneEngineSoundClient.nearVolume]).
      */
-    override fun getEngineSoundVolume(): Float =
-        if (level().isClientSide) WingDroneEngineSoundClient.nearVolume(this) / 3f else 0f
+    override fun getEngineSoundVolume(): Float = 0f
 
     /**
      * Направление камеры оператора [yaw, pitch] с учётом мыши (клиент). Курс и тангаж корпуса интерполируются по partialTicks,
@@ -558,6 +580,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     /** Громкость двигателя 0..1: 1 работает, 0 заглох или связи нет (клиент и сервер). */
     fun getEngineFade(): Float = engineFade
 
+    /** Идёт плавный вход цикла двигателя после перезапуска (кроссфейд со звуком запуска). */
+    fun isRestartFadeIn(): Boolean = slowFadeIn
+
     private fun updateEngineFade() {
         val state = entityData.get(ENGINE_STATE)
         if (fadeLastState == ENGINE_RESTARTING && state == ENGINE_RUNNING) slowFadeIn = true
@@ -568,7 +593,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             // Случайная остановка: цикл быстро затихает и снова нарастает, когда двигатель схватил
             entityData.get(ENGINE_STATE) != ENGINE_RUNNING -> max(0f, engineFade - ENGINE_FADE_STALL_STEP)
             // Пустой бак, двигатель ещё кашляет: звук тихий, пока не заглохнет совсем
-            isTankEmpty() -> engineFade + (NO_FUEL_ENGINE_FADE - engineFade) * 0.2f
+            isEngineChoking() -> engineFade + (NO_FUEL_ENGINE_FADE - engineFade) * 0.2f
             else -> min(1f, engineFade + if (slowFadeIn) ENGINE_FADE_RESTART_RISE_STEP else ENGINE_FADE_RISE_STEP)
         }
         if (engineFade >= 1f) slowFadeIn = false
@@ -586,7 +611,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val target = when (entityData.get(ENGINE_STATE)) {
             ENGINE_STALLED -> 0f
             ENGINE_RESTARTING -> 0.5f
-            else -> if (isTankEmpty()) 0.2f else running
+            else -> if (isEngineChoking()) 0.2f else running
         }
         power += (target - power) * 0.2f
     }
@@ -717,7 +742,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private fun spawnControlSparks() {
         if (tickCount % 8 != 0) return
         val random = level().random
-        val side = if (random.nextBoolean()) 1.0 else -1.0
+        // +1 правое крыло, -1 левое; повреждены оба - по очереди случайно
+        val side = when {
+            !isRightWingDamaged() -> -1.0
+            !isLeftWingDamaged() -> 1.0
+            else -> if (random.nextBoolean()) 1.0 else -1.0
+        }
         val yaw = Math.toRadians(yRot.toDouble())
         // Вправо относительно носа (горизонтально): для yRot = 0 нос смотрит на +Z, право на -X
         val wingX = -cos(yaw) * 0.7 * side
@@ -727,6 +757,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             x + wingX, y + 0.05, z + wingZ,
             (random.nextDouble() - 0.5) * 0.1, 0.03, (random.nextDouble() - 0.5) * 0.1
         )
+    }
+
+    /** Перегретый двигатель: редкий дым без огня (у повреждённого дым гуще и с пламенем). */
+    private fun spawnOverheatSmoke(at: Vec3) {
+        if (tickCount % 4 != 0) return
+        level().addParticle(ParticleTypes.SMOKE, at.x, at.y + 0.1, at.z, 0.0, 0.03, 0.0)
     }
 
     private fun spawnCrashSmoke(at: Vec3) {
@@ -851,10 +887,11 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private fun tickFlight() {
         keepChunkTicking()
         updateSignal()
-        // Перезапуск двигателя после остановки из-за низкой мощности: рычаг мощности вверх (при наличии топлива и связи)
+        // Перезапуск двигателя после остановки из-за низкой мощности: клавиша запуска (при наличии топлива и связи)
         // Сначала работает стартёр (ENGINE_RESTARTING: звук запуска, тяги ещё нет), потом двигатель схватывает и мощность плавно растёт.
         val canRestart = !signalLost && (!hasEnergyStorage() || energy > 0)
-        if (lowPowerFalling && restartTicks == 0 && upInputDown && canRestart) {
+        val startHeld = startInputDown && level().gameTime - lastInputTime <= INPUT_TIMEOUT_TICKS
+        if (lowPowerFalling && restartTicks == 0 && startHeld && canRestart && !isShotUp()) {
             restartTicks = RESTART_STARTER_TICKS
             entityData.set(ENGINE_STATE, ENGINE_RESTARTING)
         }
@@ -874,12 +911,16 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val fuelEmpty = burnFuel()
         // После запуска мощность сама плавно растёт до рабочей (не прыжком), рычаг оператора добавляется сверху
         if (restartRamp) {
-            if (!fuelEmpty && !lowPowerFalling && throttle < LOW_POWER_RESTART_THROTTLE) {
-                throttle = min(throttle + RESTART_RAMP_STEP, LOW_POWER_RESTART_THROTTLE)
+            // Выше порога остановки даже с поднятым в конфиге low_power_percent, иначе двигатель сразу заглохнет снова
+            val target = max(LOW_POWER_RESTART_THROTTLE, lowPowerLimit() + LOW_POWER_MARGIN)
+            if (!fuelEmpty && !lowPowerFalling && throttle < target) {
+                throttle = min(throttle + RESTART_RAMP_STEP, target)
             } else restartRamp = false
         }
         updateLowPower(fuelEmpty)
         val damageState = updateDamageState()
+        updateEngineHeat(fuelEmpty)
+        updateEngineCough(fuelEmpty)
         val shotUp = damageState >= 2
 
         // Нет свежих команд с монитора (вышел, умер, сменил слот): сбрасываем ввод, чтобы он не залипал.
@@ -1080,20 +1121,28 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private fun tickEasy(velocity: Vec3, fuelEmpty: Boolean, damageState: Int): Vec3 {
         // Клавиши: S (forwardInputDown, PITCH_UP) - нос вверх (pitchCmd +1), W (backInputDown, PITCH_DOWN) - нос вниз, как штурвал на себя / от себя.
         // Мышь (stickPitch, плюс = мышь вниз): вниз - нос вниз, вверх - нос вверх, поэтому в pitchCmd (плюс = нос вверх) она входит с минусом.
-        // Повреждённые рули (areControlsDamaged): команды слабее, к крену добавляется увод в сторону
+        // Повреждённое крыло (areControlsDamaged): команды слабее, к крену добавляется увод в сторону этого крыла
         val ap = autopilotCommand()
         val pitchIn = ap?.get(0) ?: ((if (forwardInputDown) 1f else 0f) - (if (backInputDown) 1f else 0f) - stickPitch).coerceIn(-1f, 1f)
         val rollIn = ap?.get(1) ?: ((if (rightInputDown) 1f else 0f) - (if (leftInputDown) 1f else 0f) + stickRoll).coerceIn(-1f, 1f)
         val pitchCmd = pitchIn * controlsAuthority()
         val rollCmd = (rollIn * controlsAuthority() + controlsDrift()).coerceIn(-1f, 1f)
 
+        val throttleBefore = throttle
         if (upInputDown && leverUsable(fuelEmpty)) throttle += 0.006 * POWER_INCREMENT
         if (downInputDown && leverUsable(fuelEmpty)) throttle = max(throttle - 0.006 * POWER_DECREMENT, 0.025)
         if (fuelEmpty) applyNoFuelThrottle()
+        // Перегрев: мощность сама сползает до безопасной и выше не поднимается, пока двигатель не остынет
+        if (overheated) {
+            val limit = min(WingDroneConfig.OVERHEATED_POWER_PERCENT.get(), WingDroneConfig.OVERHEAT_POWER_PERCENT.get()) / 100.0
+            // Перегрев не должен сам глушить двигатель из-за низкой мощности
+            val cap = max(limit, lowPowerLimit() + LOW_POWER_MARGIN)
+            if (throttle > cap) throttle = max(cap, min(throttle, throttleBefore) - OVERHEAT_THROTTLE_DROP)
+        }
         throttle = throttle.coerceIn(0.0, MAX_POWER)
 
         // Крен и разворот
-        // Предельный крен плавно растёт с мощностью: EASY_MAX_BANK на нулевой, до (1 + EASY_BANK_POWER_GAIN) раз больше на полной
+        // Предельный крен плавно растёт с мощностью: EASY_MAX_BANK (18) на нулевой, до (1 + EASY_BANK_POWER_GAIN) раз больше на полной
         val maxBank = EASY_MAX_BANK * (1f + EASY_BANK_POWER_GAIN * throttle.coerceIn(0.0, 1.0).toFloat())
         bodyRoll = Mth.lerp(EASY_ROLL_RESPONSE, Mth.wrapDegrees(bodyRoll), rollCmd * maxBank)
         yRot += bodyRoll / EASY_MAX_BANK * EASY_TURN_RATE * YAW_SPEED
@@ -1116,13 +1165,20 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         if (engineDead) xRot = min(xRot + EASY_NOFUEL_NOSE_DOWN, EASY_NOFUEL_MAX_DIVE)
         val targetSpeed = if (engineDead) EASY_NOFUEL_SPEED_KMH / KMH_PER_BLOCK_TICK / SPEED_SCALE else if (damageState == 1) min(easyTargetSpeed(throttle), easyTargetSpeed(1.0) * damagedSpeedFactor())
             else easyTargetSpeed(throttle)
-        val speed = Mth.lerp(if (engineDead) EASY_NOFUEL_SPEED_RESPONSE else 0.05, velocity.length(), targetSpeed)
+        // Приступ кашля повреждённого двигателя: тяга на это время проваливается
+        val coughing = !engineDead && entityData.get(ENGINE_COUGH)
+        val speed = Mth.lerp(
+            if (engineDead) EASY_NOFUEL_SPEED_RESPONSE else if (coughing) COUGH_SPEED_RESPONSE else 0.05,
+            velocity.length(), if (coughing) targetSpeed * COUGH_SPEED_FACTOR else targetSpeed
+        )
         var result = getForwardVector().scale(speed)
         // Без топлива аппарат снижается, управление остаётся
         if (fuelEmpty) {
             val sink = if (engineDead) EASY_EMPTY_SINK * (EASY_NOFUEL_SINK_START + min(noFuelStalledTicks / EASY_NOFUEL_SINK_RAMP_TICKS, EASY_NOFUEL_SINK_EXTRA))
             else EASY_EMPTY_SINK
             result = result.add(0.0, -sink, 0.0)
+        } else if (coughing) {
+            result = result.add(0.0, -COUGH_SINK, 0.0)
         }
 
         // Приборы: срыва в этом режиме нет
@@ -1223,8 +1279,35 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         return Link.OK
     }
 
-    /** Дальность управления сейчас, исходя из настроек сервера. */
+    /** Дальность управления сейчас: по настройкам сервера, а с повреждённой антенной не больше [antennaRange]. */
     private fun currentControlRange(): Double {
+        val full = fullControlRange()
+        return if (isAntennaDamaged() && antennaRange > 0.0) min(full, antennaRange) else full
+    }
+
+    /**
+     * Повреждённая антенна режет дальность до damaged_antenna_range_percent. Если аппарат в момент попадания уже дальше,
+     * связь не рвётся: предел встаёт чуть впереди него и дальше только сжимается вслед за возвращающимся аппаратом.
+     * Расстояние берётся от точки, где оператор стоял в момент повреждения, поэтому его ходьба предел не сжимает.
+     */
+    private fun updateAntennaRange() {
+        if (!isAntennaDamaged()) {
+            antennaRange = 0.0
+            return
+        }
+        if (antennaRange <= 0.0) {
+            val operator = EntityFindUtil.findPlayer(level(), controllerId) ?: return
+            antennaAnchorX = operator.x
+            antennaAnchorZ = operator.z
+        }
+        val full = fullControlRange()
+        val floor = full * WingDroneConfig.DAMAGED_ANTENNA_RANGE_PERCENT.get() / 100.0
+        val reach = max(floor, Math.hypot(antennaAnchorX - x, antennaAnchorZ - z) + ANTENNA_RANGE_MARGIN)
+        antennaRange = min(if (antennaRange > 0.0) antennaRange else full, reach)
+    }
+
+    /** Дальность управления целого аппарата. */
+    private fun fullControlRange(): Double {
         val cap = WingDroneConfig.MAX_CONTROL_RANGE.get()
         if (cap > 0) return cap.toDouble()
         if (WingDroneConfig.CHUNK_STREAMING.get()) return WingDroneConfig.STREAMING_CONTROL_RANGE.get().toDouble()
@@ -1271,6 +1354,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
                 }
             }
         }
+        updateAntennaRange()
         val range = currentControlRange().toInt()
         if (entityData.get(CONTROL_RANGE) != range) entityData.set(CONTROL_RANGE, range)
         val ceiling = WingDroneConfig.MAX_ALTITUDE.get()
@@ -1370,7 +1454,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
                 if (lowPowerTicks > (WingDroneConfig.LOW_POWER_FALL_SECONDS.get() * TICKS_PER_SECOND).toInt()) {
                     lowPowerFalling = true
                     state = 2
-                    level().playSound(null, x, y, z, ModSounds.WING_DRONE_ENGINE_STOP.get(), SoundSource.NEUTRAL, 2f, 0.9f)
+                    // Звук остановки играет клиент по смене состояния (WingDroneStallClient); серверный дубль давал двойной громкий звук
                 }
             } else {
                 lowPowerTicks = 0
@@ -1399,53 +1483,176 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     /** Состояние низкой мощности для HUD (клиент и сервер): 0 норма, 1 предупреждение, 2 падает из-за неё. */
     fun getLowPowerState(): Int = entityData.get(LOW_POWER_STATE)
 
-    /** Двигатель повреждён (здоровье ниже порога конфига): дым и потеря тяги. Работает и на клиенте. */
+    /** Двигатель повреждён попаданиями: дым, кашель и потеря тяги. Работает и на клиенте. */
     fun isEngineDamaged(): Boolean = entityData.get(DAMAGE_STATE) == 1
 
     /** Подбит: здоровье ниже порога «подбит», управление выключено, аппарат падает. Работает и на клиенте. */
     fun isShotUp(): Boolean = entityData.get(DAMAGE_STATE) >= 2
 
+    /** Двигатель работает с перебоями: пустой бак или приступ кашля после повреждения. Клиент и сервер. */
+    fun isEngineChoking(): Boolean = isTankEmpty() || entityData.get(ENGINE_COUGH)
+
+    fun isAntennaDamaged(): Boolean = entityData.get(NODE_FLAGS) and FLAG_ANTENNA != 0
+
+    /** Камера повреждена (рябь) и камера разбита (нет картинки). */
+    fun isCameraDamaged(): Boolean = entityData.get(NODE_FLAGS) and (FLAG_CAMERA_NOISE or FLAG_CAMERA_DEAD) != 0
+
+    fun isCameraDead(): Boolean = entityData.get(NODE_FLAGS) and FLAG_CAMERA_DEAD != 0
+
+    fun isLeftWingDamaged(): Boolean = entityData.get(NODE_FLAGS) and FLAG_LEFT_WING != 0
+
+    fun isRightWingDamaged(): Boolean = entityData.get(NODE_FLAGS) and FLAG_RIGHT_WING != 0
+
     /**
-     * Состояние повреждения по доле здоровья (только сервер, пороги из конфига) - вместо мгновенной смерти, как у A-10:
-     * повреждённый двигатель срезает тягу и дымит, при совсем малом здоровье включается ветка «подбит».
-     * Возвращает 0 (цел), 1 (двигатель повреждён) или 2 (подбит).
+     * Общее состояние (только сервер): 0 цел, 1 двигатель повреждён, 2 подбит (по доле здоровья всего аппарата).
+     * Отказы узлов определяются не здоровьем, а уроном, пришедшим в сам узел (см. damageNode).
      */
     private fun updateDamageState(): Int {
         val maxHealth = getMaxHealth()
+        // Аппарат полностью отремонтирован: узлы тоже целы
+        if (health >= maxHealth && nodeDamage.any { it > 0f }) {
+            nodeDamage.fill(0f)
+            controlsKick = 0f
+            antennaRange = 0.0
+            entityData.set(NODE_FLAGS, 0)
+        }
         val fraction = if (maxHealth > 0f) health / maxHealth else 1f
         val shotUpAt = WingDroneConfig.SHOT_UP_HEALTH_PERCENT.get() / 100.0
-        val damagedAt = WingDroneConfig.ENGINE_DAMAGE_HEALTH.get()
         val state = when {
             shotUpAt > 0.0 && fraction <= shotUpAt -> 2
-            damagedAt > 0.0 && health <= damagedAt -> 1
+            entityData.get(NODE_FLAGS) and FLAG_ENGINE != 0 -> 1
             else -> 0
         }
         if (entityData.get(DAMAGE_STATE) != state) entityData.set(DAMAGE_STATE, state)
-        // Рули: повреждаются раньше двигателя (по хп из конфига), аппарат остаётся управляемым, но хуже
-        val controlsAt = WingDroneConfig.CONTROLS_DAMAGE_HEALTH.get()
-        val controlsDamaged = controlsAt > 0.0 && health <= controlsAt
-        if (controlsDamaged && controlsDriftSign == 0f) {
-            controlsDriftSign = if (random.nextBoolean()) 1f else -1f
-            // В момент повреждения аппарат заметно кренится в случайную сторону; ниже запас управления (50%) этого увода, так что выровнять можно
-            controlsKick = WingDroneConfig.DAMAGED_CONTROLS_KICK_PERCENT.get() / 100f
-        } else if (controlsKick > 0f) {
+        if (controlsKick != 0f) {
             controlsKick *= CONTROLS_KICK_DECAY
-            if (controlsKick < 0.002f) controlsKick = 0f
+            if (abs(controlsKick) < 0.002f) controlsKick = 0f
         }
-        if (entityData.get(CONTROLS_DAMAGED) != controlsDamaged) entityData.set(CONTROLS_DAMAGED, controlsDamaged)
         return state
     }
 
-    /** Рули повреждены (здоровье ниже порога конфига): слабее управление и увод в сторону. Работает и на клиенте. */
-    fun areControlsDamaged(): Boolean = entityData.get(CONTROLS_DAMAGED)
+    /** Отказавшие узлы по накопленному урону и порогам конфига (порог 0: узел не отказывает). */
+    private fun nodeFlags(): Int {
+        fun broken(node: WingDroneHitZones.Node, limit: Double) = limit > 0.0 && nodeDamage[node.ordinal] >= limit
+        val wing = WingDroneConfig.WING_DAMAGE_LIMIT.get()
+        var flags = 0
+        if (broken(WingDroneHitZones.Node.ENGINE, WingDroneConfig.ENGINE_DAMAGE_LIMIT.get())) flags = flags or FLAG_ENGINE
+        if (broken(WingDroneHitZones.Node.LEFT_WING, wing)) flags = flags or FLAG_LEFT_WING
+        if (broken(WingDroneHitZones.Node.RIGHT_WING, wing)) flags = flags or FLAG_RIGHT_WING
+        if (broken(WingDroneHitZones.Node.ANTENNA, WingDroneConfig.ANTENNA_DAMAGE_LIMIT.get())) flags = flags or FLAG_ANTENNA
+        if (broken(WingDroneHitZones.Node.CAMERA, WingDroneConfig.CAMERA_NOISE_LIMIT.get())) flags = flags or FLAG_CAMERA_NOISE
+        if (broken(WingDroneHitZones.Node.CAMERA, WingDroneConfig.CAMERA_DEAD_LIMIT.get())) flags = flags or FLAG_CAMERA_DEAD
+        return flags
+    }
 
-    /** Доля обычной силы управления: 1 при целых рулях. */
+    /** Урон [amount] пришёл в узел [node]. В момент отказа крыла аппарат резко кренится в его сторону. */
+    private fun damageNode(node: WingDroneHitZones.Node, amount: Float) {
+        nodeDamage[node.ordinal] += amount
+        val old = entityData.get(NODE_FLAGS)
+        val flags = nodeFlags()
+        if (flags == old) return
+        entityData.set(NODE_FLAGS, flags)
+        val new = flags and old.inv()
+        val kick = WingDroneConfig.DAMAGED_CONTROLS_KICK_PERCENT.get() / 100f
+        // Плюс = крен вправо
+        if (new and FLAG_LEFT_WING != 0) controlsKick -= kick
+        if (new and FLAG_RIGHT_WING != 0) controlsKick += kick
+    }
+
+    /**
+     * В какой узел пришёлся урон [source]; null, если у урона нет места (огонь, команда).
+     * Взрыв: узел, ближайший к центру взрыва. Снаряд: по его траектории. Удар вблизи: по взгляду бьющего.
+     */
+    private fun hitNode(source: DamageSource): WingDroneHitZones.Node? {
+        val fwd = getForwardVector()
+        val up = upVector().normalize()
+        val left = up.cross(fwd).normalize()
+        val center = position().add(0.0, COLLISION_CENTER_Y, 0.0)
+        val direct = source.directEntity
+        val explosion = source.`is`(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION) ||
+            source.`is`(com.atsuishio.superbwarfare.init.ModDamageTypes.CUSTOM_EXPLOSION) ||
+            source.`is`(com.atsuishio.superbwarfare.init.ModDamageTypes.PROJECTILE_EXPLOSION) ||
+            source.`is`(com.atsuishio.superbwarfare.init.ModDamageTypes.VEHICLE_EXPLOSION)
+        if (explosion) {
+            val at = source.sourcePosition?.subtract(center) ?: return null
+            return WingDroneHitZones.byPoint(at.dot(left), at.dot(up), at.dot(fwd))
+        }
+        var origin: Vec3
+        val dir: Vec3
+        if (direct is net.minecraft.world.entity.LivingEntity) {
+            origin = direct.eyePosition
+            dir = direct.lookAngle
+        } else if (direct != null) {
+            origin = direct.position()
+            dir = direct.deltaMovement
+            // Пули мода проверяют хитбокс, отодвинутый назад на 5 тиков движения цели (компенсация задержки, см.
+            // ProjectileEntity.getHitResult): тот же сдвиг переносит траекторию на настоящую модель
+            if (direct is com.atsuishio.superbwarfare.entity.projectile.ProjectileEntity) {
+                origin = origin.add((x - xOld) * 5.0, (y - yOld) * 5.0, (z - zOld) * 5.0)
+            }
+        } else return null
+        val at = origin.subtract(center)
+        return WingDroneHitZones.byRay(at.dot(left), at.dot(up), at.dot(fwd), dir.dot(left), dir.dot(up), dir.dot(fwd))
+    }
+
+    /**
+     * Нагрев двигателя (только сервер, раз в тик полёта). Выше overheat_power_percent греется тем быстрее, чем больше мощность
+     * (на 100% перегрев за overheat_seconds, повреждённый двигатель в полтора раза быстрее), ниже порога остывает.
+     */
+    private fun updateEngineHeat(fuelEmpty: Boolean) {
+        val threshold = WingDroneConfig.OVERHEAT_POWER_PERCENT.get() / 100.0
+        val running = !fuelEmpty && entityData.get(ENGINE_STATE) == ENGINE_RUNNING
+        if (running && threshold < 1.0 && throttle > threshold) {
+            val load = ((throttle - threshold) / (1.0 - threshold)).coerceAtMost(1.0)
+            val wear = if (entityData.get(NODE_FLAGS) and FLAG_ENGINE != 0) HEAT_DAMAGED_FACTOR else 1.0
+            val rate = HEAT_MIN_RATE + (1.0 - HEAT_MIN_RATE) * load
+            engineHeat += rate * wear / (WingDroneConfig.OVERHEAT_SECONDS.get() * TICKS_PER_SECOND.toDouble())
+        } else {
+            engineHeat -= if (running) HEAT_COOLING else HEAT_COOLING * 2
+        }
+        engineHeat = engineHeat.coerceIn(0.0, 1.0)
+        if (engineHeat >= 1.0) overheated = true
+        else if (engineHeat <= HEAT_RECOVERED) overheated = false
+        val percent = (engineHeat * 100.0).toInt()
+        if (entityData.get(ENGINE_HEAT) != percent) entityData.set(ENGINE_HEAT, percent)
+        if (entityData.get(ENGINE_OVERHEAT) != overheated) entityData.set(ENGINE_OVERHEAT, overheated)
+    }
+
+    /** Нагрев двигателя, проценты 0..100. Клиент и сервер. */
+    fun getEngineHeat(): Int = entityData.get(ENGINE_HEAT)
+
+    fun isOverheated(): Boolean = entityData.get(ENGINE_OVERHEAT)
+
+    /** Приступы кашля повреждённого или перегретого двигателя (только сервер, раз в тик полёта). */
+    private fun updateEngineCough(fuelEmpty: Boolean) {
+        val active = (entityData.get(NODE_FLAGS) and FLAG_ENGINE != 0 || overheated) && !fuelEmpty && entityData.get(ENGINE_STATE) == ENGINE_RUNNING
+        if (!active) {
+            coughTicks = 0
+            coughWait = 0
+        } else if (coughTicks > 0) {
+            coughTicks--
+        } else if (coughWait > 0) {
+            coughWait--
+        } else {
+            coughTicks = COUGH_MIN_TICKS + random.nextInt(COUGH_EXTRA_TICKS)
+            coughWait = COUGH_MIN_PAUSE + random.nextInt(COUGH_EXTRA_PAUSE)
+        }
+        if (entityData.get(ENGINE_COUGH) != coughTicks > 0) entityData.set(ENGINE_COUGH, coughTicks > 0)
+    }
+
+    /** Повреждено хотя бы одно крыло: слабее управление и увод в его сторону. Работает и на клиенте. */
+    fun areControlsDamaged(): Boolean = isLeftWingDamaged() || isRightWingDamaged()
+
+    /** Доля обычной силы управления: 1 при целых крыльях. */
     private fun controlsAuthority(): Float =
         if (areControlsDamaged()) WingDroneConfig.DAMAGED_CONTROLS_AUTHORITY_PERCENT.get() / 100f else 1f
 
-    /** Постоянная добавка к команде крена с повреждёнными рулями (знак - сторона увода, 0 при целых). */
-    private fun controlsDrift(): Float =
-        if (areControlsDamaged()) controlsDriftSign * (WingDroneConfig.DAMAGED_CONTROLS_DRIFT_PERCENT.get() / 100f + controlsKick) else 0f
+    /** Добавка к команде крена: в сторону повреждённого крыла (оба крыла взаимно гасят увод). */
+    private fun controlsDrift(): Float {
+        if (!areControlsDamaged()) return 0f
+        val side = (if (isRightWingDamaged()) 1f else 0f) - (if (isLeftWingDamaged()) 1f else 0f)
+        return side * WingDroneConfig.DAMAGED_CONTROLS_DRIFT_PERCENT.get() / 100f * DAMAGED_DRIFT_MULTIPLIER + controlsKick
+    }
 
     /** Крен считает сервер (физика A-10, поле [roll]); клиент плавно догоняет синхронизируемое значение по кратчайшей дуге. */
     private fun updateBank() {
@@ -1513,14 +1720,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
 
     fun getBank(partialTick: Float): Float = Mth.rotLerp(partialTick, previousBank, bank)
 
-    /** Точка запуска синхронизируется с клиентом (нужна HUD). Если не задана, расстояние считается от самого аппарата. */
-    fun setLaunchPosition(pos: Vec3) {
-        entityData.set(LAUNCH_POS, Optional.of(BlockPos.containing(pos)))
-    }
-
-    fun getLaunchPosition(): Vec3 =
-        entityData.get(LAUNCH_POS).map { Vec3.atBottomCenterOf(it) }.orElseGet { position() }
-
     /**
      * Подготовка к запуску с пусковой: аппарат стоит в начале рельсы (текущая позиция),
      * направление задаётся углом поворота платформы и углом возвышения направляющей.
@@ -1584,6 +1783,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         if (health <= 0f) {
             destroy()
         } else if (health < before) {
+            hitNode(source)?.let { damageNode(it, before - health) }
             level().playSound(null, x, y, z, net.minecraft.sounds.SoundEvents.ANVIL_LAND, SoundSource.NEUTRAL, 0.4f, 1.8f)
             (level() as? ServerLevel)?.sendParticles(ParticleTypes.CRIT, x, y, z, 6, 0.2, 0.2, 0.2, 0.15)
         }
@@ -1674,6 +1874,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         }
         autopilotOn = autopilot
         processInput((keys.toInt() and 127).toShort())
+        startInputDown = (keys.toInt() and 512) != 0
         // С автопилотом мышь двигает камеру, а не рулит
         val hold = autopilot
         stickPitch = if (!hold && pitch.isFinite()) pitch.coerceIn(-1f, 1f) else 0f
@@ -1714,6 +1915,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     fun clearInput() {
         // Сбрасывается только ручной ввод: выравнивание и автопилот остаются
         processInput(0)
+        startInputDown = false
         stickPitch = 0f
         stickRoll = 0f
         mouseX = 0f
@@ -1965,9 +2167,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val TICKS_PER_SECOND = 20.0
 
         /** Упрощённый полёт: пределы крена и тангажа (градусы), разворот (градусов за тик), отклик за тик. */
-        private const val EASY_MAX_BANK = 22f
-        /** Прибавка предельного крена на полной мощности: 0,5 = до 33 градусов вместо 22. Скорость разворота от предела крена не зависит. */
+        private const val EASY_MAX_BANK = 18f
+        /** Прибавка предельного крена на полной мощности: 0,5 = до 27 градусов вместо 18. Скорость разворота от предела крена не зависит. */
         private const val EASY_BANK_POWER_GAIN = 0.5f
+
+        /** Во сколько раз сильнее постоянный увод в сторону с повреждёнными рулями (поверх damaged_controls_drift_percent). 40/22: при значении конфига 22% увод равен 40%. */
+        private const val DAMAGED_DRIFT_MULTIPLIER = 40f / 22f
         /** Автопилот: усиление по высоте (на блок ошибки), гашение вертикальной скорости, усиление по курсу (на градус), гашение крена. */
         private const val AUTOPILOT_ALT_GAIN = 0.04
         private const val AUTOPILOT_VY_DAMP = 0.8
@@ -1991,12 +2196,45 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         /** Сколько тиков после схода с рельсы система низкой мощности не действует. */
         private const val LOW_POWER_ARM_TICKS = 20
         /** Мощность после перезапуска двигателя, остановленного из-за низкой мощности. */
-        private const val LOW_POWER_RESTART_THROTTLE = 0.25
+        private const val LOW_POWER_RESTART_THROTTLE = 0.20
+        /** Насколько выше порога низкой мощности держится автоматика (перезапуск и перегрев). */
+        private const val LOW_POWER_MARGIN = 0.05
         /** Работа стартёра при перезапуске, тиков (1,2 с), и прирост мощности за тик после запуска (0,16 в секунду). */
         private const val RESTART_STARTER_TICKS = 24
         private const val RESTART_RAMP_STEP = 0.008
-        private const val ENGINE_FADE_RESTART_RISE_STEP = 0.04f
+        /** Цикл двигателя после перезапуска нарастает 36 тиков: 24 тика стартёра + 36 = 3 с звука запуска, переход кончается вместе с ним. */
+        const val ENGINE_FADE_RESTART_RISE_STEP = 1f / 36f
         private const val EASY_EMPTY_SINK = 0.25
+
+        /** Кашель повреждённого двигателя: длительность приступа и пауза между ними (минимум и случайная добавка, тики). */
+        private const val COUGH_MIN_TICKS = 8
+        private const val COUGH_EXTRA_TICKS = 10
+        private const val COUGH_MIN_PAUSE = 40
+        private const val COUGH_EXTRA_PAUSE = 60
+        /** Во время приступа: доля скорости, к которой она падает, быстрота провала и проседание вниз. */
+        private const val COUGH_SPEED_FACTOR = 0.5
+        private const val COUGH_SPEED_RESPONSE = 0.1
+        private const val COUGH_SINK = 0.12
+
+        /** Биты [NODE_FLAGS]. */
+        private const val FLAG_ENGINE = 1
+        private const val FLAG_LEFT_WING = 2
+        private const val FLAG_RIGHT_WING = 4
+        private const val FLAG_ANTENNA = 8
+        private const val FLAG_CAMERA_NOISE = 16
+        private const val FLAG_CAMERA_DEAD = 32
+
+        /** Нагрев: остывание за тик (полное за 20 с), уровень, при котором перегрев снимается, и ускорение у повреждённого. */
+        private const val HEAT_COOLING = 1.0 / 400.0
+        private const val HEAT_RECOVERED = 0.6
+        private const val HEAT_DAMAGED_FACTOR = 1.5
+        /** Скорость нагрева сразу над порогом, доля от скорости на 100%: при 0.5 и 15 с на 100% выходит 20 с на 90%. */
+        private const val HEAT_MIN_RATE = 0.5
+        /** Как быстро падает мощность при перегреве, доля за тик. */
+        private const val OVERHEAT_THROTTLE_DROP = 0.02
+
+        /** Запас впереди аппарата, когда антенна повреждена далеко от оператора, блоки. */
+        private const val ANTENNA_RANGE_MARGIN = 120.0
         /** Двигатель заглох без топлива (упрощённый полёт): скорость планирования, км/ч, и как быстро к ней идёт скорость. */
         private const val EASY_NOFUEL_SPEED_KMH = 15.0
         private const val EASY_NOFUEL_SPEED_RESPONSE = 0.08
@@ -2121,9 +2359,23 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val DAMAGE_STATE: EntityDataAccessor<Int> =
             SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
 
-        /** Рули повреждены: для HUD и эффектов на клиенте. Порог берёт сервер из конфига. */
+        /** Отказавшие узлы (биты FLAG_*): для физики, HUD и эффектов на клиенте. */
         @JvmField
-        val CONTROLS_DAMAGED: EntityDataAccessor<Boolean> =
+        val NODE_FLAGS: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
+        /** Нагрев двигателя в процентах и флаг перегрева. */
+        @JvmField
+        val ENGINE_HEAT: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.INT)
+
+        @JvmField
+        val ENGINE_OVERHEAT: EntityDataAccessor<Boolean> =
+            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.BOOLEAN)
+
+        /** Сейчас идёт приступ кашля повреждённого двигателя. */
+        @JvmField
+        val ENGINE_COUGH: EntityDataAccessor<Boolean> =
             SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.BOOLEAN)
 
         /** Низкая мощность для клиента (HUD, зуммер): 0 норма, 1 предупреждение, 2 аппарат падает из-за неё. */
@@ -2259,9 +2511,5 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         @JvmStatic
         fun controlRange(viewDistanceChunks: Int): Double =
             ((viewDistanceChunks - 1) * 16.0).coerceAtLeast(48.0)
-
-        @JvmField
-        val LAUNCH_POS: EntityDataAccessor<Optional<BlockPos>> =
-            SynchedEntityData.defineId(WingDroneEntity::class.java, EntityDataSerializers.OPTIONAL_BLOCK_POS)
     }
 }
