@@ -36,7 +36,8 @@ object WingDroneEngineSoundClient {
     fun tickNear(drone: WingDroneEntity) {
         if (!drone.engineRunning()) return
         val current = drone.nearEngineSound as? WingDroneSmoothEngineSoundInstance
-        if (current != null && !current.isStopped) return
+        // isStopped сам по себе не признак «играет»: пропущенный движком звук никогда не стартует и не помечается остановленным
+        if (current != null && !current.isStopped && Minecraft.getInstance().soundManager.isActive(current)) return
         val instance = WingDroneSmoothEngineSoundInstance(drone)
         drone.nearEngineSound = instance
         Minecraft.getInstance().soundManager.play(instance)

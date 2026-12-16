@@ -63,7 +63,6 @@ object WingDroneControlClient {
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) railKeys = (railKeys.toInt() or 16).toShort()
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) railKeys = (railKeys.toInt() or 32).toShort()
                 if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.LAUNCH)) railKeys = (railKeys.toInt() or 64).toShort()
-                if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.ENGINE_START)) railKeys = (railKeys.toInt() or 512).toShort()
                 sendPacketToServer(WingDroneMovementMessage(railKeys, 0f, 0f))
                 lastKeys = railKeys
                 return
@@ -87,8 +86,6 @@ object WingDroneControlClient {
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.PITCH_DOWN)) keys = (keys.toInt() or 8).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_UP)) keys = (keys.toInt() or 16).toShort()
         if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.THROTTLE_DOWN)) keys = (keys.toInt() or 32).toShort()
-        // Бит 512: запуск заглохшего двигателя
-        if (WingDroneKeyMappings.isHeld(WingDroneKeyMappings.ENGINE_START)) keys = (keys.toInt() or 512).toShort()
         // Клавиша выравнивания переключает режим по нажатию (не по удержанию). Бит 128 = выравнивание ВЫКЛючено.
         val levelDown = WingDroneKeyMappings.isHeld(WingDroneKeyMappings.AUTO_LEVEL)
         // Рули повреждены: выравнивание и автопилот сами выключаются и не включаются (сервер делает то же самое)
