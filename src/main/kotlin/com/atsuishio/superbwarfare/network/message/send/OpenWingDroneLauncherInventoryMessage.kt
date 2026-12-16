@@ -5,7 +5,7 @@ import com.atsuishio.superbwarfare.network.PayloadContext
 import com.atsuishio.superbwarfare.network.ServerPacketPayload
 import com.atsuishio.superbwarfare.tools.TraceTool
 
-/** Shift+E при взгляде на пусковую «Wing Drone» с аппаратом на рельсе: открыть инвентарь пусковой (батареи и прочее). */
+/** Shift+E при взгляде на пусковую «Wing Drone» (аппарат на рельсе не нужен): открыть инвентарь пусковой (батареи и прочее). */
 object OpenWingDroneLauncherInventoryMessage : ServerPacketPayload() {
     override fun PayloadContext.handler() {
         val player = sender()
