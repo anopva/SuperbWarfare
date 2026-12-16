@@ -43,7 +43,7 @@ public class WingDroneEngineSoundInstance extends AbstractTickableSoundInstance 
         this.x = launcher.getX();
         this.y = launcher.getY();
         this.z = launcher.getZ();
-        if (fadeOut < 0 && !launcher.isEngineIgnited()) fadeOut = 0;
+        if (fadeOut < 0 && !launcher.isEngineRunning()) fadeOut = 0;
         if (fadeOut >= 0) {
             // Двигатель остановлен: громкость быстро затихает, тон идёт вниз (параллельно играет звук остановки)
             fadeOut++;

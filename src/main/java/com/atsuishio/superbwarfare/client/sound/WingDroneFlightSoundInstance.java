@@ -25,7 +25,8 @@ public final class WingDroneFlightSoundInstance extends AbstractTickableSoundIns
         this.wingDrone = wingDrone;
         this.looping = true;
         this.delay = 0;
-        this.volume = 0.0F;
+        // Не 0: SoundEngine.play пропускает звук с нулевой громкостью на старте (canStartSilent = false), и цикл не играл бы никогда
+        this.volume = 0.01F;
         this.x = wingDrone.getX();
         this.y = wingDrone.getY();
         this.z = wingDrone.getZ();
