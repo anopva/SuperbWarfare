@@ -140,9 +140,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private var controllerId: String = "none"
     private var lastInputTime = 0L
 
-    /** Сервер: зажата клавиша запуска двигателя. Не сохраняется. */
-    private var startInputDown = false
-
     /** Клиент: ближний цикл двигателя (WingDroneSmoothEngineSoundInstance); тип Any, чтобы сервер не грузил клиентский класс. */
     @JvmField var nearEngineSound: Any? = null
 
@@ -838,7 +835,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val cost = (WingDroneConfig.ENERGY_COST_RATE.get() * abs(throttle) * EASY_FUEL_FACTOR).toInt()
         val empty = energy <= cost || energy <= 0
         if (!empty) consumeEnergy(cost)
-        // Пустой бак: первые NO_FUEL_STALL_TICKS двигатель ещё «кашляет» (рычаг до 10%, винт еле крутится, звук тихий и низкий),
+        // Пустой бак: первые NO_FUEL_STALL_TICKS двигатель ещё «кашляет» (рычаг до 5%, винт еле крутится, звук тихий и низкий),
         // потом глохнет совсем: звук остановки, винт встаёт, тяги нет. С энергией счётчик быстро обнуляется.
         noFuelTicks = if (empty) min(noFuelTicks + 1, NO_FUEL_STALL_TICKS) else max(noFuelTicks - 2, 0)
         // Сколько тиков двигатель уже заглох без топлива: от этого растёт снижение и нос уходит вниз (см. tickEasy)
@@ -861,7 +858,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private fun leverUsable(fuelEmpty: Boolean): Boolean = !fuelEmpty || noFuelTicks < NO_FUEL_STALL_TICKS
 
     /**
-     * Пустой бак: мощность не поднимается выше [NO_FUEL_MAX_POWER] (10%), лишнее быстро убирается; когда двигатель заглох,
+     * Пустой бак: мощность не поднимается выше [NO_FUEL_MAX_POWER] (5%), лишнее быстро убирается; когда двигатель заглох,
      * тяга сходит на нет. Вызывается после обработки рычага.
      */
     private fun applyNoFuelThrottle() {
@@ -887,11 +884,10 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     private fun tickFlight() {
         keepChunkTicking()
         updateSignal()
-        // Перезапуск двигателя после остановки из-за низкой мощности: клавиша запуска (при наличии топлива и связи)
+        // Перезапуск двигателя после остановки из-за низкой мощности: рычаг мощности вверх (при наличии топлива и связи)
         // Сначала работает стартёр (ENGINE_RESTARTING: звук запуска, тяги ещё нет), потом двигатель схватывает и мощность плавно растёт.
         val canRestart = !signalLost && (!hasEnergyStorage() || energy > 0)
-        val startHeld = startInputDown && level().gameTime - lastInputTime <= INPUT_TIMEOUT_TICKS
-        if (lowPowerFalling && restartTicks == 0 && startHeld && canRestart && !isShotUp()) {
+        if (lowPowerFalling && restartTicks == 0 && upInputDown && canRestart) {
             restartTicks = RESTART_STARTER_TICKS
             entityData.set(ENGINE_STATE, ENGINE_RESTARTING)
         }
@@ -911,10 +907,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         val fuelEmpty = burnFuel()
         // После запуска мощность сама плавно растёт до рабочей (не прыжком), рычаг оператора добавляется сверху
         if (restartRamp) {
-            // Выше порога остановки даже с поднятым в конфиге low_power_percent, иначе двигатель сразу заглохнет снова
-            val target = max(LOW_POWER_RESTART_THROTTLE, lowPowerLimit() + LOW_POWER_MARGIN)
-            if (!fuelEmpty && !lowPowerFalling && throttle < target) {
-                throttle = min(throttle + RESTART_RAMP_STEP, target)
+            if (!fuelEmpty && !lowPowerFalling && throttle < LOW_POWER_RESTART_THROTTLE) {
+                throttle = min(throttle + RESTART_RAMP_STEP, LOW_POWER_RESTART_THROTTLE)
             } else restartRamp = false
         }
         updateLowPower(fuelEmpty)
@@ -996,10 +990,13 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         entityData.set(FLIGHT_TICKS, flightTicks)
 
         // Первые тики после схода с рельсы: прежнее движение по коробке сущности (она блокирует проход сквозь соседние блоки),
-        // но без взрыва. Дальше свободное движение с точной проверкой по форме модели (см. findImpact).
+        // без взрыва от блоков, но игроки, мобы, техника и другие аппараты и тут взрывают аппарат (проверка только по сущностям).
+        // Дальше свободное движение с точной проверкой по форме модели (см. findImpact).
         var impact: Impact? = null
         if (flightTicks <= COLLISION_GRACE_TICKS) {
+            val start = position()
             if (WingDroneConfig.PASS_THROUGH_LEAVES.get()) moveIgnoringLeaves(deltaMovement) else move(MoverType.SELF, deltaMovement)
+            impact = findImpact(start, position(), false)
         } else {
             val from = position()
             if (!level().worldBorder.isWithinBounds(boundingBox.move(deltaMovement))) {
@@ -1018,8 +1015,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             shotDown()
             return
         }
-        if (flightTicks <= COLLISION_GRACE_TICKS) return
-        if (handleFluidContact()) return
+        // Вода и лава в первые тики после схода с рельсы не считаются (старт у воды), блоки тоже: см. выше
+        if (flightTicks > COLLISION_GRACE_TICKS && handleFluidContact()) return
         // Любое касание на любой скорости (блок, земля, существо, техника, другой аппарат) отнимает всё здоровье
         if (impact != null) {
             (impact.entity as? WingDroneEntity)?.shotDown()
@@ -1066,12 +1063,13 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
      * путь делится на шаги по COLLISION_STEP блока, чтобы тонкие блоки (ковёр, люк, плита) не пропускались на скорости.
      * В каждом шаге точки корпуса проверяются на попадание в формы столкновения блоков и в коробки сущностей, а у другого аппарата ещё
      * и по расстоянию между точками форм. Касание на любой скорости, в том числе почти нулевой, считается ударом.
+     * При includeBlocks = false блоки не проверяются (первые тики после схода с рельсы), остаются только сущности.
      * Возвращает первое место удара или null.
      */
-    private fun findImpact(from: Vec3, to: Vec3): Impact? {
+    private fun findImpact(from: Vec3, to: Vec3, includeBlocks: Boolean = true): Impact? {
         val region = AABB(from, to).inflate(COLLISION_RADIUS)
         val blocks = ArrayList<AABB>()
-        for (shape in collectSolidShapes(level(), this, region)) blocks.addAll(shape.toAabbs())
+        if (includeBlocks) for (shape in collectSolidShapes(level(), this, region)) blocks.addAll(shape.toAabbs())
         val others = level().getEntities(this, region) { isObstacle(it) }
         if (blocks.isEmpty() && others.isEmpty()) return null
 
@@ -1142,7 +1140,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         throttle = throttle.coerceIn(0.0, MAX_POWER)
 
         // Крен и разворот
-        // Предельный крен плавно растёт с мощностью: EASY_MAX_BANK (18) на нулевой, до (1 + EASY_BANK_POWER_GAIN) раз больше на полной
+        // Предельный крен плавно растёт с мощностью: EASY_MAX_BANK (15) на нулевой, до (1 + EASY_BANK_POWER_GAIN) раз больше на полной
         val maxBank = EASY_MAX_BANK * (1f + EASY_BANK_POWER_GAIN * throttle.coerceIn(0.0, 1.0).toFloat())
         bodyRoll = Mth.lerp(EASY_ROLL_RESPONSE, Mth.wrapDegrees(bodyRoll), rollCmd * maxBank)
         yRot += bodyRoll / EASY_MAX_BANK * EASY_TURN_RATE * YAW_SPEED
@@ -1874,7 +1872,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         }
         autopilotOn = autopilot
         processInput((keys.toInt() and 127).toShort())
-        startInputDown = (keys.toInt() and 512) != 0
         // С автопилотом мышь двигает камеру, а не рулит
         val hold = autopilot
         stickPitch = if (!hold && pitch.isFinite()) pitch.coerceIn(-1f, 1f) else 0f
@@ -1915,7 +1912,6 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     fun clearInput() {
         // Сбрасывается только ручной ввод: выравнивание и автопилот остаются
         processInput(0)
-        startInputDown = false
         stickPitch = 0f
         stickRoll = 0f
         mouseX = 0f
@@ -2112,8 +2108,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val ENGINE_FADE_STALL_STEP = 0.12f
         private const val ENGINE_FADE_CRASH_STEP = 0.05f
 
-        /** Пустой бак: потолок рычага (10%), через сколько тиков двигатель глохнет (2,5 с), скорость винта и громкость звука до остановки. */
-        private const val NO_FUEL_MAX_POWER = 0.10
+        /** Пустой бак: потолок рычага (5%), через сколько тиков двигатель глохнет (2,5 с), скорость винта и громкость звука до остановки. */
+        private const val NO_FUEL_MAX_POWER = 0.05
         private const val NO_FUEL_STALL_TICKS = 50
         /** Множитель мощности за тик после остановки двигателя без топлива (раньше 0.97: затухала слишком долго). */
         private const val NO_FUEL_STALL_DECAY = 0.85
@@ -2167,8 +2163,8 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val TICKS_PER_SECOND = 20.0
 
         /** Упрощённый полёт: пределы крена и тангажа (градусы), разворот (градусов за тик), отклик за тик. */
-        private const val EASY_MAX_BANK = 18f
-        /** Прибавка предельного крена на полной мощности: 0,5 = до 27 градусов вместо 18. Скорость разворота от предела крена не зависит. */
+        private const val EASY_MAX_BANK = 15f
+        /** Прибавка предельного крена на полной мощности: 0,5 = до 22,5 градуса вместо 15. Скорость разворота от предела крена не зависит. */
         private const val EASY_BANK_POWER_GAIN = 0.5f
 
         /** Во сколько раз сильнее постоянный увод в сторону с повреждёнными рулями (поверх damaged_controls_drift_percent). 40/22: при значении конфига 22% увод равен 40%. */
@@ -2196,7 +2192,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         /** Сколько тиков после схода с рельсы система низкой мощности не действует. */
         private const val LOW_POWER_ARM_TICKS = 20
         /** Мощность после перезапуска двигателя, остановленного из-за низкой мощности. */
-        private const val LOW_POWER_RESTART_THROTTLE = 0.20
+        private const val LOW_POWER_RESTART_THROTTLE = 0.25
         /** Насколько выше порога низкой мощности держится автоматика (перезапуск и перегрев). */
         private const val LOW_POWER_MARGIN = 0.05
         /** Работа стартёра при перезапуске, тиков (1,2 с), и прирост мощности за тик после запуска (0,16 в секунду). */
