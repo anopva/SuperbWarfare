@@ -75,8 +75,6 @@ public abstract class CameraMixin {
                     // Мышь двигает камеру относительно рельсы так же, как у летящего аппарата
                     WingDroneCameraClient.applyMouse(player);
                     float[] railView = WingDroneCameraClient.composeView(aimYaw, -elevation);
-                    Vec3 railForward = Vec3.directionFromRotation(-elevation, aimYaw);
-                    Vec3 railUp = Vec3.directionFromRotation(-elevation - 90f, aimYaw);
                     CameraType cameraType = mc.options.getCameraType();
                     if (cameraType == CameraType.FIRST_PERSON) {
                         // Бортовая точка на оси направляющей — без глобального смещения по X/Z.
@@ -86,21 +84,15 @@ public abstract class CameraMixin {
                                 aimYaw, -elevation, 0.0F, railView[0], railView[1])
                                 .add(WingDroneCameraClient.launchOffset(0, partialTicks, aimYaw, -elevation));
                         setPosition(eye.x, eye.y, eye.z);
-                    } else if (cameraType == CameraType.THIRD_PERSON_FRONT) {
-                        setRotation(railView[0] + 180.0F, -railView[1]);
-                        double d = WingDroneCameraClient.thirdPersonDistance();
-                        Vec3 p = WingDroneCameraClient.clipCamera(start, new Vec3(
-                                start.x + railForward.x * d + railUp.x * 1.1,
-                                start.y + railForward.y * d + railUp.y * 1.1,
-                                start.z + railForward.z * d + railUp.z * 1.1));
-                        setPosition(p.x, p.y, p.z);
                     } else {
-                        setRotation(railView[0], railView[1]);
+                        // Внешний вид как в полёте: центр модели на линии взгляда, камера на том же расстоянии перед ней или за ней
+                        boolean front = cameraType == CameraType.THIRD_PERSON_FRONT;
+                        setRotation(front ? railView[0] + 180.0F : railView[0], front ? -railView[1] : railView[1]);
+                        Vec3 center = start.add(0.0, WingDroneCameraClient.MODEL_CENTER_Y, 0.0)
+                                .add(WingDroneCameraClient.launchOffset(0, partialTicks, aimYaw, -elevation));
+                        Vec3 forward = Vec3.directionFromRotation(railView[1], railView[0]);
                         double d = WingDroneCameraClient.thirdPersonDistance();
-                        Vec3 p = WingDroneCameraClient.clipCamera(start, new Vec3(
-                                start.x - railForward.x * d + railUp.x * 1.1,
-                                start.y - railForward.y * d + railUp.y * 1.1,
-                                start.z - railForward.z * d + railUp.z * 1.1));
+                        Vec3 p = WingDroneCameraClient.clipCamera(center, center.add(forward.scale(front ? d : -d)));
                         setPosition(p.x, p.y, p.z);
                     }
                     Camera camera = (Camera) (Object) this;
