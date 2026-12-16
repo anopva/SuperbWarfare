@@ -6,6 +6,7 @@ import com.atsuishio.superbwarfare.entity.living.DPSGeneratorEntity
 import com.atsuishio.superbwarfare.entity.living.TargetEntity
 import com.atsuishio.superbwarfare.entity.mixin.ICustomKnockback
 import com.atsuishio.superbwarfare.entity.mixin.OBBHitter
+import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
 import com.atsuishio.superbwarfare.init.ModItems
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.item.misc.TranscriptItem
@@ -66,13 +67,19 @@ interface IAdvancedHitDetection {
     fun findEntitiesOnPath(startVec: Vec3, endVec: Vec3): MutableList<EntityResult> {
         if (this !is Projectile) return mutableListOf()
         val hitEntities: MutableList<EntityResult> = arrayListOf()
-        val entities = this.level().getEntities(
-            this,
-            this.boundingBox
-                .expandTowards(this.deltaMovement)
-                .inflate(1.0),
+        val pathBox = this.boundingBox
+            .expandTowards(this.deltaMovement)
+            .inflate(1.0)
+        val entities: MutableList<Entity> = ArrayList(this.level().getEntities(this, pathBox, PROJECTILE_TARGETS))
+        // Wing Drone проверяется по хитбоксу, отодвинутому назад на задержку стрелка (WingDroneEntity.lagCompensatedBox),
+        // поэтому его ищем шире обычного: настоящее положение аппарата может быть далеко от пути пули
+        for (drone in this.level().getEntitiesOfClass(
+            WingDroneEntity::class.java,
+            pathBox.inflate(WingDroneEntity.LAG_SEARCH_RADIUS),
             PROJECTILE_TARGETS
-        )
+        )) {
+            if (!entities.contains(drone)) entities.add(drone)
+        }
         for (entity in entities) {
             if (entity == this.owner || this.owner != null
                 && (entity == this.owner!!.vehicle || entity.getRootVehicle() === this.owner!!.getRootVehicle())
@@ -142,6 +149,9 @@ interface IAdvancedHitDetection {
             } else if (collisionHitPos != null) {
                 hitPos = collisionHitPos
             }
+        } else if (entity is WingDroneEntity) {
+            // Wing Drone: хитбокс там, где аппарат видит стрелок (пинг плюс запаздывание картинки)
+            hitPos = entity.lagCompensatedBox(WingDroneEntity.lagTicksFor(this.owner)).clip(startVec, endVec).orElse(null)
         } else {
             var boundingBox = entity.boundingBox
             var velocity = Vec3(entity.x - entity.xOld, entity.y - entity.yOld, entity.z - entity.zOld)

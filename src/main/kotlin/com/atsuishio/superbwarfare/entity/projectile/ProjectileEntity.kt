@@ -11,6 +11,7 @@ import com.atsuishio.superbwarfare.entity.getValue
 import com.atsuishio.superbwarfare.entity.living.DPSGeneratorEntity
 import com.atsuishio.superbwarfare.entity.living.TargetEntity
 import com.atsuishio.superbwarfare.entity.mixin.OBBHitter
+import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
 import com.atsuishio.superbwarfare.entity.projectile.IAdvancedHitDetection.Companion.rayTraceBlocksWithFluid
 import com.atsuishio.superbwarfare.entity.projectile.IBulletProperties.Companion.DEFAULT_B
 import com.atsuishio.superbwarfare.entity.projectile.IBulletProperties.Companion.DEFAULT_G
@@ -259,6 +260,9 @@ open class ProjectileEntity(entityType: EntityType<out ProjectileEntity>, level:
                 val acc = OBBHitter.getInstance(this)
                 acc.`sbw$setCurrentHitPart`(obb.part)
             }
+        } else if (entity is WingDroneEntity) {
+            // Wing Drone: хитбокс там, где аппарат видит стрелок (пинг плюс запаздывание картинки)
+            hitPos = entity.lagCompensatedBox(WingDroneEntity.lagTicksFor(this.owner)).clip(startVec, endVec).orElse(null)
         } else {
             var boundingBox = entity.boundingBox
             var velocity = Vec3(entity.x - entity.xOld, entity.y - entity.yOld, entity.z - entity.zOld)
