@@ -1097,16 +1097,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     /**
      * Открывает инвентарь пусковой (вызывается по Shift+E, см. OpenWingDroneLauncherInventoryMessage).
-     * Работает только пока аппарат лежит на рельсе.
+     * Открывается всегда, есть аппарат на рельсе или нет (батареи можно положить заранее).
      */
     fun openInventory(player: Player) {
         if (player !is ServerPlayer || player.isSpectator) return
-        if (!hasDrone()) {
-            player.displayClientMessage(
-                Component.translatable("tips.superbwarfare.wing_drone_launcher.need_drone").withStyle(ChatFormatting.YELLOW), true
-            )
-            return
-        }
         openMenu(player)
     }
 
@@ -1179,6 +1173,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             railThrottleInput = 0
             launchRequestUntil = 0L
             launchPressPending = false
+            // Состояние прежнего аппарата (заглох без топлива, пауза после отказа взлёта, подсказки) новому не передаётся
+            engineDiedNoEnergy = false
+            launchRetryTick = 0L
+            noEnergyHintTick = 0L
             setRailPower(0.0)
             return
         }
