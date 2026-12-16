@@ -48,9 +48,16 @@ public final class WingDroneFlightSoundInstance extends AbstractTickableSoundIns
         intro = Math.min(1.0F, intro + 0.1F);
         smoothVolume += (WingDroneEngineSoundClient.farVolume(wingDrone) * intro - smoothVolume) * 0.3F;
         this.volume = smoothVolume;
-        float basePitch = Mth.clamp(0.82F + (float) wingDrone.getDeltaMovement().length() * 0.28F, 0.8F, 1.15F);
-        float targetPitch = Mth.clamp(basePitch - (1.0F - engineFade) * 0.3F, 0.5F, 2.0F);
-        smoothPitch = smoothPitch < 0.0F ? targetPitch : smoothPitch + (targetPitch - smoothPitch) * 0.12F;
+        // Тон берём у ближнего цикла (там же доплер), а не считаем свой: у обоих циклов основная частота одна (около 104 Гц), и при разном
+        // тоне (ближний 0,6-1,5 с доплером до 10%, дальний 0,8-1,15) они давали биения около 10 и 20 Гц, на слух сильное дёрганье.
+        // Своя формула остаётся запасной, пока ближнего цикла нет.
+        if (wingDrone.nearEngineSound instanceof WingDroneSmoothEngineSoundInstance near && !near.isStopped()) {
+            smoothPitch = near.getPitch();
+        } else {
+            float basePitch = Mth.clamp(0.82F + (float) wingDrone.getDeltaMovement().length() * 0.28F, 0.8F, 1.15F);
+            float targetPitch = Mth.clamp(basePitch - (1.0F - engineFade) * 0.3F, 0.5F, 2.0F);
+            smoothPitch = smoothPitch < 0.0F ? targetPitch : smoothPitch + (targetPitch - smoothPitch) * 0.12F;
+        }
         this.pitch = smoothPitch;
     }
 }
