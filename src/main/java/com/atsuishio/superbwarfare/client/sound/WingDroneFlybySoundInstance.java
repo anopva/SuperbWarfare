@@ -12,6 +12,10 @@ import net.minecraft.sounds.SoundSource;
  */
 public final class WingDroneFlybySoundInstance extends AbstractTickableSoundInstance {
     private final WingDroneEntity wingDrone;
+    private final float baseVolume;
+    /** После удаления аппарата звук затихает за несколько тиков, а не обрывается. */
+    private int fadeOut = 0;
+    private static final int FADE_OUT_TICKS = 6;
 
     public WingDroneFlybySoundInstance(WingDroneEntity wingDrone, SoundEvent event, float volume, float pitch) {
         super(event, SoundSource.NEUTRAL, wingDrone.level().getRandom());
@@ -19,6 +23,7 @@ public final class WingDroneFlybySoundInstance extends AbstractTickableSoundInst
         this.looping = false;
         this.delay = 0;
         this.volume = volume;
+        this.baseVolume = volume;
         this.pitch = pitch;
         this.x = wingDrone.getX();
         this.y = wingDrone.getY();
@@ -28,7 +33,13 @@ public final class WingDroneFlybySoundInstance extends AbstractTickableSoundInst
     @Override
     public void tick() {
         if (wingDrone.isRemoved()) {
-            stop();
+            fadeOut++;
+            float k = 1.0F - fadeOut / (float) FADE_OUT_TICKS;
+            if (k <= 0.0F) {
+                stop();
+            } else {
+                this.volume = baseVolume * k;
+            }
         }
     }
 }

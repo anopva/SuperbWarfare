@@ -16,6 +16,9 @@ public final class WingDroneFlightSoundInstance extends AbstractTickableSoundIns
     private final WingDroneEntity wingDrone;
     /** Плавное включение звука при появлении аппарата (около полсекунды), без щелчка при смене с пусковой. */
     private float intro = 0.0F;
+    /** Сглаженные громкость и тон: скорость и расстояние меняются от тика к тику рывками, на слух это дёрганье. */
+    private float smoothVolume = 0.0F;
+    private float smoothPitch = -1.0F;
 
     public WingDroneFlightSoundInstance(WingDroneEntity wingDrone, SoundEvent event) {
         super(event, SoundSource.NEUTRAL, wingDrone.level().getRandom());
@@ -42,8 +45,11 @@ public final class WingDroneFlightSoundInstance extends AbstractTickableSoundIns
 
         float engineFade = wingDrone.getEngineFade();
         intro = Math.min(1.0F, intro + 0.1F);
-        this.volume = WingDroneEngineSoundClient.farVolume(wingDrone) * intro;
+        smoothVolume += (WingDroneEngineSoundClient.farVolume(wingDrone) * intro - smoothVolume) * 0.3F;
+        this.volume = smoothVolume;
         float basePitch = Mth.clamp(0.82F + (float) wingDrone.getDeltaMovement().length() * 0.28F, 0.8F, 1.15F);
-        this.pitch = Mth.clamp(basePitch - (1.0F - engineFade) * 0.3F, 0.5F, 2.0F);
+        float targetPitch = Mth.clamp(basePitch - (1.0F - engineFade) * 0.3F, 0.5F, 2.0F);
+        smoothPitch = smoothPitch < 0.0F ? targetPitch : smoothPitch + (targetPitch - smoothPitch) * 0.12F;
+        this.pitch = smoothPitch;
     }
 }

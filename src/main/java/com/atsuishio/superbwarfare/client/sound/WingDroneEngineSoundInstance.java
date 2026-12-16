@@ -16,6 +16,10 @@ import net.minecraft.util.Mth;
 public class WingDroneEngineSoundInstance extends AbstractTickableSoundInstance {
     private final WingDroneLauncherEntity launcher;
     private final boolean far;
+    /** Сглаженный тон и затухание при остановке двигателя (без резкого обрыва цикла). */
+    private float smoothPitch = -1.0f;
+    private int fadeOut = -1;
+    private static final int FADE_OUT_TICKS = 8;
 
     public WingDroneEngineSoundInstance(WingDroneLauncherEntity launcher, SoundEvent sound, boolean far) {
         super(sound, SoundSource.NEUTRAL, launcher.level().getRandom());
@@ -32,13 +36,25 @@ public class WingDroneEngineSoundInstance extends AbstractTickableSoundInstance 
     @Override
     public void tick() {
         var player = Minecraft.getInstance().player;
-        if (launcher.isRemoved() || player == null || !launcher.isEngineRunning()) {
+        if (launcher.isRemoved() || player == null) {
             this.stop();
             return;
         }
         this.x = launcher.getX();
         this.y = launcher.getY();
         this.z = launcher.getZ();
+        if (fadeOut < 0 && !launcher.isEngineIgnited()) fadeOut = 0;
+        if (fadeOut >= 0) {
+            // Двигатель остановлен: громкость быстро затихает, тон идёт вниз (параллельно играет звук остановки)
+            fadeOut++;
+            if (fadeOut >= FADE_OUT_TICKS) {
+                this.stop();
+                return;
+            }
+            this.volume *= 0.65f;
+            this.pitch = Math.max(0.4f, this.pitch - 0.02f);
+            return;
+        }
 
         // Громкость и тон нарастают вместе с оборотами винта (та же кривая smootherstep, что у угла винта):
         // двигатель заводится с низкого тона и тихо, без резкого включения «свирепого» звука.
@@ -61,6 +77,8 @@ public class WingDroneEngineSoundInstance extends AbstractTickableSoundInstance 
         float powerFactor = WingDroneLauncherEntity.propellerSpeedFactor(launcher.getRailPower());
         float targetVolume = Math.max(0.0001f, rise * distFactor * (0.4f + 0.6f * powerFactor));
         this.volume += (targetVolume - this.volume) * 0.35f;
-        this.pitch = (0.55f + 0.45f * rpm) * (0.75f + 0.25f * powerFactor);
+        float targetPitch = (0.55f + 0.45f * rpm) * (0.75f + 0.25f * powerFactor);
+        smoothPitch = smoothPitch < 0.0f ? targetPitch : smoothPitch + (targetPitch - smoothPitch) * 0.2f;
+        this.pitch = smoothPitch;
     }
 }

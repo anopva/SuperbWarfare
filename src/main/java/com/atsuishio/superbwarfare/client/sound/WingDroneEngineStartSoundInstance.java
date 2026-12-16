@@ -13,6 +13,10 @@ import net.minecraft.util.Mth;
  */
 public class WingDroneEngineStartSoundInstance extends AbstractTickableSoundInstance {
     private final WingDroneLauncherEntity launcher;
+    /** Сколько тиков звук затихает после остановки двигателя (прерванный запуск без топлива), а не обрывается. */
+    private int fadeOut = -1;
+    private float lastVolume = 1.6f;
+    private static final int FADE_OUT_TICKS = 6;
 
     public WingDroneEngineStartSoundInstance(WingDroneLauncherEntity launcher, SoundEvent sound) {
         super(sound, SoundSource.NEUTRAL, launcher.level().getRandom());
@@ -28,8 +32,21 @@ public class WingDroneEngineStartSoundInstance extends AbstractTickableSoundInst
 
     @Override
     public void tick() {
-        if (launcher.isRemoved() || !launcher.isEngineRunning()) {
+        if (launcher.isRemoved()) {
             this.stop();
+            return;
+        }
+        if (!launcher.isEngineRunning()) {
+            // Запуск прервался: звук быстро затихает и чуть падает по тону, без резкого обрыва
+            fadeOut++;
+            if (fadeOut < 0) fadeOut = 0;
+            float k = 1.0f - fadeOut / (float) FADE_OUT_TICKS;
+            if (k <= 0.0f) {
+                this.stop();
+                return;
+            }
+            this.volume = lastVolume * k;
+            this.pitch = 1.0f - 0.12f * (1.0f - k);
             return;
         }
         this.x = launcher.getX();
@@ -44,5 +61,6 @@ public class WingDroneEngineStartSoundInstance extends AbstractTickableSoundInst
         float s = Mth.clamp((t - 26f) / 36f, 0f, 1f);
         s = s * s * (3f - 2f * s);
         this.volume = 1.6f * Mth.cos(s * ((float) Math.PI / 2f));
+        this.lastVolume = this.volume;
     }
 }
