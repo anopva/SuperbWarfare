@@ -476,6 +476,21 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         super.move(movementType, movement)
     }
 
+    /**
+     * Клиент: пакет перемещения передаёт базе позицию, а вместе с ней свой угол (квантованный; у пакетов только с позицией это
+     * вообще текущий угол клиента), и база записывает его в serverYaw/serverPitch, затирая точную цель. Для аппарата цель
+     * углов всегда точная синхронизируемая (пишется в конце travel()), поэтому после вызова базы возвращаем её.
+     */
+    override fun lerpTo(
+        x: Double, y: Double, z: Double, yaw: Float, pitch: Float, interpolationSteps: Int, interpolate: Boolean
+    ) {
+        val preciseYaw = serverYaw
+        val precisePitch = serverPitch
+        super.lerpTo(x, y, z, yaw, pitch, interpolationSteps, interpolate)
+        serverYaw = preciseYaw
+        serverPitch = precisePitch
+    }
+
     // Поведение базы, которое этому аппарату не нужно
     override fun causeFallDamage(l: Float, d: Float, source: DamageSource): Boolean = false
     override fun shouldSendHitSounds(): Boolean = false
@@ -2490,14 +2505,14 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         /**
          * Взлёт: 1,4 с на месте (дрожь на рельсе, отделение, упругий изгиб крыльев), потом обычный полёт.
          * Пока FLIGHT_TICKS меньше [TAKEOFF_ANIM_TICKS] (рельса и время после неё), играет она.
-         * Порог равен длине анимации (1,4 с = 28 тиков): она заканчивается в нейтральной позе и сама переходит в fly,
+         * Порог равен длине анимации (1,6 с = 32 тика: 1,0 с разбега по рельсе + 0,6 с после схода): она заканчивается в нейтральной позе и сама переходит в fly,
          * поэтому переключение контроллера на FLY не даёт рывка. Раньше порог был 20 тиков, и контроллер переключался
          * в середине взлёта (корпус ещё наклонён, крылья отклонены) с переходом в 6 тиков.
          */
         private val TAKEOFF = RawAnimation.begin()
             .thenPlay("animation.wing_drone.takeoff")
             .thenLoop("animation.wing_drone.fly")
-        private const val TAKEOFF_ANIM_TICKS = 28
+        private const val TAKEOFF_ANIM_TICKS = 32
 
         /** Падение без связи: секунда кувырка (crash), затем бесконечное вращение с дрожью крыльев (crash_loop). */
         private val CRASH = RawAnimation.begin()
