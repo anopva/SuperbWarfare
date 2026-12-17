@@ -3,7 +3,6 @@ package com.atsuishio.superbwarfare.client.sound
 import com.atsuishio.superbwarfare.client.WingDroneEngineSoundClient
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
 import com.atsuishio.superbwarfare.init.ModSounds
-import net.minecraft.client.CameraType
 import net.minecraft.client.Minecraft
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance
 import net.minecraft.client.resources.sounds.SoundInstance
@@ -22,26 +21,44 @@ import net.minecraftforge.api.distmarker.OnlyIn
  * (оператор смотрит из самого аппарата) звук привязывается к камере, чтобы он не шагал относительно слушателя.
  */
 @OnlyIn(Dist.CLIENT)
-class WingDroneSmoothEngineSoundInstance(private val drone: WingDroneEntity) :
+class WingDroneSmoothEngineSoundInstance(
+    private val drone: WingDroneEntity,
+    /**
+     * Режим «в кабине» (камера на самом аппарате). Задаётся ТОЛЬКО при создании: SoundEngine читает relative и attenuation один раз
+     * в play(), позже их смена игнорируется, а позиция (0, 0, 0) у обычного (не relative) звука означает точку мира 0,0,0, то есть тишину.
+     * Раньше режим переключался на лету, и при разгоне (расстояние до камеры около порога) звук пропадал и появлялся. Теперь смену режима
+     * делает WingDroneEngineSoundClient.tickNear: останавливает этот экземпляр и запускает новый с нужным режимом.
+     */
+    val cockpit: Boolean,
+    /** Предыдущий экземпляр: тон, доплер и громкость переходят в новый без скачка при смене режима. */
+    previous: WingDroneSmoothEngineSoundInstance? = null
+) :
     AbstractTickableSoundInstance(
         ModSounds.WING_DRONE_ENGINE_LOOP.get(), SoundSource.AMBIENT, drone.commandSenderWorld.random
     ) {
 
-    private var smoothPitch = targetPitch()
-    private var smoothVolume = 0f
-    private var doppler = 0f
-    /** Камера стоит на самом аппарате (вид от первого лица на мониторе): звук без привязки к месту. */
-    private var inCockpit = false
+    private var smoothPitch = previous?.smoothPitch ?: targetPitch()
+    private var smoothVolume = previous?.smoothVolume ?: 0f
+    private var doppler = previous?.doppler ?: 0f
 
     init {
         this.looping = true
         this.delay = 0
         // Не 0: SoundEngine.play пропускает звук с нулевой громкостью на старте (canStartSilent = false), и цикл не играл бы никогда
-        this.volume = 0.01f
+        this.volume = maxOf(0.01f, smoothVolume)
         this.pitch = smoothPitch
-        this.x = drone.x
-        this.y = drone.y
-        this.z = drone.z
+        if (cockpit) {
+            // Звук без привязки к месту (relative + без затухания, позиция 0): это должно быть выставлено до play()
+            this.relative = true
+            this.attenuation = SoundInstance.Attenuation.NONE
+            this.x = 0.0
+            this.y = 0.0
+            this.z = 0.0
+        } else {
+            this.x = drone.x
+            this.y = drone.y
+            this.z = drone.z
+        }
     }
 
     /** Тон от «оборотов» (power сервер ведёт плавно по скорости): те же пороги, что у базового EngineSound. */
@@ -78,21 +95,8 @@ class WingDroneSmoothEngineSoundInstance(private val drone: WingDroneEntity) :
         smoothVolume += (WingDroneEngineSoundClient.nearVolume(drone) - smoothVolume) * VOLUME_SMOOTHING
         this.volume = smoothVolume
 
-        // Вид от первого лица на мониторе: камера стоит на самом аппарате и двигается по кадрам, а позиция звука обновляется раз в тик.
-        // Даже «лежащий на камере» звук отставал от слушателя на путь за тик (на 100 км/ч около 1,4 блока), а в следующий тик прыгал назад:
-        // на такой близкой дистанции это пила в панораме и громкости с частотой 20 Гц, на слух дёрганье. Поэтому здесь звук без привязки
-        // к месту (relative + без затухания по расстоянию, позиция 0), как у звука перезапуска для оператора. Условие: первое лицо и камера ближе COCKPIT_RANGE к аппарату (третье лицо монитора не ближе 2 блоков от центра модели и там звук нормальный).
-        inCockpit = Minecraft.getInstance().options.cameraType == CameraType.FIRST_PERSON && distance < COCKPIT_RANGE
-        if (inCockpit) {
-            this.relative = true
-            this.attenuation = SoundInstance.Attenuation.NONE
-            this.x = 0.0
-            this.y = 0.0
-            this.z = 0.0
-            return
-        }
-        this.relative = false
-        this.attenuation = SoundInstance.Attenuation.LINEAR
+        // В кабине звук relative (см. cockpit): позицию не трогаем
+        if (cockpit) return
 
         // Позиция: вблизи камеры звук лежит на камере (нет шагов и скачков панорамы), дальше плавно переходит к аппарату
         val k = Mth.clamp((distance - ANCHOR_NEAR) / ANCHOR_RAMP, 0.0, 1.0)
@@ -111,8 +115,6 @@ class WingDroneSmoothEngineSoundInstance(private val drone: WingDroneEntity) :
         const val DOPPLER_START = 6.0
         const val DOPPLER_RAMP = 20.0
         const val ANCHOR_NEAR = 2.0
-        /** Режим «в кабине»: камера первого лица ближе этого расстояния до аппарата, блоков (бортовая камера около 1). */
-        const val COCKPIT_RANGE = 3.0
         const val ANCHOR_RAMP = 8.0
     }
 }
