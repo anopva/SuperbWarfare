@@ -75,9 +75,9 @@ public class WingDroneEngineSoundInstance extends AbstractTickableSoundInstance 
         // Плавное приближение к целевому значению (раз в тик), чтобы не было ступенек
         // Мощность на рельсе: чем она ниже, тем звук тише и ниже (при падении мощности без оператора звук плавно уходит)
         float powerFactor = WingDroneLauncherEntity.propellerSpeedFactor(launcher.getRailPower());
-        float targetVolume = Math.max(0.0001f, rise * distFactor * (0.4f + 0.6f * powerFactor));
+        float targetVolume = Math.max(0.0001f, rise * distFactor * (0.75f + 0.25f * powerFactor));
         this.volume += (targetVolume - this.volume) * 0.35f;
-        float targetPitch = (0.55f + 0.45f * rpm) * (0.75f + 0.25f * powerFactor);
+        float targetPitch = (0.7f + 0.3f * rpm) * (0.88f + 0.12f * powerFactor);
         smoothPitch = smoothPitch < 0.0f ? targetPitch : smoothPitch + (targetPitch - smoothPitch) * 0.2f;
         this.pitch = smoothPitch;
     }

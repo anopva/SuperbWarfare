@@ -6,9 +6,9 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 
 /**
- * Звук пролёта Wing Drone мимо игрока (клиент). Играет в точке, где аппарат был в момент срабатывания, но привязан к
- * самому аппарату: как только он удалён (взрыв, сбит, вышел из зоны трекинга), звук обрывается, а не доигрывает
- * оставшиеся секунды файла.
+ * Звук пролёта Wing Drone мимо игрока (клиент). Двигается вместе с аппаратом (пик файла приходится на момент пролёта,
+ * см. WingDroneFlybyClient). Как только аппарат удалён (взрыв, сбит, вышел из зоны трекинга), звук затихает, а не
+ * доигрывает оставшиеся секунды файла.
  */
 public final class WingDroneFlybySoundInstance extends AbstractTickableSoundInstance {
     private final WingDroneEntity wingDrone;
@@ -32,7 +32,11 @@ public final class WingDroneFlybySoundInstance extends AbstractTickableSoundInst
 
     @Override
     public void tick() {
-        if (wingDrone.isRemoved()) {
+        if (!wingDrone.isRemoved()) {
+            this.x = wingDrone.getX();
+            this.y = wingDrone.getY();
+            this.z = wingDrone.getZ();
+        } else {
             fadeOut++;
             float k = 1.0F - fadeOut / (float) FADE_OUT_TICKS;
             if (k <= 0.0F) {
