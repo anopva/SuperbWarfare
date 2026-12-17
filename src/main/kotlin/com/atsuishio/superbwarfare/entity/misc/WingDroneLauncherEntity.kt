@@ -459,6 +459,27 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
                 tag.getString(WingDroneMonitorItem.LINKED_LAUNCHER) == this.stringUUID
     }
 
+    /**
+     * Передача монитора другому игроку: управление переходит к тому, у кого теперь подключённый монитор.
+     * Если прежний оператор всё ещё носит монитор, подключённый к этой установке (копия), передача отклоняется,
+     * чтобы две копии не отбирали управление друг у друга. Вызывается с сервера из инвентарного тика монитора.
+     */
+    fun takeOverControl(player: Player): Boolean {
+        val id = getController()
+        if (id == player.stringUUID) return true
+        if (id != NO_CONTROLLER) {
+            val old = EntityFindUtil.findPlayer(this.level(), id)
+            if (old != null && old !== player && (old.inventory.items + old.inventory.offhand).any {
+                    it.item === ModItems.WING_DRONE_MONITOR.get() &&
+                        it.tag?.getBoolean(WingDroneMonitorItem.LINKED) == true &&
+                        it.tag?.getString(WingDroneMonitorItem.LINKED_LAUNCHER) == this.stringUUID
+                }
+            ) return false
+        }
+        this.entityData.set(CONTROLLER, player.stringUUID)
+        return true
+    }
+
     /** Разрывает подключение и очищает мониторы в инвентаре подключённого игрока. Аппарат не затрагивается. */
     private fun unlinkMonitor() {
         val id = getController()
