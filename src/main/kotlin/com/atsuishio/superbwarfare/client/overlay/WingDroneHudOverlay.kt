@@ -201,10 +201,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
      * (длиннее на 0/50/100), тонкая белая полоса заполнения до текущей мощности, треугольный указатель и мощность числом.
      * Над линейкой подпись «ТЯГА». На направляющей белая метка показывает порог взлёта.
      */
-    private fun RenderContext.renderPowerGauge(
-        percent: Int, takeoffMark: Int? = null,
-        rpm: Int? = null, rpmTarget: Int = 0, rpmStateKey: String? = null
-    ) {
+    private fun RenderContext.renderPowerGauge(percent: Int, takeoffMark: Int? = null) {
         val g = guiGraphics
         val font = mc.font
         val level = percent.coerceIn(0, 100)
@@ -241,36 +238,6 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         g.pose().translate(axisX.toDouble(), (top - 10).toDouble(), 0.0)
         g.pose().scale(0.6f, 0.6f, 1f)
         g.drawString(font, title, -font.width(title) / 2, 0, white, false)
-        g.pose().popPose()
-        if (rpm != null && rpmStateKey != null) renderRpmIndicator(axisX, top, bottom, rpm, rpmTarget, rpmStateKey)
-    }
-
-    /**
-     * Индикатор оборотов (оранжевый): тонкая полоска справа от шкалы тяги, белая риска на ней показывает целевые обороты,
-     * под шкалой подпись «ОБОРОТЫ», число и режим (раскрутка / перезапуск / выбег). Рисуется только пока обороты
-     * отличаются от цели (rpmStateKey != null), в установившемся полёте его нет.
-     */
-    private fun RenderContext.renderRpmIndicator(axisX: Int, top: Int, bottom: Int, rpm: Int, target: Int, stateKey: String) {
-        val g = guiGraphics
-        val orange = 0xFFFFAA00.toInt()
-        val x = axisX + 11
-        val height = bottom - top
-        g.fill(x, top, x + 3, bottom + 1, 0x32FFFFFF)
-        val ry = bottom - height * rpm.coerceIn(0, 100) / 100
-        g.fill(x, ry, x + 3, bottom + 1, orange)
-        val ty = bottom - height * target.coerceIn(0, 100) / 100
-        g.fill(x - 2, ty, x + 5, ty + 1, -1)
-        drawCentered(Component.translatable("hud.superbwarfare.wing_drone.rpm_label"), axisX, bottom + 8, 0.65f, orange)
-        drawCentered(Component.literal("$rpm%"), axisX, bottom + 18, 0.75f, orange)
-        drawCentered(Component.translatable("hud.superbwarfare.wing_drone.$stateKey"), axisX, bottom + 29, 0.6f, orange)
-    }
-
-    private fun RenderContext.drawCentered(text: Component, centerX: Int, y: Int, scale: Float, color: Int) {
-        val g = guiGraphics
-        g.pose().pushPose()
-        g.pose().translate(centerX.toDouble(), y.toDouble(), 0.0)
-        g.pose().scale(scale, scale, 1f)
-        g.drawString(mc.font, text, -mc.font.width(text) / 2, 0, color, false)
         g.pose().popPose()
     }
 
@@ -454,17 +421,8 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         }
         // Мощность двигателя: то же место, что и в полёте (место «ПТР» у FPV). Взлёт по пробелу, когда мощность
         // не ниже порога (Ctrl добавляет, Shift убавляет).
-        val railRpm = Math.round(launcher.getPropellerSpeedFraction(0f) * 100f)
-        val railTarget = if (launcher.isEngineRunning())
-            Math.round(com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.propellerSpeedFactor(launcher.getRailPower()) * 100f) else 0
-        val railRpmState = when {
-            launcher.isEngineRunning() && railRpm < railTarget - 3 -> "rpm_spool_up"
-            !launcher.isEngineRunning() && railRpm > 1 -> "rpm_spool_down"
-            else -> null
-        }
         renderPowerGauge(
-            launcher.getRailPower(), com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER,
-            railRpm, railTarget, railRpmState
+            launcher.getRailPower(), com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER
         )
     }
 
@@ -757,17 +715,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
 
         // ВЫС и СКОР убраны: высота и скорость уже есть в центральном блоке (renderAttitude: «73m», «51km/h»)
         val engineStalled = wingDrone.getEngineState() != WingDroneEntity.ENGINE_RUNNING
-        val flightRpm = wingDrone.getRpmPercent()
-        val flightRpmTarget = wingDrone.getRpmTargetPercent()
-        val flightEngineState = wingDrone.getEngineState()
-        val flightRpmState = when {
-            wingDrone.isCrashing() -> null
-            flightEngineState == WingDroneEntity.ENGINE_RESTARTING -> "rpm_restart"
-            flightEngineState == WingDroneEntity.ENGINE_STALLED && flightRpm > 1 -> "rpm_spool_down"
-            flightEngineState == WingDroneEntity.ENGINE_RUNNING && !wingDrone.isEngineChoking() && flightRpm < flightRpmTarget - 4 -> "rpm_spool_up"
-            else -> null
-        }
-        renderPowerGauge(wingDrone.entityData.get(WingDroneEntity.ENGINE_POWER), null, flightRpm, flightRpmTarget, flightRpmState)
+        renderPowerGauge(wingDrone.entityData.get(WingDroneEntity.ENGINE_POWER))
         if (engineStalled) {
             graphics.drawString(
                 font, Component.translatable("hud.superbwarfare.wing_drone.engine_stalled"),
