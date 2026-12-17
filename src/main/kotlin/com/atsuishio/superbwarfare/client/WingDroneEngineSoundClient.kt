@@ -44,7 +44,7 @@ object WingDroneEngineSoundClient {
         if (current != null && !current.isStopped && Minecraft.getInstance().soundManager.isActive(current)) {
             if (current.cockpit == cockpit) return
             // Режим relative/attenuation нельзя поменять у играющего звука: заменяем экземпляр (тон и громкость переходят без скачка)
-            current.stop()
+            current.halt()
         }
         val instance = WingDroneSmoothEngineSoundInstance(drone, cockpit, current)
         drone.nearEngineSound = instance
