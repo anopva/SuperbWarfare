@@ -416,6 +416,13 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
                 12, 50, if (railFuel < 0.2f) 0xFFFF5555.toInt() else white, false
             )
         }
+        // Температура двигателя на пусковой: голубая, пока двигатель холодный (тяга при взлёте ограничена), белая, когда прогрет
+        val railTemp = launcher.getEngineTemp()
+        val railCold = railTemp < com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity.COLD_TEMP_FULL
+        guiGraphics.drawString(
+            font, Component.translatable("hud.superbwarfare.wing_drone.engine_temp", railTemp),
+            12, 74, if (railCold) 0xFF55AAFF.toInt() else white, false
+        )
         if (launcher.getRailPower() >= com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity.TAKEOFF_POWER) {
             guiGraphics.drawString(font, Component.translatable("hud.superbwarfare.wing_drone.press_launch", WingDroneKeyMappings.LAUNCH.translatedKeyMessage.string), 12, 62, cyan, false)
         }
@@ -572,7 +579,7 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         return q.coerceIn(0.0, 1.0).toFloat()
     }
 
-    /** Индикатор связи слева сверху: 4 полоски, зелёные (4-3), жёлтая зона (2), красные (1 и потеря связи). */
+    /** Индикатор связи слева сверху: 4 полоски, зелёные (4-3), жёлтая зона (2), красная (1); при потере связи все серые. */
     private fun RenderContext.renderSignalBars(wingDrone: WingDroneEntity) {
         if (wingDrone.isCrashing() && wingDrone.entityData.get(WingDroneEntity.SIGNAL_STATE) == 0) return
         val q = signalQuality(wingDrone)
@@ -588,7 +595,6 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
             bars == 2 -> 0xFFFFD83A.toInt()
             else -> 0xFFFF5555.toInt()
         }
-        val lost = bars == 0
         val g = guiGraphics
         val baseX = 12
         val bottom = 12 + SIGNAL_BARS_HEIGHT
@@ -596,9 +602,8 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         for (i in 0 until 4) {
             val h = 3 + i * 2
             val x = baseX + i * 4
-            // При полной потере все полоски красные и мигают; остальное время горят первые `bars` штук, остальные тусклые
-            val c = if (lost) (if (WingDroneWarningClient.blinkOn()) color else dim)
-            else if (i < bars) color else dim
+            // Горят первые `bars` штук, остальные тусклые серые; при полной потере (bars = 0) все серые, без мигания
+            val c = if (i < bars) color else dim
             g.fill(x, bottom - h, x + 3, bottom, c)
         }
     }
@@ -648,7 +653,9 @@ object WingDroneHudOverlay : CommonOverlay("wing_drone_hud") {
         val overheat = wingDrone.isOverheated()
         if (!wingDrone.isCrashing()) {
             val line = Component.translatable("hud.superbwarfare.wing_drone.engine_temp", wingDrone.getEngineTemp())
-            val color = if (overheat || heat >= 80) 0xFFFF5555.toInt() else if (heat >= 40) 0xFFAA00 else -1
+            // Холодный двигатель (тяга ограничена): голубая
+            val cold = wingDrone.getEngineTemp() < com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity.COLD_TEMP_FULL
+            val color = if (overheat || heat >= 80) 0xFFFF5555.toInt() else if (heat >= 40) 0xFFAA00 else if (cold) 0xFF55AAFF.toInt() else -1
             val tempX = (screenWidth / 2 + LADDER_HALF.toInt() + GAUGE_GAP.toInt())
                 .coerceAtMost(screenWidth - font.width(line) - 8) - 10
             graphics.drawString(font, line, tempX, screenHeight / 2 + 33 + 45 + HUD_TEXT_SHIFT_Y, color, false)
