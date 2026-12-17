@@ -37,9 +37,9 @@ class WingDroneSmoothEngineSoundInstance(
         ModSounds.WING_DRONE_ENGINE_LOOP.get(), SoundSource.AMBIENT, drone.commandSenderWorld.random
     ) {
 
-    private var smoothPitch = previous?.smoothPitch ?: targetPitch()
-    private var smoothVolume = previous?.smoothVolume ?: 0f
-    private var doppler = previous?.doppler ?: 0f
+    private var smoothPitch: Float = previous?.smoothPitch ?: targetPitch()
+    private var smoothVolume: Float = previous?.smoothVolume ?: 0f
+    private var doppler: Float = previous?.doppler ?: 0f
 
     init {
         this.looping = true
@@ -59,6 +59,11 @@ class WingDroneSmoothEngineSoundInstance(
             this.y = drone.y
             this.z = drone.z
         }
+    }
+
+    /** stop() у AbstractTickableSoundInstance protected: снаружи (WingDroneEngineSoundClient) вызываем через этот метод. */
+    fun halt() {
+        stop()
     }
 
     /** Тон от «оборотов» (power сервер ведёт плавно по скорости): те же пороги, что у базового EngineSound. */
