@@ -2,6 +2,7 @@ package com.atsuishio.superbwarfare.client
 
 import com.atsuishio.superbwarfare.client.sound.WingDroneSmoothEngineSoundInstance
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
+import net.minecraft.client.CameraType
 import net.minecraft.client.Minecraft
 import net.minecraft.util.Mth
 
@@ -11,7 +12,9 @@ import net.minecraft.util.Mth
  * поэтому высота и затухание по дальности считаются в одном месте.
  */
 object WingDroneEngineSoundClient {
-    private const val NEAR_FULL_RANGE = 24.0
+    private const val NEAR_FULL_RANGE = 32.0
+    private const val COCKPIT_ENTER_RANGE = 3.0
+    private const val COCKPIT_EXIT_RANGE = 4.5
     private const val NEAR_FADE_RANGE = 120.0
     private const val FAR_START = 28.0
     private const val FAR_RISE_RANGE = 42.0
@@ -36,15 +39,29 @@ object WingDroneEngineSoundClient {
     fun tickNear(drone: WingDroneEntity) {
         if (!drone.engineRunning()) return
         val current = drone.nearEngineSound as? WingDroneSmoothEngineSoundInstance
+        val cockpit = wantsCockpit(drone, current?.cockpit == true)
         // isStopped сам по себе не признак «играет»: пропущенный движком звук никогда не стартует и не помечается остановленным
-        if (current != null && !current.isStopped && Minecraft.getInstance().soundManager.isActive(current)) return
-        val instance = WingDroneSmoothEngineSoundInstance(drone)
+        if (current != null && !current.isStopped && Minecraft.getInstance().soundManager.isActive(current)) {
+            if (current.cockpit == cockpit) return
+            // Режим relative/attenuation нельзя поменять у играющего звука: заменяем экземпляр (тон и громкость переходят без скачка)
+            current.stop()
+        }
+        val instance = WingDroneSmoothEngineSoundInstance(drone, cockpit, current)
         drone.nearEngineSound = instance
         Minecraft.getInstance().soundManager.play(instance)
     }
 
-    /** Громкость от мощности: на малом газу 55%, на полном 100% (как у FPV громкость растёт с power, только мягче). */
-    private fun throttleGain(drone: WingDroneEntity): Float = 0.55f + 0.45f * drone.getEngineThrottle()
+    /**
+     * Режим «в кабине»: первое лицо и камера у самого аппарата (бортовая камера монитора около 1 блока). Гистерезис: войти при < 3 блоков,
+     * выйти при > 4,5 (на разгоне позиция аппарата по тикам убегает от камеры по кадрам, и без запаса режим дёргался бы на пороге).
+     */
+    private fun wantsCockpit(drone: WingDroneEntity, wasCockpit: Boolean): Boolean {
+        if (Minecraft.getInstance().options.cameraType != CameraType.FIRST_PERSON) return false
+        return distanceToCamera(drone) < if (wasCockpit) COCKPIT_EXIT_RANGE else COCKPIT_ENTER_RANGE
+    }
+
+    /** Громкость от мощности: на малом газу 75%, на полном 100% (было 55%; выше 100% Minecraft не пропускает). */
+    private fun throttleGain(drone: WingDroneEntity): Float = 0.75f + 0.25f * drone.getEngineThrottle()
 
     /** Громкость по затуханию двигателя; на входе после перезапуска по sin (равная мощность с уходящим звуком запуска). */
     private fun fadeGain(drone: WingDroneEntity): Float {
@@ -52,7 +69,7 @@ object WingDroneEngineSoundClient {
         return if (drone.isRestartFadeIn()) Mth.sin(fade * (Math.PI.toFloat() / 2f)) else fade
     }
 
-    /** Ближний цикл: полная громкость до 24 блоков, затем линейно до нуля к 144. */
+    /** Ближний цикл: полная громкость до 32 блоков, затем линейно до нуля к 152. */
     @JvmStatic
     fun nearVolume(drone: WingDroneEntity): Float {
         val near = 1.0f - Mth.clamp(((distanceToCamera(drone) - NEAR_FULL_RANGE) / NEAR_FADE_RANGE).toFloat(), 0.0f, 1.0f)
