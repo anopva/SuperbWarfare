@@ -196,8 +196,8 @@ object WingDroneConfig {
     val ENGINE_DAMAGE_LIMIT = buildServerConfig {
         push("damage")
 
-        comment("Damage the engine (tail) must take to be damaged: smoke, coughing, lower top speed. The whole drone has 12 health. 0 = never")
-        comment("Сколько урона должен получить двигатель (хвост), чтобы повредиться: дым, кашель, меньше максимальная скорость. Всего у аппарата 12 хп. 0 = никогда")
+        comment("Damage the engine (tail) must take to be damaged: smoke, coughing, lower top speed. The whole drone has 18 health. 0 = never")
+        comment("Сколько урона должен получить двигатель (хвост), чтобы повредиться: дым, кашель, меньше максимальная скорость. Всего у аппарата 18 хп. 0 = никогда")
         defineInRange("engine_node_damage", 3.0, 0.0, 10000.0)
     }
 
