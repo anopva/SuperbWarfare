@@ -429,11 +429,11 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
                 WingDroneStallClient.onStateChange(this, lastEngineState, engineState)
                 lastEngineState = engineState
             }
-            // Повреждённое крыло: в момент повреждения хруст и всплеск искр, дальше редкие искры с этой стороны
+            // Повреждённое крыло: в момент повреждения хруст и всплеск дыма, дальше дымок из повреждённого крыла
             val wingFlags = entityData.get(NODE_FLAGS) and (FLAG_LEFT_WING or FLAG_RIGHT_WING)
             if (wingFlags and lastWingFlags.inv() != 0) onControlsDamagedClient()
             lastWingFlags = wingFlags
-            if (wingFlags != 0 && !isCrashing()) spawnControlSparks()
+            if (wingFlags != 0 && !isCrashing()) spawnWingSmoke()
             // Повреждённый двигатель: те же дым и огонь, что при падении, но из двигателя (обычный выхлоп не нужен)
             when {
                 isCrashing() -> spawnCrashSmoke(position())
@@ -768,39 +768,49 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         )
     }
 
-    /** Дымный след с огнём (только клиент): у падающего аппарата и из повреждённого двигателя. */
-    /** Клиент: момент повреждения рулей. Металлический хруст рядом с аппаратом и всплеск искр. */
+    /** Клиент: момент повреждения рулей. Металлический хруст рядом с аппаратом и всплеск дыма из повреждённых крыльев. */
     private fun onControlsDamagedClient() {
         val random = level().random
         level().playLocalSound(x, y, z, SoundEvents.SHIELD_BREAK, SoundSource.NEUTRAL, 1.2f, 0.7f, false)
-        repeat(14) {
-            level().addParticle(
-                ParticleTypes.ELECTRIC_SPARK,
-                x + (random.nextDouble() - 0.5) * 1.2, y + (random.nextDouble() - 0.5) * 0.3, z + (random.nextDouble() - 0.5) * 1.2,
-                (random.nextDouble() - 0.5) * 0.2, random.nextDouble() * 0.15, (random.nextDouble() - 0.5) * 0.2
-            )
+        for (side in damagedWingSides()) {
+            val at = wingSmokePoint(side)
+            repeat(7) {
+                level().addParticle(
+                    ParticleTypes.LARGE_SMOKE,
+                    at.x + (random.nextDouble() - 0.5) * 0.3, at.y + (random.nextDouble() - 0.5) * 0.15, at.z + (random.nextDouble() - 0.5) * 0.3,
+                    (random.nextDouble() - 0.5) * 0.04, 0.02 + random.nextDouble() * 0.03, (random.nextDouble() - 0.5) * 0.04
+                )
+            }
         }
     }
 
-    /** Клиент: редкие искры из мест крыльев при повреждённых рулях (на кадрах не чаще раза в 8 тиков, чтобы не засорять экран). */
-    private fun spawnControlSparks() {
-        if (tickCount % 8 != 0) return
-        val random = level().random
-        // +1 правое крыло, -1 левое; повреждены оба - по очереди случайно
-        val side = when {
-            !isRightWingDamaged() -> -1.0
-            !isLeftWingDamaged() -> 1.0
-            else -> if (random.nextBoolean()) 1.0 else -1.0
-        }
+    /** Стороны повреждённых крыльев: +1 правое, -1 левое. */
+    private fun damagedWingSides(): List<Double> {
+        val sides = ArrayList<Double>(2)
+        if (isRightWingDamaged()) sides.add(1.0)
+        if (isLeftWingDamaged()) sides.add(-1.0)
+        return sides
+    }
+
+    /** Точка на крыле, из которой идёт дым. side: +1 правое, -1 левое. */
+    private fun wingSmokePoint(side: Double): Vec3 {
         val yaw = Math.toRadians(yRot.toDouble())
         // Вправо относительно носа (горизонтально): для yRot = 0 нос смотрит на +Z, право на -X
-        val wingX = -cos(yaw) * 0.7 * side
-        val wingZ = -sin(yaw) * 0.7 * side
-        level().addParticle(
-            ParticleTypes.ELECTRIC_SPARK,
-            x + wingX, y + 0.05, z + wingZ,
-            (random.nextDouble() - 0.5) * 0.1, 0.03, (random.nextDouble() - 0.5) * 0.1
-        )
+        return Vec3(x - cos(yaw) * 0.7 * side, y + 0.05, z - sin(yaw) * 0.7 * side)
+    }
+
+    /** Клиент: дымок, тянущийся из каждого повреждённого крыла (как дым повреждённого двигателя, но без огня). */
+    private fun spawnWingSmoke() {
+        if (tickCount % 2 != 0) return
+        val random = level().random
+        for (side in damagedWingSides()) {
+            val at = wingSmokePoint(side)
+            level().addParticle(
+                ParticleTypes.LARGE_SMOKE,
+                at.x + (random.nextDouble() - 0.5) * 0.15, at.y + 0.05, at.z + (random.nextDouble() - 0.5) * 0.15,
+                0.0, 0.02, 0.0
+            )
+        }
     }
 
     /** Перегретый двигатель: редкий дым без огня (у повреждённого дым гуще и с пламенем). */
@@ -809,6 +819,7 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         level().addParticle(ParticleTypes.SMOKE, at.x, at.y + 0.1, at.z, 0.0, 0.03, 0.0)
     }
 
+    /** Дымный след с огнём (только клиент): у падающего аппарата и из повреждённого двигателя. */
     private fun spawnCrashSmoke(at: Vec3) {
         if (tickCount % 2 != 0) return
         val random = level().random
@@ -1215,6 +1226,9 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             val cap = max(limit, lowPowerLimit() + LOW_POWER_MARGIN)
             if (throttle > cap) throttle = max(cap, min(throttle, throttleBefore) - OVERHEAT_THROTTLE_DROP)
         }
+        // Холодный двигатель: мощность сама сползает до допустимой для его температуры и выше не поднимается, пока он не прогреется
+        val coldCap = max(coldPowerCap(engineTemp), lowPowerLimit() + LOW_POWER_MARGIN)
+        if (throttle > coldCap) throttle = max(coldCap, min(throttle, throttleBefore) - OVERHEAT_THROTTLE_DROP)
         throttle = throttle.coerceIn(0.0, MAX_POWER)
 
         // Крен и разворот
@@ -1735,16 +1749,17 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
     }
 
     /**
-     * Температура для прибора (только сервер). Двигатель прогрет перед пуском, в работе плавно выходит на рабочую температуру
-     * (зависит от мощности и воздуха за бортом), заглохший остывает до температуры воздуха. Нагрев [engineHeat] добавляется сверху.
+     * Температура для прибора (только сервер): температура головки цилиндра воздушного охлаждения малого двигателя.
+     * Двигатель стартует холодным ([TEMP_AT_LAUNCH], 20 °C), в работе медленно (около 45 с на постоянную времени) выходит на
+     * рабочую температуру, которая зависит от мощности и воздуха за бортом (около 120 °C на малом газу, до 220 °C на полной
+     * мощности), заглохший остывает до температуры воздуха. При нагреве [engineHeat] показание растёт к предельной
+     * температуре [TEMP_CRITICAL]: перегретый двигатель всегда показывает около неё, а не прибавку к холодному.
      */
     private fun updateEngineTemp(running: Boolean) {
-        // Базовая температура биома: равнины 0.8 -> 20 °C, пустыня 2.0 -> 45 °C, снежные равнины 0.0 -> 0 °C
-        val air = (level().getBiome(blockPosition()).value().baseTemperature * 25.0).coerceIn(-20.0, 45.0)
+        val air = airTemperature(level(), blockPosition())
         if (engineTemp.isNaN()) engineTemp = TEMP_AT_LAUNCH
-        val target = if (running) TEMP_IDLE + air * 0.5 + TEMP_LOAD * throttle.coerceIn(0.0, 1.0) else air
-        engineTemp += (target - engineTemp) * if (running) TEMP_WARM_RATE else TEMP_COOL_RATE
-        val shown = Math.round(engineTemp + engineHeat * TEMP_OVERHEAT_ADD).toInt()
+        engineTemp = stepEngineTemp(engineTemp, air, running, throttle)
+        val shown = Math.round(engineTemp + engineHeat * (TEMP_CRITICAL - engineTemp).coerceAtLeast(0.0)).toInt()
         if (entityData.get(ENGINE_TEMP) != shown) entityData.set(ENGINE_TEMP, shown)
     }
 
@@ -1857,9 +1872,15 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
      * Подготовка к запуску с пусковой: аппарат стоит в начале рельсы (текущая позиция),
      * направление задаётся углом поворота платформы и углом возвышения направляющей.
      */
-    fun prepareForLaunch(yaw: Float, elevation: Float, powerPercent: Int = 100, startEnergy: Int = Int.MAX_VALUE) {
-        // Рычаг мощности продолжается с пусковой: чем выше мощность при взлёте, тем выше скорость полёта
-        throttle = (powerPercent / 100.0).coerceIn(THROTTLE_MIN, 1.0)
+    fun prepareForLaunch(
+        yaw: Float, elevation: Float, powerPercent: Int = 100, startEnergy: Int = Int.MAX_VALUE,
+        startTemp: Double = TEMP_AT_LAUNCH
+    ) {
+        // Температура двигателя переходит с пусковой (там он мог прогреваться): холодный двигатель не даёт полной тяги
+        engineTemp = startTemp
+        entityData.set(ENGINE_TEMP, Math.round(startTemp).toInt())
+        // Рычаг мощности продолжается с пусковой: чем выше мощность при взлёте, тем выше скорость полёта (холодный двигатель ограничивает её)
+        throttle = min(powerPercent / 100.0, coldPowerCap(startTemp)).coerceIn(THROTTLE_MIN, 1.0)
         // Полный бак на старте
         // Энергия берётся из бака пусковой (её заряжают предметами); по умолчанию бак полный
         energyInitialized = true
@@ -2394,11 +2415,14 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         /** Нагрев: остывание за тик (полное за 20 с), уровень, при котором перегрев снимается, и ускорение у повреждённого. */
         private const val HEAT_COOLING = 1.0 / 400.0
 
-        private const val TEMP_AT_LAUNCH = 150.0
+        /** Температура двигателя при пуске, °C: холодный двигатель. */
+        const val TEMP_AT_LAUNCH = 20.0
         private const val TEMP_IDLE = 110.0
         private const val TEMP_LOAD = 100.0
-        private const val TEMP_OVERHEAT_ADD = 45.0
-        private const val TEMP_WARM_RATE = 1.0 / 300.0
+        /** Температура перегретого двигателя (предел для головки цилиндра воздушного охлаждения), °C. */
+        private const val TEMP_CRITICAL = 260.0
+        /** Прогрев за тик: постоянная времени 45 с (900 тиков), как у малого двигателя воздушного охлаждения. */
+        private const val TEMP_WARM_RATE = 1.0 / 900.0
         private const val TEMP_COOL_RATE = 1.0 / 900.0
         private const val HEAT_RECOVERED = 0.6
         private const val HEAT_DAMAGED_FACTOR = 1.5
@@ -2406,6 +2430,37 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         private const val HEAT_MIN_RATE = 0.5
         /** Как быстро падает мощность при перегреве, доля за тик. */
         private const val OVERHEAT_THROTTLE_DROP = 0.02
+
+        /**
+         * Холодный двигатель: максимум мощности [COLD_POWER_MIN] (60%) до [COLD_TEMP_START] градусов, дальше плавно (smoothstep)
+         * до 100% к [COLD_TEMP_FULL] градусам.
+         */
+        private const val COLD_POWER_MIN = 0.6
+        private const val COLD_TEMP_START = 30.0
+        const val COLD_TEMP_FULL = 90.0
+
+        /** Температура воздуха по биому: равнины 0.8 -> 20 °C, пустыня 2.0 -> 45 °C, снежные равнины 0.0 -> 0 °C. */
+        @JvmStatic
+        fun airTemperature(level: Level, pos: BlockPos): Double =
+            (level.getBiome(pos).value().baseTemperature * 25.0).coerceIn(-20.0, 45.0)
+
+        /**
+         * Один тик температуры двигателя (общая для пусковой и летящего аппарата): в работе температура идёт к рабочей
+         * (холостая + половина температуры воздуха + нагрузка по мощности), без работы остывает до температуры воздуха.
+         */
+        @JvmStatic
+        fun stepEngineTemp(temp: Double, air: Double, running: Boolean, throttle: Double): Double {
+            val target = if (running) TEMP_IDLE + air * 0.5 + TEMP_LOAD * throttle.coerceIn(0.0, 1.0) else air
+            return temp + (target - temp) * if (running) TEMP_WARM_RATE else TEMP_COOL_RATE
+        }
+
+        /** Максимум мощности (доля 0..1) для температуры двигателя. */
+        @JvmStatic
+        fun coldPowerCap(temp: Double): Double {
+            if (temp.isNaN()) return 1.0
+            val k = ((temp - COLD_TEMP_START) / (COLD_TEMP_FULL - COLD_TEMP_START)).coerceIn(0.0, 1.0)
+            return COLD_POWER_MIN + (1.0 - COLD_POWER_MIN) * k * k * (3.0 - 2.0 * k)
+        }
 
         /** Запас впереди аппарата, когда антенна повреждена далеко от оператора, блоки. */
         private const val ANTENNA_RANGE_MARGIN = 120.0
