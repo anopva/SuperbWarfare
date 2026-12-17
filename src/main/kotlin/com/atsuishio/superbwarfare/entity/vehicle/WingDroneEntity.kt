@@ -2000,6 +2000,26 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         return net.minecraft.world.InteractionResult.CONSUME
     }
 
+    /**
+     * Передача монитора другому игроку: управление переходит к новому держателю привязанного монитора.
+     * Если прежний оператор всё ещё носит монитор, привязанный к этому аппарату (копия), передача отклоняется.
+     */
+    fun takeOverControl(player: net.minecraft.world.entity.player.Player): Boolean {
+        if (controllerId == player.stringUUID) return true
+        if (controllerId != "none") {
+            val old = EntityFindUtil.findPlayer(level(), controllerId)
+            if (old != null && old !== player && (old.inventory.items + old.inventory.offhand).any {
+                    it.item === ModItems.WING_DRONE_MONITOR.get() &&
+                        it.tag?.getBoolean(WingDroneMonitorItem.LINKED) == true &&
+                        it.tag?.getString(WingDroneMonitorItem.LINKED_WING_DRONE) == stringUUID
+                }
+            ) return false
+        }
+        clearInput()
+        controllerId = player.stringUUID
+        return true
+    }
+
     fun setController(playerId: String) {
         controllerId = playerId
     }
