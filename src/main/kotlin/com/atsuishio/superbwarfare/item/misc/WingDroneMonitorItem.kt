@@ -90,6 +90,14 @@ class WingDroneMonitorItem : Item(Properties().stacksTo(1)) {
                 disLink(stack)
                 return
             }
+            // Монитор передали другому игроку: управление переходит к новому держателю
+            if (entity is Player && linkedWingDrone.getController() != entity.stringUUID) {
+                if (!linkedWingDrone.takeOverControl(entity)) {
+                    disLink(stack)
+                    return
+                }
+                tag.putBoolean(USING, false)
+            }
             tag.putDouble("PosX", linkedWingDrone.x)
             tag.putDouble("PosY", linkedWingDrone.y)
             tag.putDouble("PosZ", linkedWingDrone.z)
@@ -103,9 +111,17 @@ class WingDroneMonitorItem : Item(Properties().stacksTo(1)) {
         val launcher = findLauncher(level, stack)
         if (launcher != null) {
             // Установку сняли с аппарата или подключили другой монитор: подключение недействительно
-            if (!launcher.hasDrone() || launcher.getController() != entity.stringUUID) {
+            if (!launcher.hasDrone()) {
                 disLink(stack)
                 return
+            }
+            // Монитор передали другому игроку: управление установкой переходит к новому держателю
+            if (launcher.getController() != entity.stringUUID) {
+                if (entity !is Player || !launcher.takeOverControl(entity)) {
+                    disLink(stack)
+                    return
+                }
+                tag.putBoolean(USING, false)
             }
             tag.putDouble("PosX", launcher.x)
             tag.putDouble("PosY", launcher.y)
