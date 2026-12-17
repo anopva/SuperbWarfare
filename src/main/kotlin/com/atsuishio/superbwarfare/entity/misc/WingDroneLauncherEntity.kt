@@ -186,6 +186,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         this.entityData.define(DRONE_TICKS, 0)
         this.entityData.define(ENGINE_TICKS, 0)
         this.entityData.define(RAIL_POWER, 0)
+        this.entityData.define(ENGINE_TEMP, WingDroneEntity.TEMP_AT_LAUNCH.toInt())
         this.entityData.define(CONTROLLER, NO_CONTROLLER)
         this.entityData.define(DRONE_ENERGY, 0)
         this.entityData.define(DRONE_CAPACITY, 0)
@@ -227,6 +228,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             // Уже установленный аппарат после загрузки лежит на месте, без анимации опускания
             this.entityData.set(DRONE_TICKS, DRONE_SETTLE_TICKS)
             // Двигатель после загрузки продолжает работать на полных оборотах, без повторной раскрутки
+            if (compound.contains("EngineTemp")) launcherTemp = compound.getDouble("EngineTemp")
             if (compound.getBoolean("EngineRunning")) {
                 this.entityData.set(ENGINE_TICKS, ENGINE_SPINUP_TICKS + 1)
                 // Мощность восстанавливается, иначе после перезагрузки чанка двигатель работал бы на 0%
@@ -245,6 +247,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         compound.putBoolean("HasDrone", this.entityData.get(HAS_DRONE))
         compound.putBoolean("EngineRunning", isEngineRunning())
         compound.putDouble("RailPower", railPowerExact)
+        compound.putDouble("EngineTemp", launcherTemp)
         compound.putString("Controller", this.entityData.get(CONTROLLER))
         compound.putInt("DroneEnergy", this.entityData.get(DRONE_ENERGY))
     }
@@ -274,6 +277,29 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
     /** Мощность двигателя на направляющей в процентах: по умолчанию 0, взлёт с [TAKEOFF_POWER]. */
     fun getRailPower(): Int = this.entityData.get(RAIL_POWER)
+
+    /** Температура двигателя аппарата на направляющей, °C (клиент и сервер). Греется, пока двигатель работает, и переходит в аппарат при взлёте. */
+    fun getEngineTemp(): Int = this.entityData.get(ENGINE_TEMP)
+
+    /** Сервер: точная температура двигателя. */
+    private var launcherTemp = WingDroneEntity.TEMP_AT_LAUNCH
+
+    /** Сервер: температура двигателя на пусковой на один тик (прогрев в работе, остывание без неё). */
+    private fun tickEngineTemp() {
+        if (this.level().isClientSide) return
+        val air = WingDroneEntity.airTemperature(this.level(), this.blockPosition())
+        launcherTemp = WingDroneEntity.stepEngineTemp(launcherTemp, air, isEngineRunning(), railPowerExact / 100.0)
+        val shown = Math.round(launcherTemp).toInt()
+        if (shown != this.entityData.get(ENGINE_TEMP)) this.entityData.set(ENGINE_TEMP, shown)
+    }
+
+    /** Сервер: сброс температуры двигателя (аппарата нет, поставлен новый или он улетел): новый двигатель холодный. */
+    private fun resetEngineTemp() {
+        if (this.level().isClientSide) return
+        launcherTemp = WingDroneEntity.TEMP_AT_LAUNCH
+        val shown = Math.round(launcherTemp).toInt()
+        if (shown != this.entityData.get(ENGINE_TEMP)) this.entityData.set(ENGINE_TEMP, shown)
+    }
 
     /** Сервер: точное значение мощности (синхронизируется целым числом). */
     private var railPowerExact = 0.0
@@ -1149,11 +1175,13 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
             // Аппарата нет, двигатель работать не может
             if (isEngineRunning()) stopEngine(false)
             setRailPower(0.0)
+            resetEngineTemp()
             return
         }
         val ticks = this.entityData.get(DRONE_TICKS)
         if (ticks < DRONE_SETTLE_TICKS) this.entityData.set(DRONE_TICKS, ticks + 1)
         tickInventoryCharge()
+        tickEngineTemp()
 
         val engine = this.entityData.get(ENGINE_TICKS)
         if (engine > 0 && engine < ENGINE_TICKS_CAP) this.entityData.set(ENGINE_TICKS, engine + 1)
@@ -1325,7 +1353,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         }
         val wingDrone = ModEntities.WING_DRONE.get().create(level) ?: return
         wingDrone.moveTo(startPos.x, startPos.y, startPos.z, yaw, -elevation)
-        wingDrone.prepareForLaunch(yaw, elevation, getRailPower(), if (tankCapacity > 0) tankEnergy else Int.MAX_VALUE)
+        wingDrone.prepareForLaunch(yaw, elevation, getRailPower(), if (tankCapacity > 0) tankEnergy else Int.MAX_VALUE, launcherTemp)
         if (!level.addFreshEntity(wingDrone)) return
         this.entityData.set(DRONE_ENERGY, 0)
 
@@ -1426,6 +1454,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         if (!player.abilities.instabuild) stack.shrink(1)
         this.entityData.set(DRONE_TICKS, 0)
         this.entityData.set(HAS_DRONE, true)
+        resetEngineTemp()
         this.triggerAnim("drone", "place_drone")
     }
 
@@ -1873,7 +1902,7 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
         private const val INSTALL_SERVER_TOLERANCE = 0.5
 
         /** Отладка установки: показывать над хотбаром, почему клик аппаратом не ставит его. Выключить после проверки. */
-        const val INSTALL_DEBUG = true
+        const val INSTALL_DEBUG = false
 
         /**
          * Причина, по которой аппарат не встал, для ближайшей пусковой в 8 блоках (или null, если пусковых рядом нет).
@@ -2086,6 +2115,10 @@ open class WingDroneLauncherEntity(type: EntityType<out WingDroneLauncherEntity>
 
         @JvmField
         val RAIL_POWER: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(WingDroneLauncherEntity::class.java, EntityDataSerializers.INT)
+
+        @JvmField
+        val ENGINE_TEMP: EntityDataAccessor<Int> =
             SynchedEntityData.defineId(WingDroneLauncherEntity::class.java, EntityDataSerializers.INT)
 
         /** Доля оборотов винта при мощности 0%: почти стоит. Дальше обороты растут прямо пропорционально мощности. */
