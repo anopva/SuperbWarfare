@@ -1,11 +1,18 @@
 package com.atsuishio.superbwarfare.client.animation
 
+import com.atsuishio.superbwarfare.config.client.InterceptorClientConfig as Options
+import com.atsuishio.superbwarfare.client.InterceptorKeys
 import com.atsuishio.superbwarfare.client.input.InterceptorControlsHandler
+import net.minecraft.world.phys.BlockHitResult
+import net.minecraft.world.phys.HitResult
 import com.atsuishio.superbwarfare.event.ClientEventHandler
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.item.misc.InterceptorItem
+import com.atsuishio.superbwarfare.item.misc.InterceptorLauncherItem
 import com.atsuishio.superbwarfare.tools.localPlayer
 import com.atsuishio.superbwarfare.tools.mc
+import net.minecraft.core.particles.BlockParticleOption
+import net.minecraft.core.particles.ParticleTypes
 import net.minecraft.client.CameraType
 import net.minecraft.client.resources.sounds.SimpleSoundInstance
 import net.minecraft.util.Mth
@@ -73,6 +80,18 @@ object InterceptorHandMotion {
     var drawTime = 1.0
         private set
 
+    private var wall = 0.0
+    private var wallGoal = 0.0
+    private var inspectTick = -1
+    private var inspectSide = 0.0
+    private var inspectLift = 0.0
+    private var mass = 0.0
+    private var lagX = 0.0
+    private var lagY = 0.0
+    private var landing = 0.0
+    private var previousFall = 0.0
+    private var grounded = true
+    private var motion = 0.0
     private var wasHolding = false
     private var lastSlot = -1
 
@@ -85,6 +104,51 @@ object InterceptorHandMotion {
         if (event.phase != TickEvent.Phase.END) return
         if (InterceptorControlsHandler.isAiming) noSprintTicks = 3f
         if (noSprintTicks > 0) noSprintTicks--
+        var pressed = false
+        while (InterceptorKeys.inspect.consumeClick()) pressed = true
+        val player = localPlayer
+        if (player == null || player.mainHandItem.item !is InterceptorItem ||
+            !mc.options.cameraType.isFirstPerson || mc.cameraEntity !== player) {
+            inspectTick = -1
+            wallGoal = 0.0
+            return
+        }
+        if (mc.isPaused) return
+        val held = player.mainHandItem
+        val busy = InterceptorItem.isReloading(held) || InterceptorItem.isSpinningUp(held) ||
+            InterceptorControlsHandler.isAiming || player.isSprinting || mc.screen != null ||
+            drawTime > 0.01 || (InterceptorItem.isLaunched(held) &&
+            clientGameTime() - (held.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: 0L) < InterceptorItem.FIRE_TICKS)
+        // Reuse vanilla's crosshair result. No extra ray casts or level queries.
+        val hit = mc.hitResult as? BlockHitResult
+        wallGoal = if (!busy && Options.WALL.get() && hit != null && hit.type == HitResult.Type.BLOCK)
+            ((1.38 - player.eyePosition.distanceTo(hit.location)) / 0.86).coerceIn(0.0, 1.0) else 0.0
+        if (busy || wallGoal > 0.2) inspectTick = -1
+        else if (pressed && inspectTick < 0) {
+            inspectTick = 0
+            mc.soundManager.play(SimpleSoundInstance.forUI(ModSounds.INTERCEPTOR_DRAW.get(), 0.93f, 0.35f))
+        } else if (inspectTick >= 0) {
+            inspectTick++
+            if (inspectTick == 25) mc.soundManager.play(
+                SimpleSoundInstance.forUI(ModSounds.INTERCEPTOR_RELOAD_READY.get(), 1.12f, 0.28f))
+            if (inspectTick >= 52) inspectTick = -1
+        }
+        if (!InterceptorItem.isSpinningUp(held) || !Options.PARTICLES.get()) return
+        val level = mc.level ?: return
+        val elapsed = level.gameTime - (held.tag?.getLong(InterceptorItem.TAG_SPINUP_START) ?: return)
+        // Four small pairs at most during the final 0.6 seconds, local player only.
+        if (elapsed !in (InterceptorItem.SPINUP_TICKS - 12) until InterceptorItem.SPINUP_TICKS ||
+            elapsed % 3L != 0L || !player.onGround() || player.isPassenger) return
+        val state = level.getBlockState(player.blockPosition().below())
+        if (state.isAir || !state.fluidState.isEmpty) return
+        val dust = BlockParticleOption(ParticleTypes.BLOCK, state)
+        val angle = player.yRot * Mth.DEG_TO_RAD + elapsed.toFloat() * 0.21f
+        val dx = Mth.cos(angle).toDouble()
+        val dz = Mth.sin(angle).toDouble()
+        for (side in -1..1 step 2) {
+            level.addParticle(dust, player.x + side * dx * 0.32, player.y + 0.09,
+                player.z + side * dz * 0.32, side * dx * 0.11, 0.04, side * dz * 0.11)
+        }
     }
 
     /** Игровое время клиента (для анимации выстрела в InterceptorItem) */
@@ -104,6 +168,18 @@ object InterceptorHandMotion {
         if (!wasHolding || slot != lastSlot) {
             wasHolding = true
             lastSlot = slot
+            wall = 0.0
+            wallGoal = 0.0
+            inspectTick = -1
+            inspectSide = 0.0
+            inspectLift = 0.0
+            mass = loadFactor(player)
+            lagX = 0.0
+            lagY = 0.0
+            landing = 0.0
+            previousFall = 0.0
+            grounded = player.onGround()
+            motion = 0.0
             // как ClientEventHandler.resetGunStatus при взятии оружия: доставание с нуля, без прицеливания, спринт-поза 10 тиков не включается
             drawTime = 1.0
             noSprintTicks = 10f
@@ -127,7 +203,7 @@ object InterceptorHandMotion {
         val since = (clientGameTime() - start) + event.partialTick
         if (since < 0.0 || since > LAUNCH_KICK_TICKS) return
         val k = if (since < 1.0) since else (1.0 - (since - 1.0) / (LAUNCH_KICK_TICKS - 1.0)).let { it * it }
-        event.pitch = (event.pitch - LAUNCH_KICK_DEG * k * (1.0 - 0.5 * InterceptorControlsHandler.aimProgress)).toFloat()
+        event.pitch = (event.pitch - LAUNCH_KICK_DEG * Options.MOTION.get() * k * (1.0 - 0.5 * InterceptorControlsHandler.aimProgress)).toFloat()
     }
 
     /** Как у пистолетов: пока идёт доставание, ванильную руку не рисуем */
@@ -149,10 +225,21 @@ object InterceptorHandMotion {
      * Экспоненциальное сглаживание: фактор 1 - e^(-k) всегда в 0..1, поэтому значение не перелетает цель
      * (у обычного lerp при k >= 1 перелёт + coerceIn давали мгновенный сброс), и результат не зависит от частоты кадров.
      */
+    private fun smooth(v: Double): Double {
+        val x = v.coerceIn(0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+    }
+
     private fun ease(k: Double, current: Double, target: Double): Double =
         current + (target - current) * (1.0 - exp(-k.coerceAtLeast(0.0)))
 
+    private fun loadFactor(player: Player): Double {
+        val stack = player.mainHandItem
+        return if (stack.item is InterceptorLauncherItem || InterceptorItem.isLaunched(stack)) 0.0 else 1.0
+    }
+
     private fun tick(player: Player) {
+        if (mc.isPaused) return
         val delta = mc.deltaFrameTime
 
         // draw: ровно ClientEventHandler.handleWeaponDraw (speed = 20 / (вес + 5), нижний порог шага 0.0008 не зависит от delta)
@@ -173,7 +260,35 @@ object InterceptorHandMotion {
         val times = 3.7f * delta.coerceAtMost(0.8f)
         val moveSpeed = player.deltaMovement.horizontalDistance()
         val animSpeed = if (player.onGround()) (if (player.isSprinting) 1.8 else 2.0) else 0.005
-        val w = WEIGHT.coerceIn(1.0, 50.0)
+        // Small secondary movement, independent of aim direction and server state.
+        val dt = delta.coerceIn(0f, 1.5f).toDouble()
+        wall = ease(0.42 * dt, wall, wallGoal)
+        val t = if (inspectTick < 0) 0.0 else inspectTick + mc.frameTime.toDouble()
+        val lift = smooth(t / 10.0) * smooth((52.0 - t) / 12.0)
+        val side = lift * (1.0 - 1.48 * smooth((t - 19.0) / 13.0))
+        inspectSide = ease(0.75 * dt, inspectSide, side)
+        inspectLift = ease(0.75 * dt, inspectLift, lift)
+        mass = ease(0.42 * dt, mass, loadFactor(player))
+        val turn = ClientEventHandler.turnRot
+        val follow = (0.95 - 0.44 * mass) * dt
+        lagX = ease(follow, lagX, turn[0].coerceIn(-4.0, 4.0))
+        lagY = ease(follow, lagY, turn[1].coerceIn(-6.0, 6.0))
+        val ground = player.onGround()
+        if (!ground && player.deltaMovement.y < 0.0) {
+            previousFall = maxOf(previousFall, -player.deltaMovement.y)
+        }
+        if (ground && !grounded) {
+            landing = (previousFall - 0.14).coerceIn(0.0, 0.65)
+            previousFall = 0.0
+        } else landing = ease(0.45 * dt, landing, 0.0)
+        grounded = ground
+        val strength = when {
+            InterceptorItem.isReloading(player.mainHandItem) || player.isSprinting -> 0.0
+            player.isCrouching -> 0.45
+            else -> 1.0
+        }
+        motion = ease(0.55 * dt, motion, strength)
+        val w = WEIGHT + 0.35 * mass
         val sprintAnim = player.isSprinting && drawTime < 0.01 && noSprintTicks == 0f
 
         moveRotZ = if (!player.isSprinting && mc.options.keyUp.isDown) {
@@ -212,8 +327,8 @@ object InterceptorHandMotion {
             } else {
                 ease(0.15 * times, sprintFadeTime, 0.0)
             }
-            sprintPosX = 2 * sin(1 * PI * sprintTime) * sprintFadeTime
-            sprintPosY = 1 * sin(2 * PI * sprintTime) * sprintFadeTime
+            sprintPosX = (1.7 - 0.24 * mass) * sin(PI * sprintTime) * sprintFadeTime
+            sprintPosY = (0.8 * sin(2 * PI * sprintTime) - 0.11 * mass * sin(PI * sprintTime)) * sprintFadeTime
         } else {
             sprintPosX = ease(0.1 * times, sprintPosX, 0.0)
             sprintPosY = ease(0.1 * times, sprintPosY, 0.0)
@@ -265,6 +380,23 @@ object InterceptorHandMotion {
                 Mth.DEG_TO_RAD * turn[2] * (1 - 1 * zt)).toFloat()
 
         // прицеливание: модель уезжает на линию взгляда (zoomPos / zoomPosZ как у пистолетов)
+        val free = (1.0 - zt) * (1.0 - drawTime)
+        val show = free * inspectLift
+        val tilt = free * inspectSide
+        val near = free * wall
+        root.posX += (-1.9 * show + 0.48 * tilt).toFloat()
+        root.posY += (1.3 * show - 2.4 * near).toFloat()
+        root.posZ += (1.1 * show + 1.8 * near).toFloat()
+        root.rotZ += (0.50 * tilt + 0.11 * near).toFloat()
+        root.rotY += (-0.38 * tilt + 0.12 * near).toFloat()
+        root.rotX += (-0.14 * show - 0.32 * near).toFloat()
+        val amount = Options.MOTION.get() * motion * (1.0 - zt) * (1.0 - drawTime) * (0.55 + 0.45 * mass)
+        val breath = sin(0.71 * swayTime) * (1.0 - moveFadeTime)
+        root.posY += ((0.065 * breath - 0.92 * landing - 0.12 * mass) * amount).toFloat()
+        root.posX += ((0.025 * lagY + 0.045 * breath) * amount).toFloat()
+        root.rotX += ((0.004 * lagX - 0.032 * landing) * amount).toFloat()
+        root.rotZ += ((0.0045 * lagY + 0.003 * breath) * amount).toFloat()
+
         if (zt > 0.0) {
             val zp = AnimationCurves.EASE_IN_OUT_QUINT.apply(zt)
             val zpz = AnimationCurves.PARABOLA.apply(zt)

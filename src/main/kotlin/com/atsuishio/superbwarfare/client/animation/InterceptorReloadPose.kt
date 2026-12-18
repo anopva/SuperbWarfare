@@ -65,6 +65,24 @@ object InterceptorReloadPose {
         apply(model, entity, arm)
     }
 
+    @JvmField
+    val BRACE: HumanoidModel.ArmPose = HumanoidModel.ArmPose.create("InterceptorBrace", true) { model, entity, arm ->
+        val held = entity.mainHandItem
+        val spin = InterceptorItem.isSpinningUp(held)
+        val key = if (spin) InterceptorItem.TAG_SPINUP_START else InterceptorItem.TAG_LAUNCH_TIME
+        val time = (entity.level().gameTime - (held.tag?.getLong(key) ?: 0L)).toFloat() + mc.frameTime
+        val brace = if (spin) (time / 40f).coerceIn(0f, 1f) else (1f - time / 12f).coerceIn(0f, 1f)
+        val kick = if (spin) 0f else (1f - kotlin.math.abs(time - 2f) / 4f).coerceIn(0f, 1f)
+        val right = arm == HumanoidArm.RIGHT
+        val sign = if (right) 1f else -1f
+        val main = if (right) model.rightArm else model.leftArm
+        val support = if (right) model.leftArm else model.rightArm
+        main.xRot = model.head.xRot - 1.57f + 0.065f * brace - 0.16f * kick
+        main.yRot = model.head.yRot - sign * (0.10f + 0.035f * brace)
+        support.xRot = main.xRot - 0.045f * brace
+        support.yRot = model.head.yRot + sign * (0.50f + 0.085f * brace)
+    }
+
     private fun apply(model: HumanoidModel<*>, entity: LivingEntity, arm: HumanoidArm) {
         val start = entity.mainHandItem.tag?.getLong(InterceptorItem.TAG_RELOAD_START) ?: return
         val time = ((entity.level().gameTime - start + mc.frameTime) / 20f).coerceIn(0f, 3.4f)

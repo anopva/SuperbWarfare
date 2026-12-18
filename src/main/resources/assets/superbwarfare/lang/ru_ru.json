@@ -1512,5 +1512,12 @@
   "hud.superbwarfare.interceptor.status.spinup": "РАСКРУТКА: %s с",
   "hud.superbwarfare.interceptor.status.searching": "ПОИСК ЦЕЛИ",
   "hud.superbwarfare.interceptor.status.locked": "ЗАХВАТ",
-  "hud.superbwarfare.interceptor.status.lost": "ЦЕЛЬ НЕ НАЙДЕНА"
+  "hud.superbwarfare.interceptor.status.lost": "ЦЕЛЬ НЕ НАЙДЕНА",
+  "hud.superbwarfare.interceptor.spin_progress": "РАСКРУТКА  %s%%",
+  "hud.superbwarfare.interceptor.reload_progress": "ЗАРЯДКА  %s%%",
+  "key.superbwarfare.interceptor_inspect": "Осмотреть пусковую перехватчика",
+  "hud.superbwarfare.interceptor.success": "ПЕРЕХВАТ УСПЕШЕН",
+  "hud.superbwarfare.interceptor.down": "ПЕРЕХВАТЧИК СБИТ",
+  "hud.superbwarfare.interceptor.timeout": "ПОИСК ЗАВЕРШЁН",
+  "hud.superbwarfare.interceptor.burst": "ПОДРЫВ"
 }

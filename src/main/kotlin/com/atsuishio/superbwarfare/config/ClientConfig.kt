@@ -17,4 +17,5 @@ val CLIENT_CONFIG = buildConfig(
     ControlConfig,
     EnvironmentChecksumConfig,
     WingDroneClientConfig,
+    InterceptorClientConfig,
 )

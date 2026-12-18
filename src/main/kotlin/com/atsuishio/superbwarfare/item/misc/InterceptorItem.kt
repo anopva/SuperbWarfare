@@ -11,7 +11,7 @@ import net.minecraft.client.model.HumanoidModel
 import net.minecraft.network.protocol.game.ClientboundStopSoundPacket
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
-import net.minecraft.world.level.entity.EntityTypeTest
+import com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneWatchdog
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.sounds.SoundSource
@@ -61,6 +61,9 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             // при спринте на земле — поза «заряженного арбалета»
             override fun getArmPose(entity: LivingEntity, hand: InteractionHand, stack: ItemStack): HumanoidModel.ArmPose =
                 if (isReloading(stack)) reloadPose
+                else if (isSpinningUp(stack) || (isLaunched(stack) &&
+                    entity.level().gameTime - (stack.tag?.getLong(TAG_LAUNCH_TIME) ?: 0L) in 0L until FIRE_TICKS))
+                    InterceptorReloadPose.BRACE
                 else if (entity.isSprinting && entity.onGround()) HumanoidModel.ArmPose.CROSSBOW_CHARGE
                 else HumanoidModel.ArmPose.BOW_AND_ARROW
         })
@@ -121,17 +124,6 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         list.add(Component.translatable("tooltip.superbwarfare.interceptor.need_drone").withStyle(ChatFormatting.DARK_GRAY))
     }
 
-    /** Сколько дронов-перехватчиков этого игрока сейчас летает (во всех измерениях сервера) */
-    private fun countActiveDrones(player: ServerPlayer): Int {
-        var count = 0
-        for (serverLevel in player.server.allLevels) {
-            count += serverLevel.getEntities(EntityTypeTest.forClass(InterceptorDroneEntity::class.java)) {
-                it.isAlive && it.owner === player
-            }.size
-        }
-        return count
-    }
-
     /** Пусковая без дрона: после выстрела (метка [TAG_LAUNCHED]); у [InterceptorLauncherItem] всегда */
     protected open fun isEmpty(stack: ItemStack): Boolean = isLaunched(stack)
 
@@ -154,7 +146,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         // (чтобы модель менялась сразу), поэтому при отказе сервер заново отправляет клиенту содержимое инвентаря.
         if (!level.isClientSide && player is ServerPlayer) {
             val limit = InterceptorConfig.MAX_ACTIVE_PER_PLAYER.get()
-            if (limit > 0 && countActiveDrones(player) >= limit) {
+            if (limit > 0 && InterceptorDroneWatchdog.atLimit(player, limit)) {
                 player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.limit", limit), true)
                 player.containerMenu.sendAllDataToRemote()
                 return false

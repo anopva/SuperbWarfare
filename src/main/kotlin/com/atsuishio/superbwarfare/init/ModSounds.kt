@@ -211,6 +211,7 @@ object ModSounds {
     @JvmField val INTERCEPTOR_RELOAD_READY = register("interceptor_reload_ready")
     @JvmField val INTERCEPTOR_LAUNCH_ENGINE = register("interceptor_launch_engine")
     @JvmField val INTERCEPTOR_SPINUP = register("interceptor_spinup")
+    @JvmField val INTERCEPTOR_FLYBY = register("interceptor_flyby")
     @JvmField val INTERCEPTOR_ENGINE_LOOP = register("interceptor_engine_loop")
     /** Спад звука раскрутки (индекс = номер spindown_N - 3, N = 3..10, как у animation.interceptor.spindown_N) */
     @JvmField val INTERCEPTOR_SPINDOWN = (3..10).map { register("interceptor_spindown_$it") }

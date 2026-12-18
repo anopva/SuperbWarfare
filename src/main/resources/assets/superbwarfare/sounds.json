@@ -4792,6 +4792,9 @@
       }
     ]
   },
+  "interceptor_flyby": {
+    "sounds": ["superbwarfare:interceptor_flyby"]
+  },
   "interceptor_engine_loop": {
     "sounds": [
       {

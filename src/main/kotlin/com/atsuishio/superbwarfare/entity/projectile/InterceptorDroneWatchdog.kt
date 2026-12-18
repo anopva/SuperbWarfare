@@ -23,12 +23,25 @@ object InterceptorDroneWatchdog {
         active.remove(drone)
     }
 
+    // The existing set spans all dimensions. No level queries or intermediate lists.
+    fun atLimit(player: net.minecraft.server.level.ServerPlayer, limit: Int): Boolean {
+        if (limit <= 0 || active.size < limit) return false
+        var count = 0
+        for (drone in active) {
+            if (drone.isAlive && drone.owner === player) {
+                count++
+                if (count >= limit) return true
+            }
+        }
+        return false
+    }
+
     @SubscribeEvent
     fun onServerTick(event: TickEvent.ServerTickEvent) {
         if (event.phase != TickEvent.Phase.END || active.isEmpty()) return
         // проверка раз в полсекунды, нагрузка ничтожна
         if (event.server.tickCount % 10 != 0) return
-        for (drone in active.toList()) {
+        for (drone in active) {
             if (drone.isRemoved) {
                 active.remove(drone)
                 continue

@@ -151,7 +151,9 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         super.tick()
         if (level().isClientSide) {
             updateVisualDirection()
+            com.atsuishio.superbwarfare.client.overlay.InterceptorLockOverlay.observe(this)
             InterceptorEngineSoundClient.tick(this)
+            com.atsuishio.superbwarfare.client.InterceptorEffects.pass(this)
         } else {
             val ownerId = this.owner?.id ?: -1
             if (entityData.get(OWNER_ID) != ownerId) entityData.set(OWNER_ID, ownerId)
@@ -168,6 +170,11 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     @JvmField
     var visualDirO: Vec3 = Vec3.ZERO
 
+    private var bank = 0f
+    private var lastBank = 0f
+
+    fun renderBank(t: Float): Float = lastBank + (bank - lastBank) * t
+
     private fun updateVisualDirection() {
         val m = this.deltaMovement
         val target = when {
@@ -177,6 +184,13 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         }
         visualDirO = if (visualDir == Vec3.ZERO) target else visualDir
         visualDir = target
+        // Client only. The horizontal cross product stays continuous across ±180°.
+        lastBank = bank
+        val bend = visualDirO.z * target.x - visualDirO.x * target.z
+        val desired = if (falling) {
+            (if (id % 2 == 0) 48f else -48f) + 8f * kotlin.math.sin(tickCount * 0.32f)
+        } else (bend * 145.0).coerceIn(-26.0, 26.0).toFloat()
+        bank += (desired - bank) * 0.32f
     }
 
     /** Направление для рендера с интерполяцией между тиками (без ступенек на высоком FPS) */
@@ -487,7 +501,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     private fun currentTarget(): Entity? {
         if (targetUuid.isEmpty()) return null
-        val e = EntityFindUtil.findEntity(level(), targetUuid)
+        // The synced ID is already available. Verify UUID in case of entity ID reuse.
+        val known = if (lockTargetId >= 0) level().getEntity(lockTargetId) else null
+        val e = if (known != null && known.stringUUID == targetUuid) known
+            else EntityFindUtil.findEntity(level(), targetUuid)
         if (e == null || !e.isAlive || e.isRemoved || !inSearchZone(e)) {
             targetUuid = ""
             return null
@@ -516,23 +533,27 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
      */
     private fun findTarget(): Entity? {
         val box = searchBox()
-        val candidates = ArrayList<Entity>()
+        val fpv = level().getEntitiesOfClass(DroneEntity::class.java, box) { isValidTarget(it) }
+        val wings = level().getEntitiesOfClass(WingDroneEntity::class.java, box) { isValidTarget(it) }
+        if (fpv.size + wings.size <= 1) return fpv.firstOrNull() ?: wings.firstOrNull()
 
-        // Два запроса по конкретным классам вместо Entity::class.java: сервер не перебирает все сущности в зоне
-        candidates += level().getEntitiesOfClass(DroneEntity::class.java, box) { isValidTarget(it) }
-        candidates += level().getEntitiesOfClass(WingDroneEntity::class.java, box) { isValidTarget(it) }
-
-        return when (targetMode) {
-            TARGET_MODE_NEAREST -> candidates.minByOrNull {
-                it.boundingBox.center.distanceToSqr(position())
+        // Keep the original iteration and tie order, without copying both result lists.
+        val heading = currentHeading()
+        var best: Entity? = null
+        var bestScore = Double.POSITIVE_INFINITY
+        for (i in 0 until (fpv.size + wings.size)) {
+            val candidate: Entity = if (i < fpv.size) fpv[i] else wings[i - fpv.size]
+            val score = when (targetMode) {
+                TARGET_MODE_NEAREST -> candidate.boundingBox.center.distanceToSqr(position())
+                TARGET_MODE_FASTEST -> -candidate.deltaMovement.lengthSqr()
+                else -> targetScore(candidate, heading)
             }
-            TARGET_MODE_FASTEST -> candidates.maxByOrNull {
-                it.deltaMovement.lengthSqr()
-            }
-            else -> candidates.minByOrNull {
-                targetScore(it, currentHeading())
+            if (best == null || score < bestScore) {
+                best = candidate
+                bestScore = score
             }
         }
+        return best
     }
 
     /** Текущий курс дрона (единичный вектор): по скорости, а пока она нулевая — по направлению взгляда */
@@ -614,6 +635,32 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             .withParticleType(
                 ParticleTool.particleTypeForRadius(ExplosionConfig.M67_GRENADE_EXPLOSION_RADIUS.get().toFloat())
             )
+
+    // One vanilla entity event at detonation. Removal, chunk unload and
+    // watchdog expiry are not explosions and must not yield a confirmation.
+    override fun causeExplode(vec3: Vec3) {
+        if (exploded || level().isClientSide) {
+            super.causeExplode(vec3)
+            return
+        }
+        val shotDown = health <= 0f
+        val victim = if (lockTargetId >= 0) level().getEntity(lockTargetId) as? VehicleEntity else null
+        val live = victim != null && victim.isAlive && victim.health > 0f && victim.stringUUID == targetUuid
+        super.causeExplode(vec3)
+        val result = when {
+            live && victim != null && (victim.health <= 0f || !victim.isAlive) -> 101
+            shotDown -> 102
+            falling -> 103
+            else -> 104
+        }
+        level().broadcastEntityEvent(this, result.toByte())
+    }
+
+    override fun handleEntityEvent(id: Byte) {
+        if (id.toInt() in 101..104 && level().isClientSide) {
+            com.atsuishio.superbwarfare.client.InterceptorEffects.burst(this, id.toInt())
+        } else super.handleEntityEvent(id)
+    }
 
     private fun detonate() {
         causeExplode(position())

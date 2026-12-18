@@ -18,6 +18,7 @@ import software.bernie.geckolib.renderer.GeoItemRenderer
 
 /** Рендер пусковой: GeckoLib-модель + руки игрока от первого лица (кости Righthand / Lefthand). */
 class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItemModel()) {
+    private var rotor = 0f
     private var transformType: ItemDisplayContext? = null
     private var currentStack: ItemStack = ItemStack.EMPTY
 
@@ -38,6 +39,21 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
     ) {
         this.transformType = transformType
         this.currentStack = stack
+        rotor = 0f
+        if (transformType.firstPerson() &&
+            com.atsuishio.superbwarfare.config.client.InterceptorClientConfig.BLUR.get()) {
+            val now = InterceptorHandMotion.clientGameTime()
+            val tag = stack.tag
+            if (tag != null && InterceptorItem.isSpinningUp(stack)) {
+                val t = (now - tag.getLong(InterceptorItem.TAG_SPINUP_START)).toFloat() +
+                    com.atsuishio.superbwarfare.tools.mc.frameTime
+                rotor = ((t - 12f) / 22f).coerceIn(0f, 1f)
+            } else if (tag != null && InterceptorItem.isLaunched(stack) &&
+                !InterceptorItem.isReloading(stack) &&
+                now - tag.getLong(InterceptorItem.TAG_LAUNCH_TIME) in 0L until InterceptorItem.DRONE_GONE_TICKS) {
+                rotor = 1f
+            }
+        }
         super.renderByItem(stack, transformType, poseStack, bufferIn, packedLight, packedOverlay)
     }
 
@@ -69,6 +85,25 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         // Поэтому здесь дрон не летит, а появляется на пусковой на месте.
         var boneAlpha = alpha
         val ctx = transformType
+        if (name.startsWith("blur_")) {
+            if (rotor <= 0f) return
+            boneAlpha *= 0.39f * rotor
+        } else if (rotor > 0f && name.endsWith("_prop")) {
+            boneAlpha *= 1f - 0.74f * rotor
+        }
+        if (name == "status_led") {
+            val loading = InterceptorItem.isReloading(currentStack)
+            val spin = InterceptorItem.isSpinningUp(currentStack)
+            val empty = currentStack.item is com.atsuishio.superbwarfare.item.misc.InterceptorLauncherItem ||
+                InterceptorItem.isLaunched(currentStack)
+            if (empty && !loading) return
+            val amber = spin || loading
+            val pulse = if (spin && InterceptorHandMotion.clientGameTime() % 6L < 3L) 0.62f else 1f
+            super.renderRecursively(stack, animatable, bone, type, buffer, bufferIn, isReRender, partialTick,
+                net.minecraft.client.renderer.LightTexture.FULL_BRIGHT, packedOverlayIn,
+                if (amber) pulse else 0.25f, if (amber) 0.72f * pulse else 1f, 0.24f, boneAlpha)
+            return
+        }
         if (name == "drone" && ctx != null && !ctx.firstPerson() && InterceptorItem.isReloading(currentStack)) {
             val gui = ctx == ItemDisplayContext.GUI
             val appear = droneAppear(
@@ -80,6 +115,9 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
                 bone.setHidden(true)
             } else {
                 bone.setHidden(false)
+                bone.setRotX(0f)
+                bone.setRotY(0f)
+                bone.setRotZ(0f)
                 bone.setPosX(0f)
                 // в третьем лице дрон слегка опускается на пусковую сверху — под такт движению руки («заносит» -> «опускает»)
                 bone.setPosY(if (gui) 0f else HAND_DRONE_DROP * (1.0f - appear))

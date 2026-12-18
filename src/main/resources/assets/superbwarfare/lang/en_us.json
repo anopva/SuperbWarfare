@@ -1560,5 +1560,12 @@
   "hud.superbwarfare.interceptor.status.spinup": "SPIN-UP: %s s",
   "hud.superbwarfare.interceptor.status.searching": "SEARCHING",
   "hud.superbwarfare.interceptor.status.locked": "LOCKED",
-  "hud.superbwarfare.interceptor.status.lost": "NO TARGET"
+  "hud.superbwarfare.interceptor.status.lost": "NO TARGET",
+  "hud.superbwarfare.interceptor.spin_progress": "SPIN UP  %s%%",
+  "hud.superbwarfare.interceptor.reload_progress": "RELOAD  %s%%",
+  "key.superbwarfare.interceptor_inspect": "Inspect interceptor launcher",
+  "hud.superbwarfare.interceptor.success": "INTERCEPT CONFIRMED",
+  "hud.superbwarfare.interceptor.down": "INTERCEPTOR DOWN",
+  "hud.superbwarfare.interceptor.timeout": "SEARCH ENDED",
+  "hud.superbwarfare.interceptor.burst": "DETONATED"
 }

@@ -10,139 +10,143 @@ import net.minecraft.util.Mth
 import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.api.distmarker.OnlyIn
 
-/**
- * HUD владельца дрона-перехватчика: статус наведения вверху экрана и рамка на захваченной цели.
- *
- * Показывает: «ПОИСК ЦЕЛИ» (янтарный, мигают точки) → «ЗАХВАТ» (красный, мигает чаще по мере сближения)
- * и дистанцию дрон → цель; если мотор заглох — «ЦЕЛЬ НЕ НАЙДЕНА». Работает, пока дрон игрока в полёте,
- * независимо от того, что у игрока в руках. Звук (пинг при поиске, писк при сопровождении) играет сервер.
- */
+import net.minecraftforge.event.TickEvent
+import net.minecraftforge.eventbus.api.SubscribeEvent
+import net.minecraftforge.fml.common.Mod.EventBusSubscriber
+
 @OnlyIn(Dist.CLIENT)
+@EventBusSubscriber(value = [Dist.CLIENT], bus = EventBusSubscriber.Bus.FORGE)
 object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
-    private const val COLOR_SEARCH = 0xFFFFC040.toInt()
-    private const val COLOR_LOCK = 0xFFFF3030.toInt()
-    private const val COLOR_LOST = 0xFF909090.toInt()
-    private const val COLOR_LOCK_DIM = 0xFF992020.toInt()
+    private const val AMBER = 0xFFFFC45B.toInt()
+    private const val RED = 0xFFFF6060.toInt()
+    private const val GREY = 0xFFA6AFB1.toInt()
+    private const val GREEN = 0xFF9ADB99.toInt()
+    private const val PREFIX = "hud.superbwarfare.interceptor."
+    private const val ROWS = 3
 
-    /** Сколько тиков дрон может «искать» без захвата, прежде чем HUD сочтёт его зависшим (30 с; запасная защита, основная — InterceptorDroneWatchdog на сервере) */
-    private const val HUD_STALE_TICKS = 600L
-
-    /** Игровое время клиента, когда HUD впервые увидел дрон (по id сущности) */
-    private val firstSeen = HashMap<Int, Long>()
-
-    override fun shouldRender(): Boolean {
-        if (MiscConfig.HIDE_COMBAT_HUD.get()) return false
-        return super.shouldRender()
+    private class Track(val drone: InterceptorDroneEntity, val since: Long, val number: Int) {
+        var target = -1
+        var lockedAt = 0L
     }
+
+    private var sequence = 0
+    private val tracks = ArrayList<Track>(ROWS)
+    private val marked = IntArray(ROWS)
+
+    // Called on the client simulation thread after owner data arrives.
+    fun observe(drone: InterceptorDroneEntity) {
+        if (drone.isRemoved || drone.ownerEntityId < 0 ||
+            drone.ownerEntityId != com.atsuishio.superbwarfare.tools.localPlayer?.id) return
+        val now = drone.level().gameTime
+        val track = tracks.firstOrNull { it.drone === drone }
+            ?: Track(drone, now, ++sequence).also { tracks.add(it) }
+        if (track.target != drone.lockTargetId) {
+            track.target = drone.lockTargetId
+            track.lockedAt = now
+        }
+    }
+
+    @SubscribeEvent
+    fun cleanup(event: TickEvent.ClientTickEvent) {
+        if (event.phase != TickEvent.Phase.END || tracks.isEmpty()) return
+        val level = com.atsuishio.superbwarfare.tools.mc.level
+        val owner = com.atsuishio.superbwarfare.tools.localPlayer?.id
+        for (i in tracks.lastIndex downTo 0) {
+            val d = tracks[i].drone
+            if (d.isRemoved || d.level() !== level || d.ownerEntityId != owner) tracks.removeAt(i)
+        }
+        if (tracks.isEmpty()) sequence = 0
+    }
+
+    override fun shouldRender() = !MiscConfig.HIDE_COMBAT_HUD.get() && super.shouldRender()
 
     override fun RenderContext.render() {
+        val held = player.mainHandItem
+        val launcher = held.item is InterceptorItem
+        if (!launcher && tracks.isEmpty()) return
         val level = player.level()
-
-        // Свои дроны в полёте: захватившие цель важнее ищущих
-        var best: InterceptorDroneEntity? = null
-        val clientLevel = mc.level ?: return
-        val now = clientLevel.gameTime
-        // забываем дронов, которых уже нет
-        firstSeen.keys.removeIf { clientLevel.getEntity(it) !is InterceptorDroneEntity }
-        for (e in clientLevel.entitiesForRendering()) {
-            if (e !is InterceptorDroneEntity || e.isRemoved || e.ownerEntityId != player.id) continue
-            // дрон «ищет» подозрительно долго (завис на сервере): HUD его не показывает, чтобы не висел вечно
-            val seen = firstSeen.getOrPut(e.id) { now }
-            if (e.lockTargetId < 0 && now - seen > HUD_STALE_TICKS) continue
-            if (best == null || (best.lockTargetId < 0 && e.lockTargetId >= 0)) best = e
-        }
-        val drone = best
-        if (drone == null) {
-            // дрон ещё на пусковой: идёт раскрутка винтов, показываем обратный отсчёт до отделения
-            val held = player.mainHandItem
-            // пусковая в руке: плашка с режимом выбора цели (Shift + колёсико), как HUD у оружия
-            if (held.item is InterceptorItem) {
-                val mode = (held.tag?.getInt(InterceptorItem.TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
-                    .coerceIn(InterceptorDroneEntity.TARGET_MODE_ALL, InterceptorDroneEntity.TARGET_MODE_LAST)
-                drawModeLabel(guiGraphics, mc.font, mode)
-                // дрон ещё на пусковой: идёт раскрутка винтов, под режимом цели показываем обратный отсчёт до отделения
-                if (InterceptorItem.isSpinningUp(held)) {
-                    val start = held.tag?.getLong(InterceptorItem.TAG_SPINUP_START) ?: 0L
-                    val t = (mc.level?.gameTime ?: 0L) + partialTick
-                    val left = ((InterceptorItem.SPINUP_TICKS - (t - start)) / 20f).coerceAtLeast(0f)
-                    drawStatusPanel(
-                        guiGraphics, mc.font,
-                        Component.translatable("hud.superbwarfare.interceptor.status.spinup", String.format("%.1f", left)),
-                        Component.translatable("hud.superbwarfare.interceptor.status.spinup", "00.0"),
-                        COLOR_SEARCH
-                    )
-                }
-            }
-            return
-        }
-
+        val now = level.gameTime
         val g = guiGraphics
         val font = mc.font
-
-        drawModeLabel(g, font, drone.hudTargetMode)
-        val time = (mc.level?.gameTime ?: 0L) + partialTick
-
-        val target = if (drone.lockTargetId >= 0) level.getEntity(drone.lockTargetId) else null
-
-        if (drone.isOutOfFuel) {
-            val lost = Component.translatable("hud.superbwarfare.interceptor.status.lost")
-            drawStatusPanel(g, font, lost, lost, COLOR_LOST)
-            return
+        var y = 8
+        fun row(text: Component, color: Int, progress: Float = -1f) {
+            val width = maxOf(112, font.width(text) + 13)
+            g.fill(8, y, 8 + width, y + 15, 0xA5101516.toInt())
+            g.fill(8, y, 10, y + 15, color)
+            g.drawString(font, text, 15, y + 3, color, false)
+            if (progress >= 0f) {
+                val end = 10 + ((width - 2) * progress.coerceIn(0f, 1f)).toInt()
+                if (end > 10) g.fill(10, y + 13, end, y + 15, color)
+            }
+            y += 17
         }
 
-        if (target == null) {
-            // поиск: мигающие точки после надписи (ширина плашки считается по полной строке, чтобы она не «дышала»)
-            val dots = ".".repeat(1 + ((time / 6f).toInt() % 3))
-            val base = Component.translatable("hud.superbwarfare.interceptor.status.searching")
-            drawStatusPanel(g, font, base.copy().append(dots), base.copy().append("..."), COLOR_SEARCH)
-            return
+        if (!launcher && tracks.size == 1) {
+            val mode = tracks[0].drone.hudTargetMode
+            row(Component.translatable(PREFIX + "mode", Component.translatable(
+                InterceptorDroneEntity.targetModeKey(mode))), AMBER)
+        }
+        if (launcher) {
+            val mode = (held.tag?.getInt(InterceptorItem.TAG_TARGET_MODE) ?: 0)
+                .coerceIn(0, InterceptorDroneEntity.TARGET_MODE_LAST)
+            row(Component.translatable(PREFIX + "mode", Component.translatable(
+                InterceptorDroneEntity.targetModeKey(mode))), AMBER)
+            val spin = InterceptorItem.isSpinningUp(held)
+            if (spin || InterceptorItem.isReloading(held)) {
+                val key = if (spin) InterceptorItem.TAG_SPINUP_START else InterceptorItem.TAG_RELOAD_START
+                val length = if (spin) InterceptorItem.SPINUP_TICKS else InterceptorItem.RELOAD_TICKS
+                val elapsed = (now - (held.tag?.getLong(key) ?: now)).toFloat() + partialTick
+                val fraction = (elapsed / length.toFloat()).coerceIn(0f, 1f)
+                val label = if (spin) "spin_progress" else "reload_progress"
+                row(Component.translatable(PREFIX + label, (fraction * 100).toInt()),
+                    if (fraction >= 0.95f) GREEN else AMBER, fraction)
+            }
         }
 
-        val dronePos = drone.getPosition(partialTick)
-        val targetPos = target.getPosition(partialTick).add(0.0, target.bbHeight / 2.0, 0.0)
-        val dist = targetPos.distanceTo(dronePos)
-
-        // статус: мигание (яркий/тусклый цвет) ускоряется по мере сближения; в той же плашке — дистанция дрон -> цель
-        val blinkPeriod = Mth.clamp(dist / 4.0, 2.0, 10.0).toFloat()
-        val visible = ((time / blinkPeriod).toInt() % 2) == 0
-        fun lockText(d: String) = Component.translatable("hud.superbwarfare.interceptor.status.locked")
-            .append("  ")
-            .append(Component.translatable("hud.superbwarfare.interceptor.distance", d))
-        drawStatusPanel(g, font, lockText(dist.toInt().toString()), lockText("0000"), if (visible) COLOR_LOCK else COLOR_LOCK_DIM)
-
-        // рамка на цели
-        val p = targetPos.worldToScreen()
-        if (p.z <= 0.0) return
-        val camDist = targetPos.distanceTo(cameraPos)
-        val half = Mth.clamp(160.0 / (camDist + 4.0), 8.0, 26.0).toInt()
-        drawBrackets(g, p.x.toInt(), p.y.toInt(), half, COLOR_LOCK)
-    }
-
-    /** Плашка «РЕЖИМ ЦЕЛИ: ...» в левом верхнем углу */
-    private fun drawModeLabel(g: GuiGraphics, font: net.minecraft.client.gui.Font, mode: Int) {
-        val modeLabel = Component.translatable(
-            "hud.superbwarfare.interceptor.mode",
-            Component.translatable(InterceptorDroneEntity.targetModeKey(mode))
-        )
-        val modeX = 8
-        val modeY = 8
-        val modeWidth = font.width(modeLabel) + 12
-        g.fill(modeX, modeY, modeX + modeWidth, modeY + 17, 0xA9000000.toInt())
-        g.fill(modeX, modeY, modeX + 2, modeY + 17, 0xFFFFC040.toInt())
-        g.drawString(font, modeLabel, modeX + 7, modeY + 5, 0xFFFFD080.toInt(), false)
-    }
-
-    /**
-     * Плашка статуса перехватчика — под плашкой режима цели (та же ширина отступа, тот же стиль), слева сверху.
-     * [widthText] — самая длинная возможная строка, по ней считается ширина, чтобы плашка не дёргалась.
-     */
-    private fun drawStatusPanel(g: GuiGraphics, font: net.minecraft.client.gui.Font, text: Component, widthText: Component, color: Int) {
-        val x = 8
-        val y = 8 + 17 + 4
-        val w = font.width(widthText) + 12
-        g.fill(x, y, x + w, y + 17, 0xA9000000.toInt())
-        g.fill(x, y, x + 2, y + 17, color)
-        g.drawString(font, text, x + 7, y + 5, color, false)
+        var rows = 0
+        var extra = 0
+        var marks = 0
+        for (track in tracks) {
+            val d = track.drone
+            if (d.isRemoved || d.level() !== level || d.ownerEntityId != player.id) continue
+            if (d.lockTargetId < 0 && now - track.since > 600L) continue
+            if (rows >= ROWS) {
+                extra++
+                continue
+            }
+            rows++
+            val line = Component.literal("INT-${track.number}  ")
+            if (d.isOutOfFuel) {
+                row(line.append(Component.translatable(PREFIX + "status.lost")), GREY)
+                continue
+            }
+            if (d.lockTargetId < 0) {
+                row(line.append(Component.translatable(PREFIX + "status.searching"))
+                    .append(".".repeat(1 + ((now / 6) % 3).toInt())), AMBER)
+                continue
+            }
+            line.append(Component.translatable(PREFIX + "status.locked"))
+            val target = level.getEntity(d.lockTargetId)
+            if (target == null) {
+                row(line, RED)
+                continue
+            }
+            val pos = target.getPosition(partialTick).add(0.0, target.bbHeight / 2.0, 0.0)
+            val distance = pos.distanceTo(d.getPosition(partialTick)).toInt()
+            val duration = ((now - track.lockedAt).toFloat() + partialTick).coerceIn(0f, 5f)
+            val remaining = 1f - duration / 5f
+            val color = if (duration < 2f) AMBER else RED
+            row(line.append("  ").append(Component.translatable(PREFIX + "distance", distance)), color)
+            var duplicate = false
+            for (i in 0 until marks) if (marked[i] == target.id) duplicate = true
+            if (duplicate) continue
+            marked[marks++] = target.id
+            val p = pos.worldToScreen()
+            if (p.z <= 0.0 || p.x < 0.0 || p.x > screenWidth || p.y < 0.0 || p.y > screenHeight) continue
+            val half = Mth.clamp(160.0 / (pos.distanceTo(cameraPos) + 4.0), 8.0, 26.0).toInt()
+            drawBrackets(g, p.x.toInt(), p.y.toInt(), half + (10 * remaining * remaining).toInt(), color)
+        }
+        if (extra > 0) row(Component.literal("+$extra"), GREY)
     }
 
     /** Четыре уголка вокруг точки (x, y); [half] — половина стороны рамки, длина уголка — треть стороны */
