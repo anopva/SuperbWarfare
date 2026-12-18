@@ -14,7 +14,7 @@ import net.minecraft.world.level.Level
 import com.atsuishio.superbwarfare.entity.misc.WingDroneLauncherEntity
 
 /** Беспилотник «Wing Drone». Кладётся на направляющую пусковой правым кликом по развёрнутой установке. */
-class WingDroneItem : Item(Properties().stacksTo(4).rarity(Rarity.UNCOMMON)) {
+class WingDroneItem : Item(Properties().stacksTo(16).rarity(Rarity.UNCOMMON)) {
     /**
      * Запасной путь установки (ПКМ с аппаратом): берётся пусковая, в хитбокс которой (вся коробка, до трёх блоков) попадает взгляд
      * и перед которой нет блоков. Клик по блоку рядом или в воздух аппарат не ставит.
