@@ -72,6 +72,10 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
                 RawAnimation.begin().thenPlay("animation.interceptor.reload").thenLoop("animation.interceptor.idle")
             )
         }
+        if (stack != null && isSpinningUp(stack)) {
+            // винты раскручиваются, дрон ещё на пусковой
+            return state.setAndContinue(RawAnimation.begin().thenPlay("animation.interceptor.spinup"))
+        }
         if (stack != null && isLaunched(stack)) {
             // fire — только сразу после выстрела, а не при каждом доставании пустой пусковой
             val sinceLaunch = InterceptorHandMotion.clientGameTime() - (stack.tag?.getLong(TAG_LAUNCH_TIME) ?: 0L)
@@ -133,7 +137,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
      * Возвращает true, если выстрел разрешён.
      */
     fun tryFire(level: Level, player: Player, stack: ItemStack): Boolean {
-        if (isEmpty(stack) || isReloading(stack)) return false
+        if (isEmpty(stack) || isReloading(stack) || isSpinningUp(stack)) return false
 
         // Лимит одновременно летящих дронов проверяет только сервер. Клиент уже мог поставить метку «выстрелено»
         // (чтобы модель менялась сразу), поэтому при отказе сервер заново отправляет клиенту содержимое инвентаря.
@@ -146,21 +150,11 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             }
         }
 
-        // Метка ставится и на клиенте, и на сервере, чтобы модель сменилась сразу
-        stack.orCreateTag.putBoolean(TAG_LAUNCHED, true)
-        stack.orCreateTag.putLong(TAG_LAUNCH_TIME, level.gameTime)
+        // Начинается раскрутка винтов; сам дрон отделится через SPINUP_TICKS (см. inventoryTick -> launchDrone)
+        stack.orCreateTag.putBoolean(TAG_SPINUP, true)
+        stack.orCreateTag.putLong(TAG_SPINUP_START, level.gameTime)
 
         if (!level.isClientSide) {
-            val look = player.lookAngle
-            val drone = InterceptorDroneEntity(player, level)
-            drone.setTargetMode(stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
-            val pos = player.eyePosition.add(look.scale(0.8)).add(0.0, -0.2, 0.0)
-            drone.moveTo(pos.x, pos.y, pos.z, player.yRot, player.xRot)
-            drone.yRotO = drone.yRot
-            drone.xRotO = drone.xRot
-            drone.deltaMovement = look.scale(LAUNCH_SPEED)
-            level.addFreshEntity(drone)
-
             level.playSound(
                 null, player.x, player.y, player.z,
                 ModSounds.INTERCEPTOR_LAUNCH_ENGINE.get(), SoundSource.PLAYERS, 0.8f, 1.0f
@@ -169,11 +163,33 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         return true
     }
 
+    /** Через SPINUP_TICKS после начала раскрутки: дрон отделяется от пусковой (только сервер) */
+    private fun launchDrone(level: Level, player: Player, stack: ItemStack) {
+        stopSpinUp(stack)
+        stack.orCreateTag.putBoolean(TAG_LAUNCHED, true)
+        stack.orCreateTag.putLong(TAG_LAUNCH_TIME, level.gameTime)
+
+        val look = player.lookAngle
+        val drone = InterceptorDroneEntity(player, level)
+        drone.setTargetMode(stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
+        val pos = player.eyePosition.add(look.scale(0.8)).add(0.0, -0.2, 0.0)
+        drone.moveTo(pos.x, pos.y, pos.z, player.yRot, player.xRot)
+        drone.yRotO = drone.yRot
+        drone.xRotO = drone.xRot
+        drone.deltaMovement = look.scale(LAUNCH_SPEED)
+        level.addFreshEntity(drone)
+    }
+
+    private fun stopSpinUp(stack: ItemStack) {
+        stack.removeTagKey(TAG_SPINUP)
+        stack.removeTagKey(TAG_SPINUP_START)
+    }
+
     /** Пусковая без дрона и не в перезарядке: ЛКМ запускает перезарядку (клиент проверяет это перед отправкой пакета) */
     fun canStartReload(stack: ItemStack): Boolean = isEmpty(stack) && !isReloading(stack)
 
     /** Режим цели можно менять, только пока дрон на пусковой: не выпущен и не идёт перезарядка */
-    fun canChangeTargetMode(stack: ItemStack): Boolean = !isEmpty(stack) && !isReloading(stack)
+    fun canChangeTargetMode(stack: ItemStack): Boolean = !isEmpty(stack) && !isReloading(stack) && !isSpinningUp(stack)
 
     /** Установка режима выбора цели по прокрутке колёсика мыши (вызывается серверным пакетом). */
     fun changeTargetMode(player: Player, stack: ItemStack, direction: Int) {
@@ -208,7 +224,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         tag.putInt(TAG_RELOAD_STAGE, 0)
         player.level().playSound(
             null, player.x, player.y, player.z,
-            ModSounds.INTERCEPTOR_RELOAD_START.get(), SoundSource.PLAYERS, 0.9f, 1.0f
+            ModSounds.INTERCEPTOR_RELOAD_START.get(), SoundSource.PLAYERS, 1.0f, 1.0f
         )
     }
 
@@ -216,6 +232,16 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         super.inventoryTick(stack, level, entity, slot, selected)
         // свой ID у каждого стака, иначе все пусковые делят одно состояние анимации
         if (level is ServerLevel) GeoItem.getOrAssignId(stack, level)
+        if (!level.isClientSide && isSpinningUp(stack)) {
+            val shooter = entity as? Player
+            if (shooter == null || !selected) {
+                // убрали из руки — раскрутка прерывается, дрон остаётся на пусковой
+                stopSpinUp(stack)
+            } else if (level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: 0L) >= SPINUP_TICKS) {
+                launchDrone(level, shooter, stack)
+            }
+            return
+        }
         if (level.isClientSide || !isReloading(stack)) return
         val tag = stack.tag ?: return
         val player = entity as? Player
@@ -234,7 +260,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             tag.putInt(TAG_RELOAD_STAGE, 1)
             level.playSound(
                 null, player.x, player.y, player.z,
-                ModSounds.INTERCEPTOR_DRONE_ARRIVE.get(), SoundSource.PLAYERS, 0.9f, 1.0f
+                ModSounds.INTERCEPTOR_DRONE_ARRIVE.get(), SoundSource.PLAYERS, 1.0f, 1.0f
             )
         }
 
@@ -252,7 +278,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             tag.putInt(TAG_RELOAD_STAGE, 3)
             level.playSound(
                 null, player.x, player.y, player.z,
-                ModSounds.INTERCEPTOR_RELOAD_READY.get(), SoundSource.PLAYERS, 0.8f, 1.0f
+                ModSounds.INTERCEPTOR_RELOAD_READY.get(), SoundSource.PLAYERS, 1.0f, 1.0f
             )
         }
 
@@ -295,6 +321,10 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         const val MODE_CHANGE_COOLDOWN = 2L
         private val lastModeChange = HashMap<java.util.UUID, Long>()
 
+        const val TAG_SPINUP = "InterceptorSpinup"
+        const val TAG_SPINUP_START = "InterceptorSpinupStart"
+        /** Сколько тиков винты раскручиваются до отделения дрона (2 c, как длина animation.interceptor.spinup) */
+        const val SPINUP_TICKS = 40L
         const val TAG_LAUNCHED = "InterceptorLaunched"
         const val TAG_TARGET_MODE = "InterceptorTargetMode"
         const val TAG_RELOADING = "InterceptorReloading"
@@ -318,6 +348,8 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
          */
         const val FIRST_PERSON_SCALE = 0.55f
         const val FIRST_PERSON_LEFT_FACTOR = 0.7f
+
+        fun isSpinningUp(stack: ItemStack) = stack.tag?.getBoolean(TAG_SPINUP) == true
 
         fun isLaunched(stack: ItemStack) = stack.tag?.getBoolean(TAG_LAUNCHED) == true
 

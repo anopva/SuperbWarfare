@@ -96,7 +96,7 @@ object ModTabs {
             .icon { ItemStack(ModItems.TARGET_DEPLOYER.get()) }
             .withTabsBefore(AMMO_TAB.getKey())
             .displayItems { param: CreativeModeTab.ItemDisplayParameters, output: CreativeModeTab.Output ->
-                // Предметы перехватчика показываем в самом конце вкладки, отдельно от остальных дронов
+                // Предметы перехватчика показываем между детонатором и мишенью (target_deployer)
                 val interceptorItems = listOf<Item>(
                     ModItems.INTERCEPTOR.get(),
                     ModItems.INTERCEPTOR_LAUNCHER.get(),
@@ -106,6 +106,9 @@ object ModTabs {
                     val item = it.get()
                     if (item in interceptorItems) return@forEach
                     output.accept(item)
+                    if (item === ModItems.DETONATOR.get()) {
+                        interceptorItems.forEach { output.accept(it) }
+                    }
                     if (item === ModItems.ARMOR_PLATE.get()) {
                         output.accept(ArmorPlateItem.getInfiniteInstance())
                     }
@@ -116,7 +119,6 @@ object ModTabs {
                         output.accept(ElectricBatonItem.makeFullEnergyStack())
                     }
                 }
-                interceptorItems.forEach { output.accept(it) }
             }
             .build()
     }

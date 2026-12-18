@@ -1545,6 +1545,7 @@
   "hud.superbwarfare.wing_drone.keys.thermal": "Thermal",
   "hud.superbwarfare.wing_drone.keys.auto_level": "Level",
   "hud.superbwarfare.wing_drone.keys.autopilot": "Hold",
+  "hud.superbwarfare.interceptor.spinup": "INTERCEPTOR: SPINNING UP... %s s",
   "hud.superbwarfare.interceptor.searching": "INTERCEPTOR: SEARCHING",
   "hud.superbwarfare.interceptor.locked": "INTERCEPTOR: LOCKED",
   "hud.superbwarfare.interceptor.lost": "INTERCEPTOR: NO TARGET",

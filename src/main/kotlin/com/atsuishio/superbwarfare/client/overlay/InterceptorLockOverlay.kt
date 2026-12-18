@@ -2,6 +2,7 @@ package com.atsuishio.superbwarfare.client.overlay
 
 import com.atsuishio.superbwarfare.config.server.MiscConfig
 import com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneEntity
+import com.atsuishio.superbwarfare.item.misc.InterceptorItem
 import com.atsuishio.superbwarfare.tools.worldToScreen
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.network.chat.Component
@@ -36,7 +37,22 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
             if (e !is InterceptorDroneEntity || e.isRemoved || e.ownerEntityId != player.id) continue
             if (best == null || (best.lockTargetId < 0 && e.lockTargetId >= 0)) best = e
         }
-        val drone = best ?: return
+        val drone = best
+        if (drone == null) {
+            // дрон ещё на пусковой: идёт раскрутка винтов, показываем обратный отсчёт до отделения
+            val held = player.mainHandItem
+            if (held.item is InterceptorItem && InterceptorItem.isSpinningUp(held)) {
+                val start = held.tag?.getLong(InterceptorItem.TAG_SPINUP_START) ?: 0L
+                val now = (mc.level?.gameTime ?: 0L) + partialTick
+                val left = ((InterceptorItem.SPINUP_TICKS - (now - start)) / 20f).coerceAtLeast(0f)
+                guiGraphics.drawCenteredString(
+                    mc.font,
+                    Component.translatable("hud.superbwarfare.interceptor.spinup", String.format("%.1f", left)),
+                    screenWidth / 2, (screenHeight * 0.18f).toInt(), COLOR_SEARCH
+                )
+            }
+            return
+        }
 
         val g = guiGraphics
         val font = mc.font

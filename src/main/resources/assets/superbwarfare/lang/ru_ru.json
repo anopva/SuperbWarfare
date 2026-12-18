@@ -1497,6 +1497,7 @@
   "hud.superbwarfare.wing_drone.keys.thermal": "Тепловиз.",
   "hud.superbwarfare.wing_drone.keys.auto_level": "Выравн.",
   "hud.superbwarfare.wing_drone.keys.autopilot": "Удерж.",
+  "hud.superbwarfare.interceptor.spinup": "ПЕРЕХВАТЧИК: РАСКРУТКА ВИНТОВ... %s с",
   "hud.superbwarfare.interceptor.searching": "ПЕРЕХВАТЧИК: ПОИСК ЦЕЛИ",
   "hud.superbwarfare.interceptor.locked": "ПЕРЕХВАТЧИК: ЗАХВАТ",
   "hud.superbwarfare.interceptor.lost": "ПЕРЕХВАТЧИК: ЦЕЛЬ НЕ НАЙДЕНА",

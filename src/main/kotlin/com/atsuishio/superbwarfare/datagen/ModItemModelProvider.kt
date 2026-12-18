@@ -400,23 +400,23 @@ class ModItemModelProvider(output: PackOutput, existingFileHelper: ExistingFileH
             ModItems.INTERCEPTOR_DRONE,
             ItemDisplayContext.THIRD_PERSON_RIGHT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
-                floatArrayOf(-1.25f, -6.354f, 2.09f),
-                floatArrayOf(0.7f, 0.7f, 0.7f)
+                floatArrayOf(-1.25f, -3.4f, 3.1f),
+                floatArrayOf(0.4f, 0.4f, 0.4f)
             ),
             ItemDisplayContext.THIRD_PERSON_LEFT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
-                floatArrayOf(0.0f, -1.863f, -2.0f),
-                floatArrayOf(0.45f, 0.45f, 0.45f)
+                floatArrayOf(0.0f, -0.9f, -2.0f),
+                floatArrayOf(0.3f, 0.3f, 0.3f)
             ),
             ItemDisplayContext.FIRST_PERSON_RIGHT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
-                floatArrayOf(-7.75f, -4.152f, 1.49f),
-                floatArrayOf(1.0f, 1.0f, 1.0f)
+                floatArrayOf(-7.75f, -2.5f, 2.9f),
+                floatArrayOf(0.55f, 0.55f, 0.55f)
             ),
             ItemDisplayContext.FIRST_PERSON_LEFT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
-                floatArrayOf(-3.0f, -6.454f, -3.0f),
-                floatArrayOf(0.7f, 0.7f, 0.7f)
+                floatArrayOf(-3.0f, -3.45f, -3.0f),
+                floatArrayOf(0.4f, 0.4f, 0.4f)
             ),
             ItemDisplayContext.GUI to ItemTransformData(
                 floatArrayOf(20.0f, 140.0f, 0.0f),

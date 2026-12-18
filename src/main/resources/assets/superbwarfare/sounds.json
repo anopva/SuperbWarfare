@@ -4750,7 +4750,7 @@
   "interceptor_reload_start": {
     "sounds": [
       {
-        "name": "superbwarfare:trigger_click",
+        "name": "superbwarfare:interceptor_reload_start",
         "stream": false,
         "attenuation_distance": 32
       }
@@ -4759,7 +4759,7 @@
   "interceptor_drone_arrive": {
     "sounds": [
       {
-        "name": "superbwarfare:vehicle/common/medium_missile_reload",
+        "name": "superbwarfare:interceptor_drone_arrive",
         "stream": false,
         "attenuation_distance": 48
       }
@@ -4768,7 +4768,7 @@
   "interceptor_reload_dock": {
     "sounds": [
       {
-        "name": "superbwarfare:vehicle/common/decoy_reload",
+        "name": "superbwarfare:interceptor_reload_dock",
         "stream": false,
         "attenuation_distance": 32
       }
@@ -4777,7 +4777,7 @@
   "interceptor_reload_ready": {
     "sounds": [
       {
-        "name": "superbwarfare:c4/c4_detonator_click",
+        "name": "superbwarfare:interceptor_reload_ready",
         "stream": false,
         "attenuation_distance": 24
       }

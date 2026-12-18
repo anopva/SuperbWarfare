@@ -64,6 +64,34 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         // (дальше он летит настоящей сущностью). При перезарядке (reload) кость снова показывается.
         if (name == "drone") bone.setHidden(isDroneGone(currentStack))
 
+        // Не первое лицо: анимация reload ведёт дрон по пути, рассчитанному на вид из глаз (снизу-справа и вверх через
+        // весь кадр). В иконке хотбара он пролетал через соседние слоты, в третьем лице — сквозь тело и голову игрока.
+        // Поэтому здесь дрон не летит, а появляется на пусковой на месте.
+        var boneAlpha = alpha
+        val ctx = transformType
+        if (name == "drone" && ctx != null && !ctx.firstPerson() && InterceptorItem.isReloading(currentStack)) {
+            val gui = ctx == ItemDisplayContext.GUI
+            val appear = droneAppear(
+                currentStack, partialTick,
+                if (gui) GUI_DRONE_APPEAR_TICK else HAND_DRONE_APPEAR_TICK,
+                if (gui) GUI_DRONE_APPEAR_TICKS else HAND_DRONE_APPEAR_TICKS
+            )
+            if (appear <= 0.001f) {
+                bone.setHidden(true)
+            } else {
+                bone.setHidden(false)
+                bone.setPosX(0f)
+                // в третьем лице дрон слегка опускается на пусковую сверху — под такт движению руки («заносит» -> «опускает»)
+                bone.setPosY(if (gui) 0f else HAND_DRONE_DROP * (1.0f - appear))
+                bone.setPosZ(0f)
+                val scale = GUI_DRONE_START_SCALE + (1.0f - GUI_DRONE_START_SCALE) * appear
+                bone.setScaleX(scale)
+                bone.setScaleY(scale)
+                bone.setScaleZ(scale)
+                boneAlpha = alpha * appear
+            }
+        }
+
         val player = localPlayer
         if (player != null && isArm && transformType?.firstPerson() == true) {
             // пусковая в первом лице уменьшена display-масштабом, руки возвращаем к нормальному размеру
@@ -76,8 +104,21 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         }
         super.renderRecursively(
             stack, animatable, bone, type, buffer, bufferIn, isReRender, partialTick,
-            packedLightIn, packedOverlayIn, red, green, blue, alpha
+            packedLightIn, packedOverlayIn, red, green, blue, boneAlpha
         )
+    }
+
+    /**
+     * Прогресс появления дрона вне первого лица во время перезарядки: 0 — его ещё нет, 1 — полностью виден.
+     * Начинается на тике [startTick] перезарядки и длится [durationTicks] с плавным замедлением к концу
+     * (ease-out cubic): смена быстрая, но не резкая.
+     */
+    private fun droneAppear(stack: ItemStack, partialTick: Float, startTick: Float, durationTicks: Float): Float {
+        val start = stack.tag?.getLong(InterceptorItem.TAG_RELOAD_START) ?: return 1.0f
+        val elapsed = InterceptorHandMotion.clientGameTime() - start + partialTick
+        val t = ((elapsed - startTick) / durationTicks).coerceIn(0.0f, 1.0f)
+        val inv = 1.0f - t
+        return 1.0f - inv * inv * inv
     }
 
     /** Обратный множитель к display-масштабу пусковой в первом лице (см. InterceptorItem.FIRST_PERSON_SCALE) */
@@ -94,5 +135,20 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         if (!InterceptorItem.isLaunched(stack) || InterceptorItem.isReloading(stack)) return false
         val sinceLaunch = InterceptorHandMotion.clientGameTime() - (stack.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: 0L)
         return sinceLaunch >= InterceptorItem.DRONE_GONE_TICKS
+    }
+
+    private companion object {
+        /** Иконка (хотбар/инвентарь): тик перезарядки, с которого дрон начинает проявляться (0 — сразу со старта перезарядки) */
+        const val GUI_DRONE_APPEAR_TICK = 11.0f
+        /** Иконка: длительность проявления дрона, тики (6 тиков = 0.3 с) */
+        const val GUI_DRONE_APPEAR_TICKS = 6.0f
+        /** Масштаб дрона в начале проявления (растёт до 1.0) */
+        const val GUI_DRONE_START_SCALE = 0.75f
+        /** Третье лицо: дрон проявляется, когда рука заносит его над пусковой (ключ 1.9 с в InterceptorReloadPose), к 2.2 с он на месте */
+        const val HAND_DRONE_APPEAR_TICK = 34.0f
+        /** Третье лицо: длительность проявления, тики (10 тиков = 0.5 с, до 44 тика = 2.2 с) */
+        const val HAND_DRONE_APPEAR_TICKS = 10.0f
+        /** Третье лицо: на сколько пикселей модели дрон опускается на пусковую во время проявления */
+        const val HAND_DRONE_DROP = 5.0f
     }
 }

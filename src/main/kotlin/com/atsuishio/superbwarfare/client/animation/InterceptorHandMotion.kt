@@ -1,5 +1,6 @@
 package com.atsuishio.superbwarfare.client.animation
 
+import com.atsuishio.superbwarfare.client.input.InterceptorControlsHandler
 import com.atsuishio.superbwarfare.event.ClientEventHandler
 import com.atsuishio.superbwarfare.item.misc.InterceptorItem
 import com.atsuishio.superbwarfare.tools.localPlayer
@@ -27,6 +28,19 @@ import kotlin.math.sin
 @Mod.EventBusSubscriber(bus = Mod.EventBusSubscriber.Bus.FORGE, value = [Dist.CLIENT])
 object InterceptorHandMotion {
     private const val WEIGHT = 1.0
+
+    /** Скорость доставания относительно формулы пистолета (1.0 — как у Glock по формуле, меньше — медленнее). */
+    private const val DRAW_SPEED_FACTOR = 0.45
+
+    // Прицеливание как у пистолета (у Glock: gun.setPos(1.23, 1.43, 7) * zoomPos). Единицы — пиксели модели.
+    // Значения подобраны по геометрии и display-трансформу, в игре при необходимости подкрутить:
+    // AIM_X — вправо/влево, AIM_Y — вверх/вниз, AIM_Z — к камере, AIM_DIP — «просадка» в середине движения.
+    private const val AIM_X = 2.0
+    private const val AIM_Y = 2.0
+    private const val AIM_Z = 6.0
+    private const val AIM_DIP = 0.2
+    /** Во сколько раз гасятся покачивание и ходьба при полном прицеливании */
+    private const val AIM_SWAY_DAMP = 0.7
 
     private var swayTime = 0.0
     private var swayX = 0.0
@@ -106,7 +120,7 @@ object InterceptorHandMotion {
 
         // draw
         val drawSpeed = 20 / (WEIGHT + 5)
-        drawTime = (drawTime - (0.2 * drawSpeed * delta * drawTime).coerceAtLeast(0.0008 * delta)).coerceAtLeast(0.0)
+        drawTime = (drawTime - (0.2 * drawSpeed * DRAW_SPEED_FACTOR * delta * drawTime).coerceAtLeast(0.0008 * delta * DRAW_SPEED_FACTOR)).coerceAtLeast(0.0)
 
         // sway
         swayTime += 0.05 * 2 * delta.coerceAtMost(0.8f)
@@ -202,6 +216,20 @@ object InterceptorHandMotion {
         root.rotX = (swayX + basicSprintRotX - Mth.DEG_TO_RAD * 60 * drawTime - 0.15f * velocityY + Mth.DEG_TO_RAD * turn[0]).toFloat()
         root.rotY = (walkRotY + basicSprintRotY + (0.2f * sprintBasicPosX) + Mth.DEG_TO_RAD * 300 * drawTime + Mth.DEG_TO_RAD * turn[1]).toFloat()
         root.rotZ = (walkRotZ + basicSprintRotZ + moveRotZ + Mth.DEG_TO_RAD * 90 * drawTime + 2.7f * movePosHorizon + Mth.DEG_TO_RAD * turn[2]).toFloat()
+
+        // прицеливание (ПКМ): модель уезжает на линию взгляда, качание затухает
+        val aim = InterceptorControlsHandler.aimProgress
+        if (aim > 0.0) {
+            val p = AnimationCurves.EASE_IN_OUT_QUINT.apply(aim)
+            val pz = AnimationCurves.PARABOLA.apply(aim)
+            val calm = (1.0 - AIM_SWAY_DAMP * p).toFloat()
+            root.posX = root.posX * calm + (AIM_X * p).toFloat()
+            root.posY = root.posY * calm + (AIM_Y * p - AIM_DIP * pz).toFloat()
+            root.posZ = root.posZ * calm + (AIM_Z * p + 0.3 * pz).toFloat()
+            root.rotX = root.rotX * calm
+            root.rotY = root.rotY * calm
+            root.rotZ = root.rotZ * calm
+        }
     }
 
     @JvmStatic
