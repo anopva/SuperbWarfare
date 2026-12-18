@@ -208,6 +208,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         stack.removeTagKey(TAG_SPINDOWN_START)
         stack.removeTagKey(TAG_SPINDOWN_BUCKET)
         stack.orCreateTag.putBoolean(TAG_LAUNCHED, true)
+        stack.orCreateTag.putInt(TAG_FLIGHT_ID, drone.id)
         stack.orCreateTag.putLong(TAG_LAUNCH_TIME, level.gameTime)
     }
 
@@ -370,6 +371,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     protected open fun finishReload(player: Player, stack: ItemStack) {
         cancelReload(stack)
         stack.removeTagKey(TAG_LAUNCHED)
+        stack.removeTagKey(TAG_FLIGHT_ID)
         stack.removeTagKey(TAG_LAUNCH_TIME)
     }
 
@@ -405,7 +407,8 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         const val TAG_RELOADING = "InterceptorReloading"
         const val TAG_LAUNCH_TIME = "InterceptorLaunchTime"
         const val FIRE_TICKS = 18L // 0.9 c, как длина animation.interceptor.fire
-        const val DRONE_GONE_TICKS = 2L // world model takes over at syncedTick 2
+        const val TAG_FLIGHT_ID = "InterceptorFlightId"
+        const val DRONE_GONE_TICKS = 4L
         const val TAG_RELOAD_START = "InterceptorReloadStart"
         const val TAG_RELOAD_STAGE = "InterceptorReloadStage" // 0 — идёт, 1 — сыгран влёт дрона, 2 — сыгран лязг посадки
         const val RELOAD_TICKS = 68L // 3.4 c, как длина animation.interceptor.reload

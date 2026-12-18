@@ -34,15 +34,28 @@ class InterceptorSpinSoundInstance(private val player: Player) :
     private var fade = -1
     private var fadeTicks = FADE_TICKS
 
+    private val gain = if (player === Minecraft.getInstance().player) 1.35f else 0.7f
+    private val local = player === net.minecraft.client.Minecraft.getInstance().player
+
     init {
+        if (local) {
+            this.relative = true
+            this.attenuation = net.minecraft.client.resources.sounds.SoundInstance.Attenuation.NONE
+        }
         this.looping = false
         this.delay = 0
-        this.volume = BASE_VOLUME
+        this.volume = gain
         this.pitch = 1.0f
         follow()
     }
 
     private fun follow() {
+        if (local) {
+            this.x = 0.0
+            this.y = 0.0
+            this.z = 0.0
+            return
+        }
         this.x = player.x
         this.y = player.eyeY
         this.z = player.z
@@ -81,7 +94,7 @@ class InterceptorSpinSoundInstance(private val player: Player) :
                 stop()
                 return
             }
-            this.volume = BASE_VOLUME * Mth.clamp(k, 0.0f, 1.0f)
+            this.volume = gain * Mth.clamp(k, 0.0f, 1.0f)
         }
         if (!player.isRemoved) follow()
     }
@@ -113,8 +126,6 @@ class InterceptorSpinSoundInstance(private val player: Player) :
             1487f, 1552f, 1620f, 1691f, 1765f
         )
 
-        /** Громкость звука раскрутки; серверный звук для остальных играется с 1.0 (см. InterceptorItem.tryFire) */
-        const val BASE_VOLUME = 1.0f
         const val FADE_TICKS = 4
         /** Первые тики метку раскрутки не проверяем: она ещё не вернулась с сервера */
         const val TAG_GRACE_TICKS = 10

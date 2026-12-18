@@ -225,6 +225,11 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         // launcher buffer before GeckoLib continues with the arm siblings.
         if (name == "drone") {
             if (boneAlpha <= 0f) return
+            if (ctx?.firstPerson() == true && InterceptorItem.isLaunched(currentStack) &&
+                !InterceptorItem.isReloading(currentStack)) {
+                com.atsuishio.superbwarfare.client.renderer.projectile.InterceptorDeparture.capture(
+                    currentStack, stack, bone)
+            }
             try {
                 super.renderRecursively(stack, animatable, bone, droneLayer, buffer,
                     buffer.getBuffer(droneLayer), isReRender, partialTick, packedLightIn,
@@ -265,10 +270,15 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         return 1.0f - inv * inv * inv
     }
 
-    /** Дрон уже вылетел (анимация fire: 0.1 с) и пусковая не перезаряжается: кость drone не рисуем. */
+    /** Дрон уже вылетел (анимация fire: 0.2 с) и пусковая не перезаряжается: кость drone не рисуем. */
     private fun isDroneGone(stack: ItemStack): Boolean {
         if (!InterceptorItem.isLaunched(stack) || InterceptorItem.isReloading(stack)) return false
         val sinceLaunch = InterceptorHandMotion.clientGameTime() - (stack.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: 0L)
+        val tag = stack.tag ?: return true
+        if (sinceLaunch !in -4L..12L) return true
+        val drone = localPlayer?.level()?.getEntity(tag.getInt(InterceptorItem.TAG_FLIGHT_ID))
+            as? com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneEntity
+        if (drone != null) return drone.syncedTick > drone.getHiddenTicks()
         return sinceLaunch >= InterceptorItem.DRONE_GONE_TICKS
     }
 

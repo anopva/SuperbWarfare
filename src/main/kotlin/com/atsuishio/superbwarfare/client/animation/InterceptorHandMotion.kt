@@ -45,8 +45,8 @@ object InterceptorHandMotion {
     private const val AIM_LOADED_Y = -8.55
     private const val AIM_Z = -4.0
 
-    private const val LAUNCH_KICK_DEG = 0.46
-    private const val LAUNCH_KICK_TICKS = 8.0
+    private const val LAUNCH_KICK_DEG = 0.14
+    private const val LAUNCH_KICK_TICKS = 11.0
 
     private var swayTime = 0.0
     private var swayX = 0.0
@@ -193,7 +193,7 @@ object InterceptorHandMotion {
         val start = stack.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: return
         val since = (clientGameTime() - start) + event.partialTick
         if (since < 0.0 || since > LAUNCH_KICK_TICKS) return
-        val k = if (since < 2.0) smooth(since / 2.0) else 1.0 - smooth((since - 2.0) / (LAUNCH_KICK_TICKS - 2.0))
+        val k = if (since < 4.0) smooth(since / 4.0) else 1.0 - smooth((since - 4.0) / (LAUNCH_KICK_TICKS - 4.0))
         event.pitch = (event.pitch - LAUNCH_KICK_DEG * Options.MOTION.get() * k * (1.0 - 0.5 * InterceptorControlsHandler.aimProgress)).toFloat()
     }
 

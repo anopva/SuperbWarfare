@@ -109,7 +109,16 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     private var departureYaw = 0.0
     private var departurePitch = 0.0
 
+    private var carryX = 0.0
+    private var carryZ = 0.0
+
     fun prepareDeparture(yaw: Float, pitch: Float) {
+        // Keep the launcher's horizontal motion for the first few ticks.
+        val shooter = owner
+        if (shooter != null) {
+            carryX = (shooter.x - shooter.xo).coerceIn(-0.3, 0.3)
+            carryZ = (shooter.z - shooter.zo).coerceIn(-0.3, 0.3)
+        }
         departureYaw = Math.toRadians(yaw.toDouble() + 90.0)
         departurePitch = Math.toRadians((8.0 - pitch.toDouble() * 0.75).coerceIn(6.0, 76.0))
         loiterY = minOf(y + SEARCH_RADIUS_V, level().maxBuildHeight - 2.0)
@@ -119,7 +128,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     // Shared by the short obstruction check and real movement. No extra network state.
     fun clearDeparture(): Boolean {
         var start = position()
-        for (age in 0..2) {
+        for (age in 0..6) {
             val end = start.add(climbStep(age, loiterY - start.y))
             val hit = level().clip(ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this))
             if (hit.type != net.minecraft.world.phys.HitResult.Type.MISS) return false
@@ -129,9 +138,12 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     }
 
     private fun climbStep(age: Int, remaining: Double): Vec3 {
-        val t = (age / 15.0).coerceIn(0.0, 1.0)
+        val t = ((age - 3) / 17.0).coerceIn(0.0, 1.0)
         val lift = t * t * (3.0 - 2.0 * t)
-        val speed = minOf(CRUISE_SPEED, 0.48 + 0.055 * minOf(age, 15) + ACCELERATION * maxOf(0, age - 15))
+        // Quadratic take-off, matched to a linear climb at tick 16.
+        val ramp = minOf(age, 16).toDouble()
+        val speed = minOf(CRUISE_SPEED, 0.085 + 0.018 * ramp + 0.0031875 * ramp * ramp +
+            ACCELERATION * maxOf(0, age - 16))
         val vertical = Math.PI * 0.5
         val pitch = departurePitch + (vertical - departurePitch) * lift
         val margin = (remaining / (speed * 6.0)).coerceIn(0.0, 1.0)
@@ -139,7 +151,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         if (angle >= vertical) return Vec3(0.0, speed, 0.0)
         val up = minOf(remaining.coerceAtLeast(0.0), speed * sin(angle))
         val forward = Math.sqrt(maxOf(0.0, speed * speed - up * up))
-        return Vec3(forward * cos(departureYaw), up, forward * sin(departureYaw))
+        val fade = (1.0 - age / 10.0).coerceIn(0.0, 1.0)
+        val carry = fade * fade * (3.0 - 2.0 * fade)
+        return Vec3(forward * cos(departureYaw) + carryX * carry, up,
+            forward * sin(departureYaw) + carryZ * carry)
     }
     val isClimbing: Boolean get() = entityData.get(CLIMBING)
 
@@ -288,7 +303,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     var spawnGameTime: Long = -1L
 
     /**
-     * Максимальный возраст дрона в тиках по игровому времени: поиск + падение с запасом.
+     * Максимальный возраст дрона в тиках по игровому времени: подъём и поиск с запасом.
      * Если дрон улетел в чанк, который сервер не тикает, его собственный таймер замирает, а клиент
      * считает дрон живым (HUD вечно «ПОИСК ЦЕЛИ»). Watchdog удаляет такой дрон по игровому времени.
      */
@@ -314,8 +329,8 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun getDefaultItem(): Item = ModItems.INTERCEPTOR_DRONE.get()
 
-    // The held model covers the first two frames of separation (ticks 0 and 1).
-    override fun getHiddenTicks(): Int = 1
+    override fun getHiddenTicks(): Int =
+        com.atsuishio.superbwarfare.item.misc.InterceptorItem.DRONE_GONE_TICKS.toInt() - 1
 
     override fun getNoHitTicks(): Int = 0
 
@@ -739,6 +754,8 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun addAdditionalSaveData(compound: CompoundTag) {
         super.addAdditionalSaveData(compound)
+        compound.putDouble("CarryX", carryX)
+        compound.putDouble("CarryZ", carryZ)
         compound.putDouble("DepartureYaw", departureYaw)
         compound.putDouble("DeparturePitch", departurePitch)
         compound.putBoolean("Climbing", isClimbing)
@@ -758,6 +775,8 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun readAdditionalSaveData(compound: CompoundTag) {
         super.readAdditionalSaveData(compound)
+        carryX = compound.getDouble("CarryX").coerceIn(-0.3, 0.3)
+        carryZ = compound.getDouble("CarryZ").coerceIn(-0.3, 0.3)
         departureYaw = if (compound.contains("DepartureYaw")) compound.getDouble("DepartureYaw")
             else Math.toRadians(yRot.toDouble() + 90.0)
         departurePitch = if (compound.contains("DeparturePitch")) compound.getDouble("DeparturePitch")

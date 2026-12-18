@@ -21,7 +21,13 @@ class InterceptorSpindownSoundInstance(private val player: Player, bucket: Int, 
         ModSounds.INTERCEPTOR_SPINDOWN[bucket - 3].get(), SoundSource.PLAYERS, player.level().random
     ) {
 
+    private val local = player === net.minecraft.client.Minecraft.getInstance().player
+
     init {
+        if (local) {
+            this.relative = true
+            this.attenuation = net.minecraft.client.resources.sounds.SoundInstance.Attenuation.NONE
+        }
         this.looping = false
         this.delay = 0
         this.volume = 1.0f
@@ -30,6 +36,12 @@ class InterceptorSpindownSoundInstance(private val player: Player, bucket: Int, 
     }
 
     private fun follow() {
+        if (local) {
+            this.x = 0.0
+            this.y = 0.0
+            this.z = 0.0
+            return
+        }
         this.x = player.x
         this.y = player.eyeY
         this.z = player.z
