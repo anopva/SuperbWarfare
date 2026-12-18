@@ -40,17 +40,11 @@ import kotlin.math.sin
 object InterceptorHandMotion {
     private const val WEIGHT = 1.0
 
-    // Прицеливание: смещение модели на линию взгляда. У Glock это gun.setPos(1.23, 1.43, 7) * zoomPos
-    // с «просадкой» -0.2 * zoomPosZ по Y и +0.3 * zoomPosZ по Z; у пусковой своя геометрия, поэтому X/Y/Z подобраны
-    // отдельно (единицы — пиксели модели), а кривые (EASE_IN_OUT_QUINT / PARABOLA), AIM_DIP и AIM_DIP_Z — как у пистолета.
-    // AIM_X — вправо/влево, AIM_Y — вверх/вниз, AIM_Z — к камере.
-    private const val AIM_X = 2.0
-    private const val AIM_Y = 5.2
-    private const val AIM_Z = 6.0
-    private const val AIM_DIP = 0.2
-    private const val AIM_DIP_Z = 0.3
+    // Keep the entire upper silhouette below the crosshair. Model units, before display scale.
+    private const val AIM_EMPTY_Y = -1.65
+    private const val AIM_LOADED_Y = -8.55
+    private const val AIM_Z = -4.0
 
-    /** Толчок камеры при пуске: градусов вверх в пике и сколько тиков длится (в прицеливании гасится вдвое) */
     private const val LAUNCH_KICK_DEG = 1.2
     private const val LAUNCH_KICK_TICKS = 8.0
 
@@ -126,7 +120,6 @@ object InterceptorHandMotion {
         if (busy || wallGoal > 0.2) inspectTick = -1
         else if (pressed && inspectTick < 0) {
             inspectTick = 0
-            mc.soundManager.play(SimpleSoundInstance.forUI(ModSounds.INTERCEPTOR_DRAW.get(), 0.93f, 0.35f))
         } else if (inspectTick >= 0) {
             inspectTick++
             if (inspectTick == 25) mc.soundManager.play(
@@ -184,8 +177,6 @@ object InterceptorHandMotion {
             drawTime = 1.0
             noSprintTicks = 10f
             InterceptorControlsHandler.resetAim()
-            // шорох и щелчок при доставании (как у пистолетов); играем локально, без пакета и без задержки на пинг
-            mc.soundManager.play(SimpleSoundInstance.forUI(ModSounds.INTERCEPTOR_DRAW.get(), 1.0f, 0.9f))
         }
         tick(player)
         launchKick(event, player)
@@ -352,7 +343,7 @@ object InterceptorHandMotion {
 
     /** Применить к кости root (аналог ClientEventHandler.gunRootMove с параметрами Glock 17: 4, 2, 3) */
     @JvmStatic
-    fun apply(root: CoreGeoBone) {
+    fun apply(root: CoreGeoBone, left: Boolean, emptyItem: Boolean) {
         val turn = ClientEventHandler.turnRot
 
         val basicSprintPosX = (sprintBasicPosX * (1.5 + 4)).toFloat()
@@ -399,10 +390,24 @@ object InterceptorHandMotion {
 
         if (zt > 0.0) {
             val zp = AnimationCurves.EASE_IN_OUT_QUINT.apply(zt)
-            val zpz = AnimationCurves.PARABOLA.apply(zt)
-            root.posX += (AIM_X * zp).toFloat()
-            root.posY += (AIM_Y * zp - AIM_DIP * zpz).toFloat()
-            root.posZ += (AIM_Z * zp + AIM_DIP_Z * zpz).toFloat()
+            val held = localPlayer?.mainHandItem
+            val loaded = when {
+                emptyItem -> 0.0
+                held == null || !InterceptorItem.isLaunched(held) -> 1.0
+                else -> {
+                    val start = held.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: 0L
+                    val age = (clientGameTime() - start).toDouble() + mc.frameTime
+                    1.0 - smooth((age - InterceptorItem.DRONE_GONE_TICKS) / 8.0)
+                }
+            }
+            // The left-hand display transforms differ between empty and fired stacks.
+            val y = if (left) {
+                val offset = if (emptyItem) -6.726 else -10.32
+                (-2.0 - offset) / 0.385 - 9.65 - loaded * 6.90
+            } else AIM_EMPTY_Y + loaded * (AIM_LOADED_Y - AIM_EMPTY_Y)
+            root.posX += ((if (left) -15.48 else 2.2) * zp).toFloat()
+            root.posY += (y * zp).toFloat()
+            root.posZ += (AIM_Z * zp).toFloat()
         }
     }
 

@@ -4813,33 +4813,6 @@
       }
     ]
   },
-  "interceptor_draw": {
-    "sounds": [
-      {
-        "name": "superbwarfare:interceptor_draw",
-        "stream": false,
-        "attenuation_distance": 16
-      }
-    ]
-  },
-  "interceptor_aim_in": {
-    "sounds": [
-      {
-        "name": "superbwarfare:interceptor_aim_in",
-        "stream": false,
-        "attenuation_distance": 16
-      }
-    ]
-  },
-  "interceptor_aim_out": {
-    "sounds": [
-      {
-        "name": "superbwarfare:interceptor_aim_out",
-        "stream": false,
-        "attenuation_distance": 16
-      }
-    ]
-  },
   "interceptor_spindown_3": {
     "sounds": [
       {

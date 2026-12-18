@@ -6,7 +6,6 @@ import com.atsuishio.superbwarfare.client.animation.AnimationCurves
 import com.atsuishio.superbwarfare.client.animation.InterceptorHandMotion
 import com.atsuishio.superbwarfare.init.ModKeyMappings
 import com.atsuishio.superbwarfare.init.ModMobEffects
-import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.item.misc.InterceptorItem
 import com.atsuishio.superbwarfare.network.message.send.InterceptorFireMessage
 import com.atsuishio.superbwarfare.tools.localPlayer
@@ -15,7 +14,6 @@ import com.atsuishio.superbwarfare.tools.notInGame
 import com.atsuishio.superbwarfare.tools.sendPacketToServer
 import com.mojang.blaze3d.platform.InputConstants
 import net.minecraft.client.CameraType
-import net.minecraft.client.resources.sounds.SimpleSoundInstance
 import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.client.event.InputEvent
 import net.minecraftforge.client.event.ViewportEvent
@@ -63,8 +61,6 @@ object InterceptorControlsHandler {
     /** Удерживается ли кнопка прицеливания (выставляем сами, т.к. событие кнопки отменено и ванильный keyUse не нажимается) */
     private var aiming = false
 
-    /** Целились ли мы в прошлом кадре (звуки входа/выхода из прицеливания играют только на смене состояния) */
-    private var wasWanting = false
 
     private fun heldInterceptor(): InterceptorItem? = localPlayer?.mainHandItem?.item as? InterceptorItem
 
@@ -153,16 +149,6 @@ object InterceptorControlsHandler {
         val wants = held != null && aiming && !reloading && mc.screen == null && InterceptorHandMotion.drawTime < 0.01
 
         // те же формулы, что в ClientEventHandler.handleWeaponZoom
-        // звуки прицеливания: вход — когда начали целиться, выход — когда отпустили (только если успели приблизиться)
-        if (wants != wasWanting) {
-            if (wants) {
-                mc.soundManager.play(SimpleSoundInstance.forUI(ModSounds.INTERCEPTOR_AIM_IN.get(), 1.0f, 1.0f))
-            } else if (aimProgress > 0.15) {
-                mc.soundManager.play(SimpleSoundInstance.forUI(ModSounds.INTERCEPTOR_AIM_OUT.get(), 1.0f, 1.0f))
-            }
-            wasWanting = wants
-        }
-
         val times = 5 * mc.deltaFrameTime.toDouble()
         val speed = 7.0 / (WEIGHT + 2)
         aimProgress = if (wants) {

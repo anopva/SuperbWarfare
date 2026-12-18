@@ -18,6 +18,9 @@ import software.bernie.geckolib.renderer.GeoItemRenderer
 
 /** Рендер пусковой: GeckoLib-модель + руки игрока от первого лица (кости Righthand / Lefthand). */
 class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItemModel()) {
+    private val droneLayer = RenderType.entityTranslucent(
+        com.atsuishio.superbwarfare.Mod.loc("textures/item/interceptor.png")
+    )
     private var rotor = 0f
     private var transformType: ItemDisplayContext? = null
     private var currentStack: ItemStack = ItemStack.EMPTY
@@ -74,11 +77,49 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         alpha: Float
     ) {
         val name = bone.name
+        // GUI uses the stack state only, never player motion or the animation clock.
+        if (transformType == ItemDisplayContext.GUI) {
+            if (name == "Lefthand" || name == "Righthand" || name.startsWith("blur_")) return
+            val empty = currentStack.item is com.atsuishio.superbwarfare.item.misc.InterceptorLauncherItem ||
+                InterceptorItem.isLaunched(currentStack)
+            if ((name == "drone" || name == "status_led") && empty) return
+            bone.setHidden(false)
+            withInterceptorIconPose(bone) {
+                val layer = if (name == "drone") droneLayer else type
+                val led = name == "status_led"
+                try {
+                    super.renderRecursively(stack, animatable, bone, layer, buffer,
+                        if (name == "drone") buffer.getBuffer(layer) else bufferIn,
+                        isReRender, partialTick,
+                        if (led) net.minecraft.client.renderer.LightTexture.FULL_BRIGHT else packedLightIn,
+                        packedOverlayIn, if (led) 0.25f else red, green, if (led) 0.24f else blue, alpha)
+                } finally {
+                    if (name == "drone") buffer.getBuffer(type)
+                }
+            }
+            return
+        }
+        if (name == "root") {
+            InterceptorHandMotion.reset(bone)
+            try {
+                if (transformType?.firstPerson() == true) {
+                    InterceptorHandMotion.apply(bone, transformType == ItemDisplayContext.FIRST_PERSON_LEFT_HAND,
+                        currentStack.item is com.atsuishio.superbwarfare.item.misc.InterceptorLauncherItem)
+                }
+                super.renderRecursively(stack, animatable, bone, type, buffer, bufferIn, isReRender,
+                    partialTick, packedLightIn, packedOverlayIn, red, green, blue, alpha)
+            } finally {
+                InterceptorHandMotion.reset(bone)
+            }
+            return
+        }
         val isArm = name == "Lefthand" || name == "Righthand"
         bone.setHidden(isArm) // «кубик-заглушка» руки не рисуем, вместо него рисуем руку игрока
         // Дрон после выстрела не сжимается, а просто пропадает из модели, когда уже вылетел из кадра
         // (дальше он летит настоящей сущностью). При перезарядке (reload) кость снова показывается.
-        if (name == "drone") bone.setHidden(isDroneGone(currentStack))
+        if (name == "drone" && (isDroneGone(currentStack) ||
+            (currentStack.item is com.atsuishio.superbwarfare.item.misc.InterceptorLauncherItem &&
+                !InterceptorItem.isReloading(currentStack)))) return
 
         // Не первое лицо: анимация reload ведёт дрон по пути, рассчитанному на вид из глаз (снизу-справа и вверх через
         // весь кадр). В иконке хотбара он пролетал через соседние слоты, в третьем лице — сквозь тело и голову игрока.
@@ -105,14 +146,13 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
             return
         }
         if (name == "drone" && ctx != null && !ctx.firstPerson() && InterceptorItem.isReloading(currentStack)) {
-            val gui = ctx == ItemDisplayContext.GUI
             val appear = droneAppear(
                 currentStack, partialTick,
-                if (gui) GUI_DRONE_APPEAR_TICK else HAND_DRONE_APPEAR_TICK,
-                if (gui) GUI_DRONE_APPEAR_TICKS else HAND_DRONE_APPEAR_TICKS
+                HAND_DRONE_APPEAR_TICK,
+                HAND_DRONE_APPEAR_TICKS
             )
             if (appear <= 0.001f) {
-                bone.setHidden(true)
+                return
             } else {
                 bone.setHidden(false)
                 bone.setRotX(0f)
@@ -120,9 +160,9 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
                 bone.setRotZ(0f)
                 bone.setPosX(0f)
                 // в третьем лице дрон слегка опускается на пусковую сверху — под такт движению руки («заносит» -> «опускает»)
-                bone.setPosY(if (gui) 0f else HAND_DRONE_DROP * (1.0f - appear))
+                bone.setPosY(HAND_DRONE_DROP * (1.0f - appear))
                 bone.setPosZ(0f)
-                val scale = GUI_DRONE_START_SCALE + (1.0f - GUI_DRONE_START_SCALE) * appear
+                val scale = HAND_DRONE_START_SCALE + (1.0f - HAND_DRONE_START_SCALE) * appear
                 bone.setScaleX(scale)
                 bone.setScaleY(scale)
                 bone.setScaleZ(scale)
@@ -130,10 +170,25 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
             }
         }
 
+        // Each subtree has its own unmodified 64x64 UV layout. Restore the
+        // launcher buffer before GeckoLib continues with the arm siblings.
+        if (name == "drone") {
+            if (boneAlpha <= 0f) return
+            try {
+                super.renderRecursively(stack, animatable, bone, droneLayer, buffer,
+                    buffer.getBuffer(droneLayer), isReRender, partialTick, packedLightIn,
+                    packedOverlayIn, red, green, blue, boneAlpha)
+            } finally {
+                buffer.getBuffer(type)
+            }
+            return
+        }
         val player = localPlayer
         if (player != null && isArm && transformType?.firstPerson() == true) {
             // пусковая в первом лице уменьшена display-масштабом, руки возвращаем к нормальному размеру
-            InterceptorArmScale.factor = armScaleCompensation(transformType)
+            // Keep the same hand-to-grip ratio on both sides. The left display
+            // scales the complete assembly, including the player's hands.
+            InterceptorArmScale.factor = 1.0f / InterceptorItem.FIRST_PERSON_SCALE
             try {
                 AnimationHelper.renderArms(player, this.renderPerspective, stack, name, bone, buffer, type, packedLightIn, false)
             } finally {
@@ -159,15 +214,6 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         return 1.0f - inv * inv * inv
     }
 
-    /** Обратный множитель к display-масштабу пусковой в первом лице (см. InterceptorItem.FIRST_PERSON_SCALE) */
-    private fun armScaleCompensation(context: ItemDisplayContext?): Float {
-        val scale = when (context) {
-            ItemDisplayContext.FIRST_PERSON_LEFT_HAND -> InterceptorItem.FIRST_PERSON_SCALE * InterceptorItem.FIRST_PERSON_LEFT_FACTOR
-            else -> InterceptorItem.FIRST_PERSON_SCALE
-        }
-        return 1.0f / scale
-    }
-
     /** Дрон уже вылетел (анимация fire: 0.2 с) и пусковая не перезаряжается: кость drone не рисуем. */
     private fun isDroneGone(stack: ItemStack): Boolean {
         if (!InterceptorItem.isLaunched(stack) || InterceptorItem.isReloading(stack)) return false
@@ -176,12 +222,7 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
     }
 
     private companion object {
-        /** Иконка (хотбар/инвентарь): тик перезарядки, с которого дрон начинает проявляться (0 — сразу со старта перезарядки) */
-        const val GUI_DRONE_APPEAR_TICK = 11.0f
-        /** Иконка: длительность проявления дрона, тики (6 тиков = 0.3 с) */
-        const val GUI_DRONE_APPEAR_TICKS = 6.0f
-        /** Масштаб дрона в начале проявления (растёт до 1.0) */
-        const val GUI_DRONE_START_SCALE = 0.75f
+        const val HAND_DRONE_START_SCALE = 0.75f
         /** Третье лицо: дрон проявляется, когда рука заносит его над пусковой (ключ 1.9 с в InterceptorReloadPose), к 2.2 с он на месте */
         const val HAND_DRONE_APPEAR_TICK = 30.0f
         /** Третье лицо: длительность проявления, тики (14 тиков = 0.7 с, до 44 тика = 2.2 с; дольше = мягче) */

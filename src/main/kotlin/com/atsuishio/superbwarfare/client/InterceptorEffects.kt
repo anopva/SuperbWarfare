@@ -49,7 +49,11 @@ object InterceptorEffects {
                 else -> 0xFFCA64
             }
             val text = Component.translatable("hud.superbwarfare.interceptor." + label)
-            player.displayClientMessage(text.withStyle { it.withColor(color) }, true)
+            if (code == 103) {
+                com.atsuishio.superbwarfare.client.overlay.InterceptorLockOverlay.showSearchEnded(text)
+            } else {
+                player.displayClientMessage(text.withStyle { it.withColor(color) }, true)
+            }
         }
         if (!Options.PARTICLES.get() || d.distanceToSqr(mc.gameRenderer.mainCamera.position) > 1024.0) return
         val chips = ItemParticleOption(ParticleTypes.ITEM, ItemStack(Items.IRON_NUGGET))

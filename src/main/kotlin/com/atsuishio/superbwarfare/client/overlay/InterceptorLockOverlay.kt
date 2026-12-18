@@ -29,6 +29,17 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
         var lockedAt = 0L
     }
 
+    private var notice: Component? = null
+    private var noticeLevel: net.minecraft.client.multiplayer.ClientLevel? = null
+    private var noticeUntil = 0L
+
+    fun showSearchEnded(text: Component) {
+        val level = com.atsuishio.superbwarfare.tools.mc.level ?: return
+        noticeLevel = level
+        noticeUntil = level.gameTime + 60L
+        notice = text
+    }
+
     private var sequence = 0
     private val tracks = ArrayList<Track>(ROWS)
     private val marked = IntArray(ROWS)
@@ -48,9 +59,14 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
 
     @SubscribeEvent
     fun cleanup(event: TickEvent.ClientTickEvent) {
-        if (event.phase != TickEvent.Phase.END || tracks.isEmpty()) return
+        if (event.phase != TickEvent.Phase.END || (tracks.isEmpty() && notice == null)) return
         val level = com.atsuishio.superbwarfare.tools.mc.level
         val owner = com.atsuishio.superbwarfare.tools.localPlayer?.id
+        if (notice != null && (owner == null || level == null || level !== noticeLevel ||
+                level.gameTime >= noticeUntil)) {
+            notice = null
+            noticeLevel = null
+        }
         for (i in tracks.lastIndex downTo 0) {
             val d = tracks[i].drone
             if (d.isRemoved || d.level() !== level || d.ownerEntityId != owner) tracks.removeAt(i)
@@ -63,7 +79,7 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
     override fun RenderContext.render() {
         val held = player.mainHandItem
         val launcher = held.item is InterceptorItem
-        if (!launcher && tracks.isEmpty()) return
+        if (!launcher && tracks.isEmpty() && notice == null) return
         val level = player.level()
         val now = level.gameTime
         val g = guiGraphics
@@ -147,6 +163,9 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
             drawBrackets(g, p.x.toInt(), p.y.toInt(), half + (10 * remaining * remaining).toInt(), color)
         }
         if (extra > 0) row(Component.literal("+$extra"), GREY)
+        if (level === noticeLevel && now < noticeUntil) {
+            notice?.let { row(it, AMBER) }
+        }
     }
 
     /** Четыре уголка вокруг точки (x, y); [half] — половина стороны рамки, длина уголка — треть стороны */
