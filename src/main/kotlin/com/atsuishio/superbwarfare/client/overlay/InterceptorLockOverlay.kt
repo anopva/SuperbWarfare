@@ -51,6 +51,12 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
                     screenWidth / 2, (screenHeight * 0.18f).toInt(), COLOR_SEARCH
                 )
             }
+            // пусковая в руке: плашка с режимом выбора цели (Shift + колёсико), как HUD у оружия
+            if (held.item is InterceptorItem) {
+                val mode = (held.tag?.getInt(InterceptorItem.TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
+                    .coerceIn(InterceptorDroneEntity.TARGET_MODE_ALL, InterceptorDroneEntity.TARGET_MODE_LAST)
+                drawModeLabel(guiGraphics, mc.font, mode)
+            }
             return
         }
 
@@ -58,17 +64,7 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
         val font = mc.font
         val cx = screenWidth / 2
 
-        // Показываем только активный режим выбора цели — без списка обнаруженных объектов.
-        val modeLabel = Component.translatable(
-            "hud.superbwarfare.interceptor.mode",
-            Component.translatable(InterceptorDroneEntity.targetModeKey(drone.hudTargetMode))
-        )
-        val modeX = 8
-        val modeY = 8
-        val modeWidth = font.width(modeLabel) + 12
-        g.fill(modeX, modeY, modeX + modeWidth, modeY + 17, 0xA9000000.toInt())
-        g.fill(modeX, modeY, modeX + 2, modeY + 17, 0xFFFFC040.toInt())
-        g.drawString(font, modeLabel, modeX + 7, modeY + 5, 0xFFFFD080.toInt(), false)
+        drawModeLabel(g, font, drone.hudTargetMode)
         val y0 = (screenHeight * 0.18f).toInt()
         val time = (mc.level?.gameTime ?: 0L) + partialTick
 
@@ -112,6 +108,20 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
         val camDist = targetPos.distanceTo(cameraPos)
         val half = Mth.clamp(160.0 / (camDist + 4.0), 8.0, 26.0).toInt()
         drawBrackets(g, p.x.toInt(), p.y.toInt(), half, COLOR_LOCK)
+    }
+
+    /** Плашка «РЕЖИМ ЦЕЛИ: ...» в левом верхнем углу */
+    private fun drawModeLabel(g: GuiGraphics, font: net.minecraft.client.gui.Font, mode: Int) {
+        val modeLabel = Component.translatable(
+            "hud.superbwarfare.interceptor.mode",
+            Component.translatable(InterceptorDroneEntity.targetModeKey(mode))
+        )
+        val modeX = 8
+        val modeY = 8
+        val modeWidth = font.width(modeLabel) + 12
+        g.fill(modeX, modeY, modeX + modeWidth, modeY + 17, 0xA9000000.toInt())
+        g.fill(modeX, modeY, modeX + 2, modeY + 17, 0xFFFFC040.toInt())
+        g.drawString(font, modeLabel, modeX + 7, modeY + 5, 0xFFFFD080.toInt(), false)
     }
 
     /** Четыре уголка вокруг точки (x, y); [half] — половина стороны рамки, длина уголка — треть стороны */

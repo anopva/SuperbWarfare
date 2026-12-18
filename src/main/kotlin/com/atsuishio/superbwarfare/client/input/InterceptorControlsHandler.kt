@@ -45,7 +45,6 @@ object InterceptorControlsHandler {
     private fun matches(key: InputConstants.Key, button: Int) =
         key.type == InputConstants.Type.MOUSE && key.value == button
 
-    @JvmStatic
     @SubscribeEvent(priority = EventPriority.HIGH)
     fun onMouseButton(event: InputEvent.MouseButton.Pre) {
         if (notInGame) return
@@ -81,7 +80,6 @@ object InterceptorControlsHandler {
     }
 
     /** Подстраховка: сменили предмет / открыли меню — прицеливание выключается */
-    @JvmStatic
     @SubscribeEvent
     fun onClientTick(event: TickEvent.ClientTickEvent) {
         if (event.phase != TickEvent.Phase.END) return
@@ -89,7 +87,6 @@ object InterceptorControlsHandler {
     }
 
     /** Запасной путь (другие моды, клавиши не на мыши): ванильные действия кнопок с пусковой в руке всё равно отключены */
-    @JvmStatic
     @SubscribeEvent
     fun onInteractionKey(event: InputEvent.InteractionKeyMappingTriggered) {
         if (heldInterceptor() == null) return
@@ -100,7 +97,6 @@ object InterceptorControlsHandler {
     }
 
     /** Удерживаемая ЛКМ не должна начинать ломать блок */
-    @JvmStatic
     @SubscribeEvent
     fun onLeftClickBlock(event: PlayerInteractEvent.LeftClickBlock) {
         if (!event.level.isClientSide || event.entity !== localPlayer) return
@@ -108,7 +104,6 @@ object InterceptorControlsHandler {
     }
 
     /** Плавное приближение при удержании ПКМ (только для мира: руку приближать не нужно) */
-    @JvmStatic
     @SubscribeEvent
     fun onComputeFov(event: ViewportEvent.ComputeFov) {
         val player = localPlayer ?: return

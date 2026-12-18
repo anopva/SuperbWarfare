@@ -30,7 +30,6 @@ object InterceptorMouseScrollHandler {
 
     private const val GUARD_TICKS = 2
 
-    @JvmStatic
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     fun onMouseScroll(event: InputEvent.MouseScrollingEvent) {
         val player = localPlayer ?: return
@@ -51,7 +50,6 @@ object InterceptorMouseScrollHandler {
     }
 
     /** Страховка: до ванильной отправки смены слота возвращаем выбранный слот, если прокрутка всё же успела его сдвинуть */
-    @JvmStatic
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     fun onClientTick(event: TickEvent.ClientTickEvent) {
         if (event.phase != TickEvent.Phase.START || guardTicks <= 0) return

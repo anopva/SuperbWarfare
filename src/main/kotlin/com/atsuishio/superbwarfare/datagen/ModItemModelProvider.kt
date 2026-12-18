@@ -401,12 +401,12 @@ class ModItemModelProvider(output: PackOutput, existingFileHelper: ExistingFileH
             ItemDisplayContext.THIRD_PERSON_RIGHT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
                 floatArrayOf(-1.25f, -3.4f, 3.1f),
-                floatArrayOf(0.4f, 0.4f, 0.4f)
+                floatArrayOf(0.7f, 0.7f, 0.7f)
             ),
             ItemDisplayContext.THIRD_PERSON_LEFT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
                 floatArrayOf(0.0f, -0.9f, -2.0f),
-                floatArrayOf(0.3f, 0.3f, 0.3f)
+                floatArrayOf(0.45f, 0.45f, 0.45f)
             ),
             ItemDisplayContext.FIRST_PERSON_RIGHT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
