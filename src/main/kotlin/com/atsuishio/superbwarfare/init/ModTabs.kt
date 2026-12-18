@@ -96,7 +96,7 @@ object ModTabs {
             .icon { ItemStack(ModItems.TARGET_DEPLOYER.get()) }
             .withTabsBefore(AMMO_TAB.getKey())
             .displayItems { param: CreativeModeTab.ItemDisplayParameters, output: CreativeModeTab.Output ->
-                // Перехватчик показываем сразу после монитора, а не в общем порядке регистрации
+                // Предметы перехватчика показываем в самом конце вкладки, отдельно от остальных дронов
                 val interceptorItems = listOf<Item>(
                     ModItems.INTERCEPTOR.get(),
                     ModItems.INTERCEPTOR_LAUNCHER.get(),
@@ -106,9 +106,6 @@ object ModTabs {
                     val item = it.get()
                     if (item in interceptorItems) return@forEach
                     output.accept(item)
-                    if (item === ModItems.MONITOR.get()) {
-                        interceptorItems.forEach { output.accept(it) }
-                    }
                     if (item === ModItems.ARMOR_PLATE.get()) {
                         output.accept(ArmorPlateItem.getInfiniteInstance())
                     }
@@ -119,6 +116,7 @@ object ModTabs {
                         output.accept(ElectricBatonItem.makeFullEnergyStack())
                     }
                 }
+                interceptorItems.forEach { output.accept(it) }
             }
             .build()
     }

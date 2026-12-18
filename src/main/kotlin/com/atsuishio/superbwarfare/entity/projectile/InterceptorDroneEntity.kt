@@ -232,7 +232,14 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             this.deltaMovement = this.deltaMovement.multiply(0.97, 1.0, 0.97)
             return
         }
-        if (tickCount < SEARCH_DELAY) return
+        if (tickCount < SEARCH_DELAY) {
+            // Старт: плавный разгон по курсу пуска (без этого дрон вылетал сразу на высокой скорости)
+            val m = this.deltaMovement
+            if (m.lengthSqr() > 1.0E-6) {
+                this.deltaMovement = m.normalize().scale((m.length() + LAUNCH_ACCELERATION).coerceAtMost(CRUISE_SPEED))
+            }
+            return
+        }
 
         var target = currentTarget()
         if (target == null && tickCount % SEARCH_INTERVAL == 0) {
@@ -636,6 +643,9 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
         val CRUISE_SPEED: Double get() = InterceptorConfig.CRUISE_SPEED.get()
         const val ACCELERATION = 0.12
+
+        /** Разгон в первые [SEARCH_DELAY] тиков после пуска (блоков/тик за тик); старт 0.5 -> ~0.9, потом ACCELERATION до крейсерской */
+        const val LAUNCH_ACCELERATION = 0.1
 
         /** Максимальный поворот курса за тик (градусы): 14°/тик ≈ 280°/с, радиус разворота ≈ 7 блоков */
         val MAX_TURN_DEG: Double get() = InterceptorConfig.MAX_TURN_DEG.get()

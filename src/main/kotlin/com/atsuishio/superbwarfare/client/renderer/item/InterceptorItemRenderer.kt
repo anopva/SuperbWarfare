@@ -1,6 +1,7 @@
 package com.atsuishio.superbwarfare.client.renderer.item
 
 import com.atsuishio.superbwarfare.client.animation.AnimationHelper
+import com.atsuishio.superbwarfare.client.animation.InterceptorArmScale
 import com.atsuishio.superbwarfare.client.animation.InterceptorHandMotion
 import com.atsuishio.superbwarfare.client.model.item.InterceptorItemModel
 import com.atsuishio.superbwarfare.item.misc.InterceptorItem
@@ -65,12 +66,27 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
 
         val player = localPlayer
         if (player != null && isArm && transformType?.firstPerson() == true) {
-            AnimationHelper.renderArms(player, this.renderPerspective, stack, name, bone, buffer, type, packedLightIn, false)
+            // пусковая в первом лице уменьшена display-масштабом, руки возвращаем к нормальному размеру
+            InterceptorArmScale.factor = armScaleCompensation(transformType)
+            try {
+                AnimationHelper.renderArms(player, this.renderPerspective, stack, name, bone, buffer, type, packedLightIn, false)
+            } finally {
+                InterceptorArmScale.factor = 1.0f
+            }
         }
         super.renderRecursively(
             stack, animatable, bone, type, buffer, bufferIn, isReRender, partialTick,
             packedLightIn, packedOverlayIn, red, green, blue, alpha
         )
+    }
+
+    /** Обратный множитель к display-масштабу пусковой в первом лице (см. InterceptorItem.FIRST_PERSON_SCALE) */
+    private fun armScaleCompensation(context: ItemDisplayContext?): Float {
+        val scale = when (context) {
+            ItemDisplayContext.FIRST_PERSON_LEFT_HAND -> InterceptorItem.FIRST_PERSON_SCALE * InterceptorItem.FIRST_PERSON_LEFT_FACTOR
+            else -> InterceptorItem.FIRST_PERSON_SCALE
+        }
+        return 1.0f / scale
     }
 
     /** Дрон уже вылетел (анимация fire: 0.2 с) и пусковая не перезаряжается: кость drone не рисуем. */

@@ -23,7 +23,9 @@ import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.TooltipFlag
+import net.minecraft.core.BlockPos
 import net.minecraft.world.level.Level
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraftforge.client.extensions.common.IClientItemExtensions
 import software.bernie.geckolib.animatable.GeoItem
 import software.bernie.geckolib.constant.DataTickets
@@ -37,7 +39,7 @@ import software.bernie.geckolib.util.GeckoLibUtil
 import java.util.function.Consumer
 
 /**
- * Пусковая с дроном-перехватчиком. ПКМ -> дрон улетает, модель меняется на пустую пусковую (она остаётся в руках).
+ * Пусковая с дроном-перехватчиком. ЛКМ -> дрон улетает, ПКМ — прицеливание (приближение), модель меняется на пустую пусковую (она остаётся в руках).
  * Перезарядка — клавиша R (общий [com.atsuishio.superbwarfare.network.message.send.ReloadMessage]): пока не пройдёт
  * [RELOAD_TICKS] тиков, пусковая должна оставаться в основной руке; из инвентаря берётся один предмет
  * [ModItems.INTERCEPTOR_DRONE] (в творческом режиме не нужен).
@@ -118,9 +120,20 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     /** Пусковая без дрона: после выстрела (метка [TAG_LAUNCHED]); у [InterceptorLauncherItem] всегда */
     protected open fun isEmpty(stack: ItemStack): Boolean = isLaunched(stack)
 
-    override fun use(level: Level, player: Player, hand: InteractionHand): InteractionResultHolder<ItemStack> {
-        val stack = player.getItemInHand(hand)
-        if (isEmpty(stack) || isReloading(stack)) return InteractionResultHolder.fail(stack)
+    /** ПКМ — прицеливание (приближение на клиенте), поэтому «использование» предмета ничего не запускает. */
+    override fun use(level: Level, player: Player, hand: InteractionHand): InteractionResultHolder<ItemStack> =
+        InteractionResultHolder.pass(player.getItemInHand(hand))
+
+    /** ЛКМ ломать блоки и бить сущностей этим предметом не должна */
+    override fun canAttackBlock(state: BlockState, level: Level, pos: BlockPos, player: Player): Boolean = false
+
+    /**
+     * Выстрел (ЛКМ): вызывается на клиенте (метка «выстрелено» ставится сразу, чтобы модель сменилась без задержки)
+     * и на сервере по пакету [com.atsuishio.superbwarfare.network.message.send.InterceptorFireMessage].
+     * Возвращает true, если выстрел разрешён.
+     */
+    fun tryFire(level: Level, player: Player, stack: ItemStack): Boolean {
+        if (isEmpty(stack) || isReloading(stack)) return false
 
         // Лимит одновременно летящих дронов проверяет только сервер. Клиент уже мог поставить метку «выстрелено»
         // (чтобы модель менялась сразу), поэтому при отказе сервер заново отправляет клиенту содержимое инвентаря.
@@ -129,7 +142,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             if (limit > 0 && countActiveDrones(player) >= limit) {
                 player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.limit", limit), true)
                 player.containerMenu.sendAllDataToRemote()
-                return InteractionResultHolder.fail(stack)
+                return false
             }
         }
 
@@ -153,12 +166,19 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
                 ModSounds.INTERCEPTOR_LAUNCH_ENGINE.get(), SoundSource.PLAYERS, 0.8f, 1.0f
             )
         }
-        return InteractionResultHolder.success(stack)
+        return true
     }
+
+    /** Пусковая без дрона и не в перезарядке: ЛКМ запускает перезарядку (клиент проверяет это перед отправкой пакета) */
+    fun canStartReload(stack: ItemStack): Boolean = isEmpty(stack) && !isReloading(stack)
+
+    /** Режим цели можно менять, только пока дрон на пусковой: не выпущен и не идёт перезарядка */
+    fun canChangeTargetMode(stack: ItemStack): Boolean = !isEmpty(stack) && !isReloading(stack)
 
     /** Установка режима выбора цели по прокрутке колёсика мыши (вызывается серверным пакетом). */
     fun changeTargetMode(player: Player, stack: ItemStack, direction: Int) {
         if (player.level().isClientSide || direction == 0) return
+        if (!canChangeTargetMode(stack)) return
         // защита от спама пакетами: не чаще раза в MODE_CHANGE_COOLDOWN тиков на игрока
         val now = player.level().gameTime
         val last = lastModeChange[player.uuid]
@@ -287,7 +307,17 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         const val ARRIVE_TICK = 11L // 0.55 c: рука взяла дрон из инвентаря (дрон появляется в руке)
         const val CLICK_TICK = 43L // 2.15 c: звук посадки стартует за 0.15 с до пика, пик на 2.3 c — первое прижатие
         const val READY_TICK = 64L // 3.2 c: рука отпустила и вернулась на рукоять — щелчок готовности
-        const val LAUNCH_SPEED = 1.2
+        /** Начальная скорость дрона при пуске (блоков за тик): дальше он разгоняется сам, см. InterceptorDroneEntity.LAUNCH_ACCELERATION и ACCELERATION */
+        const val LAUNCH_SPEED = 0.5
+
+        /**
+         * Масштаб пусковой в первом лице (display firstperson_*): 1.0 — размер модели как есть, она вдвое больше Glock,
+         * 0.55 даёт корпус пусковой (рукоять + голова) по размеру как пистолет мода. Третье лицо не затрагивается.
+         * Для левой руки к нему добавляется прежний множитель [FIRST_PERSON_LEFT_FACTOR]. Руки игрока рисуются
+         * без этого уменьшения (см. InterceptorArmScale), иначе они стали бы тонкими.
+         */
+        const val FIRST_PERSON_SCALE = 0.55f
+        const val FIRST_PERSON_LEFT_FACTOR = 0.7f
 
         fun isLaunched(stack: ItemStack) = stack.tag?.getBoolean(TAG_LAUNCHED) == true
 

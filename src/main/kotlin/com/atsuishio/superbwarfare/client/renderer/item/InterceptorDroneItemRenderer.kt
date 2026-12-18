@@ -35,7 +35,9 @@ class InterceptorDroneItemRenderer : GeoItemRenderer<InterceptorDroneItem>(Inter
         blue: Float,
         alpha: Float
     ) {
-        if (bone.name == "Lefthand" || bone.name == "Righthand") bone.setHidden(true)
+        // Модель interceptor.geo.json общая с пусковой (GeckoLib кэширует одну BakedGeoModel), а флаг hidden у кости хранится в ней.
+        // Пустая пусковая прячет кость drone (InterceptorItemRenderer), и без сброса здесь дроны-предметы в слотах становились невидимыми.
+        if (bone.name == "Lefthand" || bone.name == "Righthand") bone.setHidden(true) else bone.setHidden(false)
         super.renderRecursively(
             stack, animatable, bone, type, buffer, bufferIn, isReRender, partialTick,
             packedLightIn, packedOverlayIn, red, green, blue, alpha

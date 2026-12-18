@@ -108,6 +108,7 @@ private fun registerPayloads() {
     playToServer<RadarSetParametersMessage>()
     playToServer<ReloadMessage>()
     playToServer<InterceptorTargetModeMessage>()
+    playToServer<InterceptorFireMessage>()
     playToServer<SeekingWeaponWarningMessage>()
     playToServer<SensitivityMessage>()
     playToServer<SetFiringParametersMessage>()

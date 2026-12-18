@@ -5,6 +5,7 @@ import com.atsuishio.superbwarfare.Mod.Companion.loc
 import com.atsuishio.superbwarfare.datagen.builder.CustomSeparateModelBuilder
 import com.atsuishio.superbwarfare.init.ModBlocks
 import com.atsuishio.superbwarfare.init.ModItems
+import com.atsuishio.superbwarfare.item.misc.InterceptorItem
 import com.atsuishio.superbwarfare.init.ModItems.Materials
 import com.atsuishio.superbwarfare.init.ModPerks
 import net.minecraft.client.renderer.block.model.BlockModel
@@ -324,17 +325,17 @@ class ModItemModelProvider(output: PackOutput, existingFileHelper: ExistingFileH
             ItemDisplayContext.FIRST_PERSON_RIGHT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
                 floatArrayOf(-7.75f, 2.21f, 1.49f),
-                floatArrayOf(1.0f, 1.0f, 1.0f)
+                floatArrayOf(InterceptorItem.FIRST_PERSON_SCALE, InterceptorItem.FIRST_PERSON_SCALE, InterceptorItem.FIRST_PERSON_SCALE)
             ),
             ItemDisplayContext.FIRST_PERSON_LEFT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
                 floatArrayOf(-3.0f, -2.0f, -3.0f),
-                floatArrayOf(0.7f, 0.7f, 0.7f)
+                floatArrayOf(InterceptorItem.FIRST_PERSON_SCALE * InterceptorItem.FIRST_PERSON_LEFT_FACTOR, InterceptorItem.FIRST_PERSON_SCALE * InterceptorItem.FIRST_PERSON_LEFT_FACTOR, InterceptorItem.FIRST_PERSON_SCALE * InterceptorItem.FIRST_PERSON_LEFT_FACTOR)
             ),
             ItemDisplayContext.GUI to ItemTransformData(
                 floatArrayOf(20.0f, 140.0f, 0.0f),
-                floatArrayOf(0.0f, 0.0f, 0.0f),
-                floatArrayOf(0.5f, 0.5f, 0.5f)
+                floatArrayOf(1.379f, -2.483f, -2.653f),
+                floatArrayOf(0.55f, 0.55f, 0.55f)
             ),
             ItemDisplayContext.GROUND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
@@ -367,17 +368,17 @@ class ModItemModelProvider(output: PackOutput, existingFileHelper: ExistingFileH
             ItemDisplayContext.FIRST_PERSON_RIGHT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
                 floatArrayOf(-7.75f, 2.21f, 1.49f),
-                floatArrayOf(1.0f, 1.0f, 1.0f)
+                floatArrayOf(InterceptorItem.FIRST_PERSON_SCALE, InterceptorItem.FIRST_PERSON_SCALE, InterceptorItem.FIRST_PERSON_SCALE)
             ),
             ItemDisplayContext.FIRST_PERSON_LEFT_HAND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
                 floatArrayOf(-3.0f, 1.594f, -2.958f),
-                floatArrayOf(0.7f, 0.7f, 0.7f)
+                floatArrayOf(InterceptorItem.FIRST_PERSON_SCALE * InterceptorItem.FIRST_PERSON_LEFT_FACTOR, InterceptorItem.FIRST_PERSON_SCALE * InterceptorItem.FIRST_PERSON_LEFT_FACTOR, InterceptorItem.FIRST_PERSON_SCALE * InterceptorItem.FIRST_PERSON_LEFT_FACTOR)
             ),
             ItemDisplayContext.GUI to ItemTransformData(
                 floatArrayOf(20.0f, 140.0f, 0.0f),
-                floatArrayOf(1.527f, -0.764f, -2.215f),
-                floatArrayOf(0.6f, 0.6f, 0.6f)
+                floatArrayOf(2.036f, -1.012f, -2.951f),
+                floatArrayOf(0.8f, 0.8f, 0.8f)
             ),
             ItemDisplayContext.GROUND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
@@ -419,8 +420,8 @@ class ModItemModelProvider(output: PackOutput, existingFileHelper: ExistingFileH
             ),
             ItemDisplayContext.GUI to ItemTransformData(
                 floatArrayOf(20.0f, 140.0f, 0.0f),
-                floatArrayOf(1.253f, -6.046f, -3.79f),
-                floatArrayOf(0.5f, 0.5f, 0.5f)
+                floatArrayOf(1.379f, -4.738f, -3.473f),
+                floatArrayOf(0.55f, 0.55f, 0.55f)
             ),
             ItemDisplayContext.GROUND to ItemTransformData(
                 floatArrayOf(0.0f, 0.0f, 0.0f),
