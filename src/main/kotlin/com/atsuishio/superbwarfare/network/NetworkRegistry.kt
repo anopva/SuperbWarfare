@@ -133,4 +133,5 @@ private fun registerPayloads() {
     playToServer<EntityAreaClearMessage>()
     playToClient<InterceptorNoticeMessage>()
     playToClient<InterceptorSpinMessage>()
+    playToServer<InterceptorHoldMessage>()
 }

@@ -8,6 +8,8 @@ import com.atsuishio.superbwarfare.init.ModKeyMappings
 import com.atsuishio.superbwarfare.init.ModMobEffects
 import com.atsuishio.superbwarfare.item.misc.InterceptorItem
 import com.atsuishio.superbwarfare.network.message.send.InterceptorFireMessage
+import com.atsuishio.superbwarfare.network.message.send.InterceptorHoldMessage
+import org.lwjgl.glfw.GLFW
 import com.atsuishio.superbwarfare.tools.localPlayer
 import com.atsuishio.superbwarfare.tools.mc
 import com.atsuishio.superbwarfare.tools.notInGame
@@ -62,6 +64,29 @@ object InterceptorControlsHandler {
     private var aiming = false
 
 
+    private var heldButton = -1
+    private var heldSlot = -1
+    private var holdTicks = 0
+
+    private var press = 0
+    private var confirmed = false
+
+    private fun releaseHold() {
+        if (heldButton < 0) return
+        heldButton = -1
+        val player = localPlayer
+        if (player != null && player.inventory.selected == heldSlot &&
+            InterceptorItem.isLaunched(player.mainHandItem)) return
+        InterceptorLaunchPrediction.cancel()
+        if (player == null) return
+        if (player.inventory.selected == heldSlot) {
+            val stack = player.mainHandItem
+            (stack.item as? InterceptorItem)?.finishHold(player, stack, false, press)
+        }
+        InterceptorSpinSoundClient.release(player)
+        if (mc.connection != null) sendPacketToServer(InterceptorHoldMessage(false, heldSlot, press))
+    }
+
     private fun heldInterceptor(): InterceptorItem? = localPlayer?.mainHandItem?.item as? InterceptorItem
 
     private fun matches(key: InputConstants.Key, button: Int) =
@@ -69,6 +94,10 @@ object InterceptorControlsHandler {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     fun onMouseButton(event: InputEvent.MouseButton.Pre) {
+        if (event.action == InputConstants.RELEASE && event.button == heldButton) {
+            releaseHold()
+            return
+        }
         if (notInGame) return
         val player = localPlayer ?: return
         if (player.isSpectator) return
@@ -91,15 +120,20 @@ object InterceptorControlsHandler {
             // ЛКМ: вместо удара/ломания блока — выстрел (или перезарядка, если пусковая пуста)
             event.isCanceled = true
             // заряжена -> выстрел; пустая -> сервер сам начнёт перезарядку (как по R)
-            val fired = item.tryFire(player.level(), player, stack)
+            if (heldButton >= 0) return
+            val nextPress = if (press == Int.MAX_VALUE) 1 else press + 1
+            val fired = item.tryFire(player.level(), player, stack, nextPress)
             // звук раскрутки играем сразу на клиенте (без задержки на пинг); сервер этому игроку его не шлёт
             if (fired) {
+                press = nextPress
+                confirmed = false
+                heldButton = event.button
+                heldSlot = player.inventory.selected
+                holdTicks = 0
                 InterceptorSpinSoundClient.start(player)
-                // отделение дрона и его звук считаем по локальным часам (см. InterceptorLaunchPrediction)
-                InterceptorLaunchPrediction.arm()
-            }
-            if (fired || item.canStartReload(stack)) {
-                sendPacketToServer(InterceptorFireMessage)
+                sendPacketToServer(InterceptorFireMessage(heldSlot, press))
+            } else if (item.canStartReload(stack)) {
+                sendPacketToServer(InterceptorFireMessage(player.inventory.selected, 0))
             }
         } else if (matches(ModKeyMappings.HOLD_ZOOM.key, event.button)) {
             // ПКМ: только прицеливание, взаимодействия с блоками и сущностями не нужны
@@ -112,6 +146,28 @@ object InterceptorControlsHandler {
     @SubscribeEvent
     fun onClientTick(event: TickEvent.ClientTickEvent) {
         if (event.phase != TickEvent.Phase.END) return
+        if (heldButton >= 0) {
+            val player = localPlayer
+            if (notInGame || player == null || !player.isAlive || player.isSpectator ||
+                player.inventory.selected != heldSlot || heldInterceptor() == null ||
+                player.hasEffect(ModMobEffects.SHOCK.get()) ||
+                GLFW.glfwGetMouseButton(mc.window.window, heldButton) != GLFW.GLFW_PRESS) {
+                releaseHold()
+            } else if (!mc.isPaused) {
+                val stack = player.mainHandItem
+                holdTicks++
+                if (InterceptorItem.isLaunched(stack)) {
+                    heldButton = -1
+                } else if ((!InterceptorItem.isSpinningUp(stack) && holdTicks >= 10) ||
+                    holdTicks > InterceptorItem.SPINUP_TICKS + 60L) {
+                    releaseHold()
+                } else if (!confirmed && holdTicks >= InterceptorItem.SPINUP_TICKS) {
+                    confirmed = true
+                    sendPacketToServer(InterceptorHoldMessage(true, heldSlot, press))
+                    InterceptorLaunchPrediction.beginBridge(player)
+                }
+            }
+        }
         if (aiming && (heldInterceptor() == null || mc.screen != null)) aiming = false
         // как у пистолетов (ClientEventHandler.handlePlayerSprint): при прицеливании спринт выключается
         if (aiming) localPlayer?.isSprinting = false

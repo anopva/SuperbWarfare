@@ -26,10 +26,11 @@ class InterceptorEngineSoundInstance(
      * InterceptorLaunchPrediction): время передачи тона считается от локального момента отделения, а не от прихода дрона по сети.
      */
     private val ageOffset: Int = 0,
-    private val crossfade: Boolean = false
+    private val crossfade: Boolean = false,
+    val ownerAudio: Boolean = false
 ) :
     AbstractTickableSoundInstance(
-        ModSounds.INTERCEPTOR_ENGINE_LOOP.get(), SoundSource.AMBIENT, drone.level().random
+        ModSounds.INTERCEPTOR_ENGINE_LOOP.get(), if (ownerAudio) SoundSource.PLAYERS else SoundSource.AMBIENT, drone.level().random
     ) {
 
     /** Звук закончился сам (мотор заглох) — перезапускать его не нужно. */
@@ -48,14 +49,25 @@ class InterceptorEngineSoundInstance(
     }
 
     init {
+        if (ownerAudio) {
+            this.attenuation = net.minecraft.client.resources.sounds.SoundInstance.Attenuation.NONE
+            this.relative = true
+        }
         this.looping = true
         this.delay = 0
         // Не 0: SoundEngine.play пропускает звук с нулевой громкостью на старте, и цикл не заиграл бы никогда
         this.volume = maxOf(0.01f, smoothVolume * startupGain())
         this.pitch = smoothPitch
-        this.x = drone.x
-        this.y = drone.y
-        this.z = drone.z
+        if (ownerAudio) {
+            this.x = 0.0
+            this.y = 0.0
+            this.z = 0.0
+            this.volume *= ownerGain(drone.position().distanceTo(Minecraft.getInstance().gameRenderer.mainCamera.position))
+        } else {
+            this.x = drone.x
+            this.y = drone.y
+            this.z = drone.z
+        }
     }
 
     /** Доля крейсерской скорости 0..1.2 */
@@ -71,7 +83,7 @@ class InterceptorEngineSoundInstance(
      */
     private fun handover(): Float {
         // первые HANDOVER_HOLD_TICKS тон строго фиксирован (конец раскрутки), и только потом плавный уход к тону по скорости
-        return handoverFactor(drone.tickCount + ageOffset)
+        return handoverFactor(maxOf(drone.syncedTick, drone.tickCount + ageOffset))
     }
 
     private fun targetPitch(): Float {
@@ -107,7 +119,7 @@ class InterceptorEngineSoundInstance(
         }
 
         val camera = Minecraft.getInstance().gameRenderer.mainCamera.position
-        if (drone.distanceToSqr(camera) > 104.0 * 104.0) {
+        if (!ownerAudio && drone.distanceToSqr(camera) > 104.0 * 104.0) {
             stop() // Not finished: allow restart on approach.
             return
         }
@@ -123,12 +135,19 @@ class InterceptorEngineSoundInstance(
         this.pitch = Mth.clamp(smoothPitch + doppler, 0.5f, 1.6f)
         this.volume = maxOf(0.01f, smoothVolume * startupGain())
 
+        if (ownerAudio) {
+            this.volume *= ownerGain(distance)
+            return
+        }
         // Позиция: вблизи камеры звук лежит на камере (дрон шагает по 2 блока за тик), дальше плавно переходит к дрону
         val k = Mth.clamp((distance - ANCHOR_NEAR) / ANCHOR_RAMP, 0.0, 1.0)
         this.x = camera.x + to.x * k
         this.y = camera.y + to.y * k
         this.z = camera.z + to.z * k
     }
+
+    private fun ownerGain(distance: Double): Float =
+        (90.0 / (90.0 + (distance - 6.0).coerceAtLeast(0.0))).toFloat()
 
     companion object {
         fun fadeIn(ticks: Int): Float =

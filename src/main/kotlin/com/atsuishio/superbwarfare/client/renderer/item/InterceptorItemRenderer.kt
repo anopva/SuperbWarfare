@@ -21,9 +21,68 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
     private val droneLayer = RenderType.entityTranslucent(
         com.atsuishio.superbwarfare.Mod.loc("textures/item/interceptor.png")
     )
-    private var rotor = 0f
     private var transformType: ItemDisplayContext? = null
     private var currentStack: ItemStack = ItemStack.EMPTY
+
+    // Integrate one angle for the four first-person rotors. The release
+    // starts from the actual displayed phase, including between sound buckets.
+    private var rotorTime = -1.0
+    private var rotorSlot = -1
+    private var rotorPhase = 0.0
+    private var rotorSpeed = 0.0
+    private var coastSpeed = 0.0
+    private var coastAge = 0.0
+    private var coastDuration = 5.0
+    private var powered = false
+
+    private fun updateRotors(stack: ItemStack) {
+        val player = localPlayer ?: return
+        val now = InterceptorHandMotion.clientGameTime().toDouble() + com.atsuishio.superbwarfare.tools.mc.frameTime
+        val elapsed = now - rotorTime
+        rotorTime = now
+        if (rotorSlot != player.inventory.selected || elapsed !in 0.0..5.0 || InterceptorItem.isReloading(stack)) {
+            rotorSlot = player.inventory.selected
+            rotorPhase = 0.0
+            rotorSpeed = 0.0
+            coastSpeed = 0.0
+            powered = false
+            return
+        }
+        val prev = rotorSpeed
+        val tag = stack.tag
+        val spin = InterceptorItem.isSpinningUp(stack)
+        val launched = InterceptorItem.isLaunched(stack)
+        if (spin || launched) {
+            val t = if (spin) ((now - (tag?.getLong(InterceptorItem.TAG_SPINUP_START) ?: 0L)) /
+                InterceptorItem.SPINUP_TICKS).coerceIn(0.0, 1.0) else 1.0
+            val wanted = 0.03 + 1.54 * t * kotlin.math.sqrt(t)
+            rotorSpeed = if (launched && now - (tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: 0L) >=
+                InterceptorItem.DRONE_GONE_TICKS) 0.0 else maxOf(wanted, prev - elapsed * 0.065)
+            powered = true
+        } else {
+            if (powered) {
+                coastSpeed = prev
+                // Match the eight existing stop clips (in ticks) without snapping phase.
+                coastDuration = when (tag?.getInt(InterceptorItem.TAG_SPINDOWN_BUCKET)) {
+                    3 -> 41.4
+                    4 -> 19.8
+                    5 -> 38.2
+                    6 -> 19.2
+                    7 -> 25.6
+                    8 -> 27.4
+                    9 -> 26.4
+                    10 -> 24.8
+                    else -> 5.0 + 13.0 * coastSpeed
+                }
+                coastAge = 0.0
+                powered = false
+            }
+            coastAge += elapsed
+            val u = (1.0 - coastAge / coastDuration).coerceIn(0.0, 1.0)
+            rotorSpeed = coastSpeed * u * u
+        }
+        rotorPhase = (rotorPhase + (prev + rotorSpeed) * 0.5 * elapsed) % (2.0 * Math.PI)
+    }
 
     override fun getRenderType(
         animatable: InterceptorItem?,
@@ -42,21 +101,7 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
     ) {
         this.transformType = transformType
         this.currentStack = stack
-        rotor = 0f
-        if (transformType.firstPerson() &&
-            com.atsuishio.superbwarfare.config.client.InterceptorClientConfig.BLUR.get()) {
-            val now = InterceptorHandMotion.clientGameTime()
-            val tag = stack.tag
-            if (tag != null && InterceptorItem.isSpinningUp(stack)) {
-                val t = (now - tag.getLong(InterceptorItem.TAG_SPINUP_START)).toFloat() +
-                    com.atsuishio.superbwarfare.tools.mc.frameTime
-                rotor = ((t - 12f) / 22f).coerceIn(0f, 1f)
-            } else if (tag != null && InterceptorItem.isLaunched(stack) &&
-                !InterceptorItem.isReloading(stack) &&
-                now - tag.getLong(InterceptorItem.TAG_LAUNCH_TIME) in 0L until InterceptorItem.DRONE_GONE_TICKS) {
-                rotor = 1f
-            }
-        }
+        if (transformType.firstPerson()) updateRotors(stack)
         super.renderByItem(stack, transformType, poseStack, bufferIn, packedLight, packedOverlay)
     }
 
@@ -124,13 +169,20 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         // Не первое лицо: анимация reload ведёт дрон по пути, рассчитанному на вид из глаз (снизу-справа и вверх через
         // весь кадр). В иконке хотбара он пролетал через соседние слоты, в третьем лице — сквозь тело и голову игрока.
         // Поэтому здесь дрон не летит, а появляется на пусковой на месте.
-        var boneAlpha = alpha
+        val boneAlpha = alpha
         val ctx = transformType
-        if (name.startsWith("blur_")) {
-            if (rotor <= 0f) return
-            boneAlpha *= 0.39f * rotor
-        } else if (rotor > 0f && name.endsWith("_prop")) {
-            boneAlpha *= 1f - 0.74f * rotor
+        if (name.startsWith("blur_")) return
+        if (ctx?.firstPerson() == true && name.endsWith("_prop") && !InterceptorItem.isReloading(currentStack)) {
+            val saved = bone.rotZ
+            val sign = if (name == "wing_ru_prop" || name == "wing_ld_prop") 1f else -1f
+            try {
+                bone.rotZ = sign * rotorPhase.toFloat()
+                super.renderRecursively(stack, animatable, bone, type, buffer, bufferIn, isReRender,
+                    partialTick, packedLightIn, packedOverlayIn, red, green, blue, alpha)
+            } finally {
+                bone.rotZ = saved
+            }
+            return
         }
         if (name == "status_led") {
             val loading = InterceptorItem.isReloading(currentStack)
@@ -213,7 +265,7 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         return 1.0f - inv * inv * inv
     }
 
-    /** Дрон уже вылетел (анимация fire: 0.2 с) и пусковая не перезаряжается: кость drone не рисуем. */
+    /** Дрон уже вылетел (анимация fire: 0.1 с) и пусковая не перезаряжается: кость drone не рисуем. */
     private fun isDroneGone(stack: ItemStack): Boolean {
         if (!InterceptorItem.isLaunched(stack) || InterceptorItem.isReloading(stack)) return false
         val sinceLaunch = InterceptorHandMotion.clientGameTime() - (stack.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: 0L)

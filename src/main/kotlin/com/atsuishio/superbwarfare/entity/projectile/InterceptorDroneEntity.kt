@@ -30,6 +30,7 @@ import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.item.Item
 import net.minecraft.world.level.Level
+import net.minecraft.world.level.ClipContext
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import kotlin.math.acos
@@ -49,7 +50,7 @@ import kotlin.math.sin
  * Захват цели: писк владельцу и вспышка частиц; при потере цели — тихий сигнал.
  * Подрыв: при сближении до [FUSE_DISTANCE] или в точке наибольшего сближения (дистанция пошла расти ближе [PROXIMITY_FUSE_DISTANCE]).
  * Пока цели нет — держит круг на высоте патрулирования; если цель не нашлась за [SEARCH_TIMEOUT] тиков —
- * мотор «чихает», дрон теряет тягу, падает и взрывается о землю.
+ * дрон выполняет самоподрыв на высоте патруля.
  *
  * У дрона есть своё здоровье ([MAX_HEALTH]) и хитбокс (см. [DestroyableProjectile]): его можно сбить оружием
  * мода и любым другим уроном, в том числе взрывом или касанием другого перехватчика.
@@ -103,7 +104,43 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     private var loiterCenter: Vec3? = null
     private var loiterY = Double.NaN
     private var patrolTicks = 0
+    private var timedOut = false
     private var climbBudget = 0
+    private var departureYaw = 0.0
+    private var departurePitch = 0.0
+
+    fun prepareDeparture(yaw: Float, pitch: Float) {
+        departureYaw = Math.toRadians(yaw.toDouble() + 90.0)
+        departurePitch = Math.toRadians((8.0 - pitch.toDouble() * 0.75).coerceIn(6.0, 76.0))
+        loiterY = minOf(y + SEARCH_RADIUS_V, level().maxBuildHeight - 2.0)
+        deltaMovement = climbStep(0, loiterY - y)
+    }
+
+    // Shared by the short obstruction check and real movement. No extra network state.
+    fun clearDeparture(): Boolean {
+        var start = position()
+        for (age in 0..2) {
+            val end = start.add(climbStep(age, loiterY - start.y))
+            val hit = level().clip(ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this))
+            if (hit.type != net.minecraft.world.phys.HitResult.Type.MISS) return false
+            start = end
+        }
+        return true
+    }
+
+    private fun climbStep(age: Int, remaining: Double): Vec3 {
+        val t = (age / 15.0).coerceIn(0.0, 1.0)
+        val lift = t * t * (3.0 - 2.0 * t)
+        val speed = minOf(CRUISE_SPEED, 0.48 + 0.055 * minOf(age, 15) + ACCELERATION * maxOf(0, age - 15))
+        val vertical = Math.PI * 0.5
+        val pitch = departurePitch + (vertical - departurePitch) * lift
+        val margin = (remaining / (speed * 6.0)).coerceIn(0.0, 1.0)
+        val angle = minOf(pitch, vertical * Math.sqrt(margin))
+        if (angle >= vertical) return Vec3(0.0, speed, 0.0)
+        val up = minOf(remaining.coerceAtLeast(0.0), speed * sin(angle))
+        val forward = Math.sqrt(maxOf(0.0, speed * speed - up * up))
+        return Vec3(forward * cos(departureYaw), up, forward * sin(departureYaw))
+    }
     val isClimbing: Boolean get() = entityData.get(CLIMBING)
 
     /** Дистанция до цели в прошлом тике (для подрыва в точке наибольшего сближения); MAX_VALUE — ещё не измерялась */
@@ -200,11 +237,17 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             visualDir != Vec3.ZERO -> visualDir
             else -> this.lookAngle
         }
-        visualDirO = if (visualDir == Vec3.ZERO) target else visualDir
-        visualDir = target
+        // Preserve the last azimuth at the vertical pole, where atan2(0,0) loses it.
+        val display = if (isClimbing && target.y > 0.99999 && visualDir.horizontalDistanceSqr() > 1.0E-10) {
+            val scale = 0.0005 / visualDir.horizontalDistance()
+            Vec3(visualDir.x * scale, 1.0, visualDir.z * scale)
+        } else target
+        visualDirO = if (visualDir == Vec3.ZERO) display else visualDir
+        visualDir = if (visualDir == Vec3.ZERO || visualDir.dot(display) < -0.95) display
+            else visualDir.lerp(display, 0.68).normalize()
         // Client only. The horizontal cross product stays continuous across ±180°.
         lastBank = bank
-        val bend = visualDirO.z * target.x - visualDirO.x * target.z
+        val bend = visualDirO.z * visualDir.x - visualDirO.x * visualDir.z
         val desired = if (falling) {
             (if (id % 2 == 0) 48f else -48f) + 8f * kotlin.math.sin(tickCount * 0.32f)
         } else (bend * 145.0).coerceIn(-26.0, 26.0).toFloat()
@@ -271,6 +314,9 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun getDefaultItem(): Item = ModItems.INTERCEPTOR_DRONE.get()
 
+    // The held model covers the first two frames of separation (ticks 0 and 1).
+    override fun getHiddenTicks(): Int = 1
+
     override fun getNoHitTicks(): Int = 0
 
     override fun isNoGravity(): Boolean = true
@@ -288,34 +334,56 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     /** Гравитация включается только когда дрон падает без цели */
     override fun getCustomGravity(): Float = if (falling) FALL_GRAVITY else 0f
 
+    // Vanilla position updates and the mod's motion packets can arrive on
+    // different frames. Correct the prediction once, without an extra full step.
+    private var networkPoint: Vec3? = null
+    private var missedUpdates = 0
+
+    override fun lerpTo(x: Double, y: Double, z: Double, yaw: Float, pitch: Float,
+                        interpolationSteps: Int, interpolate: Boolean) {
+        if (!level().isClientSide || distanceToSqr(x, y, z) > 256.0) {
+            networkPoint = null
+            missedUpdates = 0
+            super.lerpTo(x, y, z, yaw, pitch, interpolationSteps, interpolate)
+            if (level().isClientSide) missedUpdates = 2
+            return
+        }
+        networkPoint = Vec3(x, y, z)
+    }
+
     override fun projectileMove(level: Level) {
-        if (!isRemoved && !exploded) super.projectileMove(level)
+        if (isRemoved || exploded) return
+        if (!level.isClientSide) {
+            super.projectileMove(level)
+            return
+        }
+        val point = networkPoint
+        networkPoint = null
+        if (point == null && missedUpdates >= 2) return
+        val predicted = position().add(deltaMovement)
+        if (point == null) {
+            missedUpdates++
+            setPos(predicted.x, predicted.y, predicted.z)
+        } else {
+            missedUpdates = 0
+            val next = predicted.lerp(point, 0.38)
+            setPos(next.x, next.y, next.z)
+        }
+        updateRotation()
     }
 
     // ---------------------------------------------------------------- наведение
 
     private fun guide() {
-        if (falling) {
-            setLockTargetId(-1)
-            // без тяги: горизонтальная скорость гаснет, вертикальную даёт гравитация
-            this.deltaMovement = this.deltaMovement.multiply(0.97, 1.0, 0.97)
+        // Migrate old saves where the drone had already run out of time.
+        if (falling || (!isClimbing && targetUuid.isEmpty() && patrolTicks >= SEARCH_TIMEOUT)) {
+            expireSearch()
             return
         }
         if (isClimbing) {
             val remaining = loiterY - y
             if (remaining > 0.001) {
-                val speed = minOf(CRUISE_SPEED, deltaMovement.length() + ACCELERATION)
-                // Ease into a horizontal tangent over the last few blocks.
-                if (remaining >= speed * 4.0) {
-                    deltaMovement = Vec3(0.0, speed, 0.0)
-                    return
-                }
-                val bend = remaining / (speed * 4.0)
-                val up = minOf(remaining, speed * kotlin.math.sqrt(bend))
-                val forward = kotlin.math.sqrt(maxOf(0.0, speed * speed - up * up))
-                val heading = if (deltaMovement.horizontalDistanceSqr() > 1.0E-6)
-                    Math.atan2(deltaMovement.z, deltaMovement.x) else Math.toRadians(yRot.toDouble() + 90.0)
-                deltaMovement = Vec3(forward * cos(heading), up, forward * sin(heading))
+                deltaMovement = climbStep(syncedTick, remaining)
                 return
             }
             entityData.set(CLIMBING, false)
@@ -334,7 +402,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             if (lockedUuid.isNotEmpty()) notifyOwner(ModSounds.RADAR_SEARCH_END.get(), 0.6f, 1.2f)
             resetLock()
             setLockTargetId(-1)
-            if (patrolTicks >= SEARCH_TIMEOUT) startFalling()
+            if (patrolTicks >= SEARCH_TIMEOUT) expireSearch()
             else {
                 // поиск: тихий низкий «пинг» владельцу, пока цели нет
                 if (patrolTicks > 0 && patrolTicks % SEARCH_BLIP_INTERVAL == 0) notifyOwner(ModSounds.MISSILE_LOCKED.get(), SEARCH_BLIP_VOLUME, SEARCH_BLIP_PITCH)
@@ -437,18 +505,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         val current = this.deltaMovement
         val heading = if (current.lengthSqr() < 1.0E-6) Vec3(0.0, 0.0, 1.0) else current.normalize()
         val dir = loiterDirection(heading)
-        var speed = (current.length() + ACCELERATION).coerceAtMost(CRUISE_SPEED)
-
-        // «чихание» мотора перед отказом
-        val ticksLeft = SEARCH_TIMEOUT - patrolTicks
-        if (ticksLeft <= SPUTTER_TICKS) {
-            val k = 1.0 - ticksLeft.toDouble() / SPUTTER_TICKS // 0..1 — насколько близок отказ
-            speed *= 1.0 - SPUTTER_DROP * k * (0.4 + 0.6 * this.random.nextDouble())
-            (level() as? ServerLevel)?.sendParticles(
-                ParticleTypes.SMOKE, x, y + bbHeight / 2.0, z, 2, 0.1, 0.1, 0.1, 0.01
-            )
-        }
-
+        val speed = (current.length() + ACCELERATION).coerceAtMost(CRUISE_SPEED)
         this.deltaMovement = dir.scale(speed)
     }
 
@@ -626,16 +683,11 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         return false
     }
 
-    private fun startFalling() {
-        if (falling) return
-        falling = true
+    private fun expireSearch() {
+        timedOut = true
         targetUuid = ""
-        // мотор глохнет
-        level().playSound(
-            null, x, y, z, ModSounds.WING_DRONE_ENGINE_STOP.get(), SoundSource.NEUTRAL, 0.8f, 1.0f
-        )
-        // теряем половину скорости, дальше — баллистическое падение
-        this.deltaMovement = this.deltaMovement.scale(0.5)
+        setLockTargetId(-1)
+        detonate()
     }
 
     /**
@@ -665,7 +717,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         val result = when {
             live && victim != null && (victim.health <= 0f || !victim.isAlive) -> 101
             shotDown -> 102
-            falling -> 103
+            timedOut || falling -> 103
             else -> 104
         }
         level().broadcastEntityEvent(this, result.toByte())
@@ -687,6 +739,8 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun addAdditionalSaveData(compound: CompoundTag) {
         super.addAdditionalSaveData(compound)
+        compound.putDouble("DepartureYaw", departureYaw)
+        compound.putDouble("DeparturePitch", departurePitch)
         compound.putBoolean("Climbing", isClimbing)
         compound.putDouble("PatrolHeight", loiterY)
         compound.putInt("PatrolTicks", patrolTicks)
@@ -704,6 +758,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun readAdditionalSaveData(compound: CompoundTag) {
         super.readAdditionalSaveData(compound)
+        departureYaw = if (compound.contains("DepartureYaw")) compound.getDouble("DepartureYaw")
+            else Math.toRadians(yRot.toDouble() + 90.0)
+        departurePitch = if (compound.contains("DeparturePitch")) compound.getDouble("DeparturePitch")
+            else Math.PI * 0.5
         entityData.set(CLIMBING, compound.getBoolean("Climbing"))
         loiterY = if (compound.contains("PatrolHeight")) compound.getDouble("PatrolHeight") else y
         patrolTicks = compound.getInt("PatrolTicks").coerceAtLeast(0)
@@ -778,7 +836,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         /** Как часто искать цель (тики) */
         val SEARCH_INTERVAL: Int get() = InterceptorConfig.SEARCH_INTERVAL.get()
 
-        /** Если за это время цели нет — дрон падает (тики без цели после подъёма; последние [SPUTTER_TICKS] тиков мотор «чихает») */
+        /** Тики поиска после подъёма до самоподрыва */
         val SEARCH_TIMEOUT: Int get() = InterceptorConfig.SEARCH_TIMEOUT.get()
 
         /** Штраф за угол разворота: цель строго позади «стоит» на ANGLE_WEIGHT·дистанцию дороже цели строго впереди */
@@ -798,10 +856,6 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
         /** Насколько вперёд по кругу (радианы) целится дрон при облёте */
         const val LOITER_LEAD = 0.3
-
-        /** Сколько тиков до отказа мотора «чихает» и насколько (доля) падает скорость в самом конце */
-        const val SPUTTER_TICKS = 12
-        const val SPUTTER_DROP = 0.6
 
         val CRUISE_SPEED: Double get() = InterceptorConfig.CRUISE_SPEED.get()
         const val ACCELERATION = 0.12

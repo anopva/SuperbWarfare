@@ -38,7 +38,7 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
         if (MiscConfig.HIDE_COMBAT_HUD.get()) return
         if (noticeLevel !== level) notices.clear()
         noticeLevel = level
-        // Mode changes and identical alerts refresh in place.
+        // Identical alerts refresh in place.
         for (i in notices.lastIndex downTo 0) {
             if (notices[i].kind == kind && (kind < 100 || notices[i].text == text)) notices.removeAt(i)
         }
@@ -109,16 +109,17 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
             y += 17
         }
 
-        if (!launcher && tracks.size == 1) {
-            val mode = tracks[0].drone.hudTargetMode
+        val mode = when {
+            launcher -> (held.tag?.getInt(InterceptorItem.TAG_TARGET_MODE) ?: 0)
+                .coerceIn(0, InterceptorDroneEntity.TARGET_MODE_LAST)
+            tracks.size == 1 -> tracks[0].drone.hudTargetMode
+            else -> null
+        }
+        if (mode != null) {
             row(Component.translatable(PREFIX + "mode", Component.translatable(
                 InterceptorDroneEntity.targetModeKey(mode))), AMBER)
         }
         if (launcher) {
-            val mode = (held.tag?.getInt(InterceptorItem.TAG_TARGET_MODE) ?: 0)
-                .coerceIn(0, InterceptorDroneEntity.TARGET_MODE_LAST)
-            row(Component.translatable(PREFIX + "mode", Component.translatable(
-                InterceptorDroneEntity.targetModeKey(mode))), AMBER)
             val spin = InterceptorItem.isSpinningUp(held)
             if (spin || InterceptorItem.isReloading(held)) {
                 val key = if (spin) InterceptorItem.TAG_SPINUP_START else InterceptorItem.TAG_RELOAD_START

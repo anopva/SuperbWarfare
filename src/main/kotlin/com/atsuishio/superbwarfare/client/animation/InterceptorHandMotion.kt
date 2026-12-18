@@ -45,7 +45,7 @@ object InterceptorHandMotion {
     private const val AIM_LOADED_Y = -8.55
     private const val AIM_Z = -4.0
 
-    private const val LAUNCH_KICK_DEG = 1.2
+    private const val LAUNCH_KICK_DEG = 0.46
     private const val LAUNCH_KICK_TICKS = 8.0
 
     private var swayTime = 0.0
@@ -193,7 +193,7 @@ object InterceptorHandMotion {
         val start = stack.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: return
         val since = (clientGameTime() - start) + event.partialTick
         if (since < 0.0 || since > LAUNCH_KICK_TICKS) return
-        val k = if (since < 1.0) since else (1.0 - (since - 1.0) / (LAUNCH_KICK_TICKS - 1.0)).let { it * it }
+        val k = if (since < 2.0) smooth(since / 2.0) else 1.0 - smooth((since - 2.0) / (LAUNCH_KICK_TICKS - 2.0))
         event.pitch = (event.pitch - LAUNCH_KICK_DEG * Options.MOTION.get() * k * (1.0 - 0.5 * InterceptorControlsHandler.aimProgress)).toFloat()
     }
 
@@ -231,7 +231,7 @@ object InterceptorHandMotion {
 
     private fun tick(player: Player) {
         if (mc.isPaused) return
-        val delta = mc.deltaFrameTime
+        val delta = mc.deltaFrameTime.coerceIn(0f, 1.5f)
 
         // draw: ровно ClientEventHandler.handleWeaponDraw (speed = 20 / (вес + 5), нижний порог шага 0.0008 не зависит от delta)
         val drawSpeed = 20 / (WEIGHT + 5)
@@ -280,7 +280,12 @@ object InterceptorHandMotion {
         }
         motion = ease(0.55 * dt, motion, strength)
         val w = WEIGHT + 0.35 * mass
-        val sprintAnim = player.isSprinting && drawTime < 0.01 && noSprintTicks == 0f
+        val held = player.mainHandItem
+        val operating = InterceptorItem.isReloading(held) || InterceptorItem.isSpinningUp(held) ||
+            (InterceptorItem.isLaunched(held) && clientGameTime() -
+                (held.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: 0L) in 0L until InterceptorItem.FIRE_TICKS)
+        if (operating) noSprintTicks = 3f
+        val sprintAnim = !operating && player.isSprinting && drawTime < 0.01 && noSprintTicks == 0f
 
         moveRotZ = if (!player.isSprinting && mc.options.keyUp.isDown) {
             ease(0.2 * times, moveRotZ, 0.14) * (1 - zt)
@@ -288,7 +293,15 @@ object InterceptorHandMotion {
             ease(0.2 * times, moveRotZ, 0.0) * (1 - zt)
         }
 
-        if (sprintAnim && zt < 0.5) {
+        if (operating) {
+            val fade = exp(-0.56 * dt)
+            sprintBasicRotX *= fade
+            sprintBasicRotY *= fade
+            sprintBasicRotZ *= fade
+            sprintBasicPosX *= fade
+            sprintBasicPosY *= fade
+            sprintBasicPosZ *= fade
+        } else if (sprintAnim && zt < 0.5) {
             sprintBasicRotX = ease(0.3f * times / (w + 4), sprintBasicRotX, 1.0).coerceIn(0.0, 1.0)
             sprintBasicRotY = ease(0.18f * times / (w + 4), sprintBasicRotY, 1.0).coerceIn(0.0, 1.0)
             sprintBasicRotZ = ease(0.3f * times / (w + 4), sprintBasicRotZ, 1.0).coerceIn(0.0, 1.0)

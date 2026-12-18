@@ -9,7 +9,6 @@ object InterceptorClientConfig {
         defineInRange("motion", 1.0, 0.0, 1.0)
     }
     val WALL = buildClientConfig { define("lower_near_wall", true) }
-    val BLUR = buildClientConfig { define("rotor_blur", true) }
     val PARTICLES = buildClientConfig { define("extra_particles", true) }
     val FLYBY = buildClientConfig { define("flyby_sound", true) }
     val RESULTS = buildClientConfig { define("flight_results", true).also { pop() } }

@@ -46,7 +46,7 @@ import software.bernie.geckolib.util.GeckoLibUtil
 import java.util.function.Consumer
 
 /**
- * Пусковая с дроном-перехватчиком. ЛКМ -> дрон улетает, ПКМ — прицеливание (приближение), модель меняется на пустую пусковую (она остаётся в руках).
+ * Пусковая с дроном-перехватчиком. удержание ЛКМ -> дрон улетает, ПКМ — прицеливание (приближение), модель меняется на пустую пусковую (она остаётся в руках).
  * Перезарядка — клавиша R (общий [com.atsuishio.superbwarfare.network.message.send.ReloadMessage]): пока не пройдёт
  * [RELOAD_TICKS] тиков, пусковая должна оставаться в основной руке; из инвентаря берётся один предмет
  * [ModItems.INTERCEPTOR_DRONE] (в творческом режиме не нужен).
@@ -145,8 +145,8 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
      * и на сервере по пакету [com.atsuishio.superbwarfare.network.message.send.InterceptorFireMessage].
      * Возвращает true, если выстрел разрешён.
      */
-    fun tryFire(level: Level, player: Player, stack: ItemStack): Boolean {
-        if (!canOperate(player, stack)) return false
+    fun tryFire(level: Level, player: Player, stack: ItemStack, press: Int): Boolean {
+        if (press <= 0 || !canOperate(player, stack)) return false
         if (isEmpty(stack) || isReloading(stack) || isSpinningUp(stack)) return false
 
         // Лимит одновременно летящих дронов проверяет только сервер. Клиент уже мог начать раскрутку
@@ -155,17 +155,18 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             val limit = InterceptorConfig.MAX_ACTIVE_PER_PLAYER.get()
             if (limit > 0 && InterceptorDroneWatchdog.atLimit(player, limit)) {
                 player.sendPacket(Notice(Notice.LIMIT, limit))
-                player.containerMenu.sendAllDataToRemote()
                 return false
             }
         }
 
         // Начинается раскрутка винтов; сам дрон отделится через SPINUP_TICKS (см. inventoryTick -> launchDrone)
+        stack.removeTagKey(TAG_SPINDOWN_START)
+        stack.removeTagKey(TAG_SPINDOWN_BUCKET)
         stack.orCreateTag.putBoolean(TAG_SPINUP, true)
         stack.orCreateTag.putLong(TAG_SPINUP_START, level.gameTime)
 
         if (!level.isClientSide) {
-            actions[stack] = Action(player.uuid, level.gameTime)
+            actions[stack] = Action(player.uuid, level.gameTime, press)
             player.sendPacketToTrackingThis(InterceptorSpinMessage(player.id))
         }
         return true
@@ -173,10 +174,8 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
 
     /** Через SPINUP_TICKS после начала раскрутки: дрон отделяется от пусковой (только сервер) */
     private fun launchDrone(level: Level, player: Player, stack: ItemStack) {
-        stopSpinUp(stack)
-        stack.removeTagKey(TAG_SPINDOWN_START)
-        stack.removeTagKey(TAG_SPINDOWN_BUCKET)
-        actions.remove(stack)
+        // Preserve the actual release speed if the path or spawn is rejected.
+        cancelSpin(stack, level)
         if (player is ServerPlayer) {
             val limit = InterceptorConfig.MAX_ACTIVE_PER_PLAYER.get()
             if (InterceptorDroneWatchdog.atLimit(player, limit)) {
@@ -189,21 +188,25 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         drone.setTargetMode(stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
         val pos = player.eyePosition.add(look.scale(0.8)).add(0.0, -0.2, 0.0)
         val eye = player.eyePosition
-        val top = pos.add(0.0, 1.0, 0.0)
         if (pos.y >= level.maxBuildHeight - 2.0 ||
-            level.clip(ClipContext(eye, pos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)).type != HitResult.Type.MISS ||
-            level.clip(ClipContext(pos, top, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)).type != HitResult.Type.MISS) {
+            level.clip(ClipContext(eye, pos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)).type != HitResult.Type.MISS) {
             player.sendPacket(Notice(Notice.BLOCKED, 0))
             return
         }
         drone.moveTo(pos.x, pos.y, pos.z, player.yRot, player.xRot)
         drone.yRotO = drone.yRot
         drone.xRotO = drone.xRot
-        drone.deltaMovement = net.minecraft.world.phys.Vec3(0.0, LAUNCH_SPEED, 0.0)
+        drone.prepareDeparture(player.yRot, player.xRot)
+        if (!drone.clearDeparture()) {
+            player.sendPacket(Notice(Notice.BLOCKED, 0))
+            return
+        }
         if (!level.addFreshEntity(drone) || drone.isRemoved) {
             player.sendPacket(Notice(Notice.FAILED, 0))
             return
         }
+        stack.removeTagKey(TAG_SPINDOWN_START)
+        stack.removeTagKey(TAG_SPINDOWN_BUCKET)
         stack.orCreateTag.putBoolean(TAG_LAUNCHED, true)
         stack.orCreateTag.putLong(TAG_LAUNCH_TIME, level.gameTime)
     }
@@ -218,6 +221,31 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         if (action.owner != player.uuid || now - action.lastTick !in 0L..1L || !canOperate(player, stack)) return false
         action.lastTick = now
         return true
+    }
+
+    // A press starts the motor, never a launch by itself. A separate, ordered
+    // input edge confirms a completed hold. Missing input defaults to cancel.
+    fun finishHold(player: Player, stack: ItemStack, complete: Boolean, press: Int) {
+        if (player.mainHandItem !== stack || !isSpinningUp(stack)) return
+        val level = player.level()
+        if (!level.isClientSide) {
+            val action = actions[stack] ?: return
+            if (action.owner != player.uuid || action.press != press || press <= 0) return
+            if (complete && canOperate(player, stack)) {
+                action.confirmed = true
+                return
+            }
+        }
+        cancelSpin(stack, level)
+    }
+
+    private fun cancelSpin(stack: ItemStack, level: Level) {
+        val elapsed = (level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: level.gameTime))
+            .coerceIn(0L, SPINUP_TICKS)
+        stack.orCreateTag.putLong(TAG_SPINDOWN_START, level.gameTime)
+        stack.orCreateTag.putInt(TAG_SPINDOWN_BUCKET, spinDownBucket(elapsed))
+        stopSpinUp(stack)
+        if (!level.isClientSide) actions.remove(stack)
     }
 
     private fun stopSpinUp(stack: ItemStack) {
@@ -245,7 +273,6 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         val count = InterceptorDroneEntity.TARGET_MODE_LAST - InterceptorDroneEntity.TARGET_MODE_ALL + 1
         val next = Math.floorMod(current - InterceptorDroneEntity.TARGET_MODE_ALL + Integer.signum(direction), count) + InterceptorDroneEntity.TARGET_MODE_ALL
         stack.orCreateTag.putInt(TAG_TARGET_MODE, next)
-        player.sendPacket(Notice(Notice.MODE, next))
     }
 
     private fun targetModeName(mode: Int): Component =
@@ -265,7 +292,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         tag.putLong(TAG_RELOAD_START, player.level().gameTime)
         tag.putInt(TAG_RELOAD_STAGE, 0)
         player.level().playSound(
-            null, player.x, player.y, player.z,
+            null, player,
             ModSounds.INTERCEPTOR_RELOAD_START.get(), SoundSource.PLAYERS, 1.0f, 1.0f
         )
     }
@@ -276,16 +303,11 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         if (level is ServerLevel) GeoItem.getOrAssignId(stack, level)
         if (!level.isClientSide && isSpinningUp(stack)) {
             val shooter = entity as? Player
-            if (shooter == null || !selected || !continuing(shooter, stack, level.gameTime)) {
-                // убрали из руки — раскрутка прерывается, дрон остаётся на пусковой
-                // запоминаем, до каких оборотов дошли: клиент по этому покажет спад винтов (spindown_N)
-                val elapsed = (level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: 0L)).coerceIn(0L, SPINUP_TICKS)
-                stack.orCreateTag.putLong(TAG_SPINDOWN_START, level.gameTime)
-                val bucket = spinDownBucket(elapsed)
-                stack.orCreateTag.putInt(TAG_SPINDOWN_BUCKET, bucket)
-                stopSpinUp(stack)
-                actions.remove(stack)
-            } else if (level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: 0L) >= SPINUP_TICKS) {
+            val elapsed = level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: level.gameTime)
+            if (shooter == null || !selected || !continuing(shooter, stack, level.gameTime) ||
+                elapsed !in 0L..(SPINUP_TICKS + 40L)) {
+                cancelSpin(stack, level)
+            } else if (elapsed >= SPINUP_TICKS && actions[stack]?.confirmed == true) {
                 launchDrone(level, shooter, stack)
             }
             return
@@ -307,7 +329,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         if (tag.getInt(TAG_RELOAD_STAGE) < 1 && elapsed >= ARRIVE_TICK) {
             tag.putInt(TAG_RELOAD_STAGE, 1)
             level.playSound(
-                null, player.x, player.y, player.z,
+                null, player,
                 ModSounds.INTERCEPTOR_DRONE_ARRIVE.get(), SoundSource.PLAYERS, 1.0f, 1.0f
             )
         }
@@ -316,7 +338,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         if (tag.getInt(TAG_RELOAD_STAGE) < 2 && elapsed >= CLICK_TICK) {
             tag.putInt(TAG_RELOAD_STAGE, 2)
             level.playSound(
-                null, player.x, player.y, player.z,
+                null, player,
                 ModSounds.INTERCEPTOR_RELOAD_DOCK.get(), SoundSource.PLAYERS, 1.0f, 1.0f
             )
         }
@@ -325,7 +347,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         if (tag.getInt(TAG_RELOAD_STAGE) < 3 && elapsed >= READY_TICK) {
             tag.putInt(TAG_RELOAD_STAGE, 3)
             level.playSound(
-                null, player.x, player.y, player.z,
+                null, player,
                 ModSounds.INTERCEPTOR_RELOAD_READY.get(), SoundSource.PLAYERS, 1.0f, 1.0f
             )
         }
@@ -363,6 +385,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
 
     // Смена NBT (Launched) не должна запускать анимацию «доставания» предмета
     override fun shouldCauseReequipAnimation(oldStack: ItemStack, newStack: ItemStack, slotChanged: Boolean): Boolean {
+        if (!slotChanged && oldStack.item is InterceptorItem && newStack.item is InterceptorItem) return false
         return slotChanged || oldStack.item != newStack.item
     }
 
@@ -370,7 +393,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         /** Минимальный интервал между сменами режима одним игроком (тики); обращения только с серверного потока */
         const val MODE_CHANGE_COOLDOWN = 2L
         private val lastModeChange = java.util.WeakHashMap<Player, Long>()
-        private class Action(val owner: java.util.UUID, var lastTick: Long)
+        private class Action(val owner: java.util.UUID, var lastTick: Long, val press: Int = 0, var confirmed: Boolean = false)
         private val actions = java.util.WeakHashMap<ItemStack, Action>()
 
         const val TAG_SPINUP = "InterceptorSpinup"
@@ -382,16 +405,13 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         const val TAG_RELOADING = "InterceptorReloading"
         const val TAG_LAUNCH_TIME = "InterceptorLaunchTime"
         const val FIRE_TICKS = 18L // 0.9 c, как длина animation.interceptor.fire
-        const val DRONE_GONE_TICKS = 4L // 0.2 c: дрон в модели вылетел из кадра (конец движения в animation.interceptor.fire), кость скрывается
+        const val DRONE_GONE_TICKS = 2L // world model takes over at syncedTick 2
         const val TAG_RELOAD_START = "InterceptorReloadStart"
         const val TAG_RELOAD_STAGE = "InterceptorReloadStage" // 0 — идёт, 1 — сыгран влёт дрона, 2 — сыгран лязг посадки
         const val RELOAD_TICKS = 68L // 3.4 c, как длина animation.interceptor.reload
         const val ARRIVE_TICK = 11L // 0.55 c: рука взяла дрон из инвентаря (дрон появляется в руке)
         const val CLICK_TICK = 43L // 2.15 c: звук посадки стартует за 0.15 с до пика, пик на 2.3 c — первое прижатие
         const val READY_TICK = 64L // 3.2 c: рука отпустила и вернулась на рукоять — щелчок готовности
-        /** Начальная скорость дрона при пуске (блоков за тик): дальше он разгоняется сам, см. InterceptorDroneEntity.ACCELERATION */
-        const val LAUNCH_SPEED = 0.5
-
         /**
          * Масштаб пусковой в первом лице (display firstperson_*): 1.0 — размер модели как есть, она вдвое больше Glock,
          * 0.55 даёт корпус пусковой (рукоять + голова) по размеру как пистолет мода. Третье лицо не затрагивается.

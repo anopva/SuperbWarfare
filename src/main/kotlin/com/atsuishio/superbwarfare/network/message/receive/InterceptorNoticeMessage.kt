@@ -1,7 +1,6 @@
 package com.atsuishio.superbwarfare.network.message.receive
 
 import com.atsuishio.superbwarfare.client.overlay.InterceptorLockOverlay
-import com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneEntity
 import com.atsuishio.superbwarfare.network.ClientPacketPayload
 import com.atsuishio.superbwarfare.network.PayloadContext
 import kotlinx.serialization.Serializable
@@ -13,8 +12,6 @@ data class InterceptorNoticeMessage(val kind: Int, val value: Int) : ClientPacke
         val prefix = "message.superbwarfare.interceptor."
         val text = when (kind) {
             LIMIT -> Component.translatable(prefix + "limit", value)
-            MODE -> Component.translatable(prefix + "mode_changed",
-                Component.translatable(InterceptorDroneEntity.targetModeKey(value)))
             EMPTY -> Component.translatable(prefix + "no_drone")
             CANCEL -> Component.translatable(prefix + "reload_cancelled")
             FAILED -> Component.translatable(prefix + "launch_failed")
@@ -29,7 +26,6 @@ data class InterceptorNoticeMessage(val kind: Int, val value: Int) : ClientPacke
 
     companion object {
         const val LIMIT = 1
-        const val MODE = 2
         const val EMPTY = 3
         const val CANCEL = 4
         const val FAILED = 5

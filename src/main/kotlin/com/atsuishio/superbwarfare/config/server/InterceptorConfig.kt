@@ -34,8 +34,8 @@ object InterceptorConfig {
 
     @JvmField
     val SEARCH_TIMEOUT = buildServerConfig {
-        comment("Search ticks without a target after climbing before the motor dies and the drone falls (20 ticks = 1 s)")
-        comment("Тиков поиска без цели после набора высоты, после чего мотор глохнет и дрон падает (20 тиков = 1 с)")
+        comment("Search ticks without a target after climbing before self-destruction (20 ticks = 1 s)")
+        comment("Тиков поиска без цели после набора высоты, до самоподрыва (20 тиков = 1 с)")
         defineInRange("search_timeout_ticks", 100, 20, 1200)
     }
 

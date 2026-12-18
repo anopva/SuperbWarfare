@@ -40,6 +40,10 @@ class InterceptorSpindownSoundInstance(private val player: Player, bucket: Int, 
             stop()
             return
         }
+        if (com.atsuishio.superbwarfare.item.misc.InterceptorItem.isSpinningUp(player.mainHandItem)) {
+            this.volume *= 0.4f
+            if (this.volume < 0.04f) stop()
+        }
         follow()
     }
 }

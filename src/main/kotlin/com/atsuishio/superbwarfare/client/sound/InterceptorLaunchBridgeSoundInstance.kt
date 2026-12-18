@@ -18,7 +18,7 @@ import net.minecraftforge.api.distmarker.OnlyIn
 @OnlyIn(Dist.CLIENT)
 class InterceptorLaunchBridgeSoundInstance(private val player: Player) :
     AbstractTickableSoundInstance(
-        ModSounds.INTERCEPTOR_ENGINE_LOOP.get(), SoundSource.AMBIENT, player.level().random
+        ModSounds.INTERCEPTOR_ENGINE_LOOP.get(), SoundSource.PLAYERS, player.level().random
     ) {
 
     private var age = 0

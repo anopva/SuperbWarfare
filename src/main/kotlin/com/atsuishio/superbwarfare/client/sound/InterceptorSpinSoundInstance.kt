@@ -53,10 +53,19 @@ class InterceptorSpinSoundInstance(private val player: Player) :
         val stack = player.mainHandItem
         if (stack.item !is InterceptorItem) return age > 2 || player === Minecraft.getInstance().player
         // Метка приходит с сервера (и может на миг откатиться синхронизацией инвентаря), поэтому ей даётся время
+        if ((age > 2 || player === Minecraft.getInstance().player) &&
+            !InterceptorItem.isSpinningUp(stack) && !InterceptorItem.isLaunched(stack) &&
+            stack.tag?.contains(InterceptorItem.TAG_SPINDOWN_START) == true) return true
         if (age in TAG_GRACE_TICKS until (InterceptorItem.SPINUP_TICKS - NATURAL_END_TICKS).toInt()) {
             return !InterceptorItem.isSpinningUp(stack)
         }
         return false
+    }
+
+    fun release() {
+        if (fade >= 0 || isStopped) return
+        fade = 0
+        startSpindown()
     }
 
     override fun tick() {
@@ -81,7 +90,7 @@ class InterceptorSpinSoundInstance(private val player: Player) :
     private fun startSpindown() {
         if (player.isRemoved || !player.isAlive) return
         if (InterceptorItem.isSpinningUp(player.mainHandItem)) return
-        if (age >= InterceptorItem.SPINUP_TICKS.toInt() - NATURAL_END_TICKS) return
+        if (InterceptorItem.isLaunched(player.mainHandItem)) return
         val bucket = InterceptorItem.spinDownBucket(age.toLong())
         if (bucket < 3) return
         // отмена случилась между ступенями: подгоняем тон по оборотам (запись спада рассчитана на начало ступени)
