@@ -4800,5 +4800,113 @@
         "attenuation_distance": 96
       }
     ]
+  },
+  "interceptor_spinup": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spinup",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "interceptor_draw": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_draw",
+        "stream": false,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "interceptor_aim_in": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_aim_in",
+        "stream": false,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "interceptor_aim_out": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_aim_out",
+        "stream": false,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "interceptor_spindown_3": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spindown_3",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "interceptor_spindown_4": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spindown_4",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "interceptor_spindown_5": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spindown_5",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "interceptor_spindown_6": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spindown_6",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "interceptor_spindown_7": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spindown_7",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "interceptor_spindown_8": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spindown_8",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "interceptor_spindown_9": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spindown_9",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "interceptor_spindown_10": {
+    "sounds": [
+      {
+        "name": "superbwarfare:interceptor_spindown_10",
+        "stream": false,
+        "attenuation_distance": 40
+      }
+    ]
   }
 }

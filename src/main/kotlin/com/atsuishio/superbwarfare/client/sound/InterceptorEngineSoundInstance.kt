@@ -19,7 +19,14 @@ import net.minecraftforge.api.distmarker.OnlyIn
  *  - доплер считается по вектору скорости с ограничением, вблизи камеры звук привязан к камере (без скачков панорамы).
  */
 @OnlyIn(Dist.CLIENT)
-class InterceptorEngineSoundInstance(private val drone: InterceptorDroneEntity) :
+class InterceptorEngineSoundInstance(
+    private val drone: InterceptorDroneEntity,
+    /**
+     * Сколько тиков до появления дрона на клиенте уже играл локальный звук отделения (только у стрелка, см.
+     * InterceptorLaunchPrediction): время передачи тона считается от локального момента отделения, а не от прихода дрона по сети.
+     */
+    private val ageOffset: Int = 0
+) :
     AbstractTickableSoundInstance(
         ModSounds.INTERCEPTOR_ENGINE_LOOP.get(), SoundSource.AMBIENT, drone.level().random
     ) {
@@ -49,11 +56,29 @@ class InterceptorEngineSoundInstance(private val drone: InterceptorDroneEntity) 
     private fun speedRatio(): Float =
         (drone.deltaMovement.length() / refSpeed).coerceIn(0.0, 1.2).toFloat()
 
-    private fun targetPitch(): Float =
-        if (drone.isOutOfFuel) STALL_PITCH else MIN_PITCH + (MAX_PITCH - MIN_PITCH) * speedRatio()
+    /**
+     * Передача от звука раскрутки (interceptor_spinup.ogg кончается на ~860-890 Гц на полных оборотах).
+     * Тон цикла при пуске (скорость 0.5 из 2.5) был бы ~0.8 * 540 = 440 Гц, то есть октавный провал в момент отделения.
+     * Поэтому первые [HANDOVER_HOLD_TICKS] тиков жизни дрона тон и громкость фиксированы на конце раскрутки, потом за
+     * [HANDOVER_TICKS] тиков плавно уходят к значениям по скорости. Считается от возраста дрона, поэтому перезапуск звука (дрон вышел из радиуса слышимости
+     * и вернулся) передачу не повторяет.
+     */
+    private fun handover(): Float {
+        // первые HANDOVER_HOLD_TICKS тон строго фиксирован (конец раскрутки), и только потом плавный уход к тону по скорости
+        return handoverFactor(drone.tickCount + ageOffset)
+    }
 
-    private fun targetVolume(): Float =
-        if (drone.isOutOfFuel) 0f else (MIN_VOLUME + (1f - MIN_VOLUME) * speedRatio().coerceAtMost(1f)) * BASE_VOLUME
+    private fun targetPitch(): Float {
+        if (drone.isOutOfFuel) return STALL_PITCH
+        val base = MIN_PITCH + (MAX_PITCH - MIN_PITCH) * speedRatio()
+        return Mth.lerp(handover(), base, maxOf(base, HANDOVER_PITCH))
+    }
+
+    private fun targetVolume(): Float {
+        if (drone.isOutOfFuel) return 0f
+        val base = (MIN_VOLUME + (1f - MIN_VOLUME) * speedRatio().coerceAtMost(1f)) * BASE_VOLUME
+        return Mth.lerp(handover(), base, maxOf(base, HANDOVER_VOLUME))
+    }
 
     private fun finish() {
         finished = true
@@ -94,12 +119,26 @@ class InterceptorEngineSoundInstance(private val drone: InterceptorDroneEntity) 
         this.z = camera.z + to.z * k
     }
 
-    private companion object {
+    companion object {
+        /** 1.0 — тон и громкость конца раскрутки (выдержка), 0.0 — значения по скорости; ageTicks — тики после отделения */
+        @JvmStatic
+        fun handoverFactor(ageTicks: Int): Float {
+            val t = 1f - Mth.clamp((ageTicks - HANDOVER_HOLD_TICKS) / HANDOVER_TICKS.toFloat(), 0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+
         const val DEFAULT_REF_SPEED = 2.5
 
         /** Тон на малой скорости / на крейсерской; при заглохшем моторе */
         const val MIN_PITCH = 0.7f
         const val MAX_PITCH = 1.3f
+
+        /** Передача от раскрутки: 1.6 * 540 Гц (основной тон цикла) = 864 Гц, как конец interceptor_spinup */
+        const val HANDOVER_PITCH = 1.6f
+        const val HANDOVER_VOLUME = 0.9f
+        /** Сколько тиков после отделения тон и громкость держатся неподвижно, затем [HANDOVER_TICKS] тиков плавного ухода */
+        const val HANDOVER_HOLD_TICKS = 12
+        const val HANDOVER_TICKS = 40
         const val STALL_PITCH = 0.5f
 
         /** Громкость на малой скорости (доля) и на крейсерской (множитель к громкости цикла) */

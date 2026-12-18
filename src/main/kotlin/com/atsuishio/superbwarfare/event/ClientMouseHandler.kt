@@ -1,6 +1,7 @@
 package com.atsuishio.superbwarfare.event
 
 import com.atsuishio.superbwarfare.client.MouseMovementHandler
+import com.atsuishio.superbwarfare.client.input.InterceptorControlsHandler
 import com.atsuishio.superbwarfare.config.client.ControlConfig
 import com.atsuishio.superbwarfare.data.gun.GunData
 import com.atsuishio.superbwarfare.data.vehicle.subdata.EngineType
@@ -9,6 +10,7 @@ import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity
 import com.atsuishio.superbwarfare.init.ModItems
 import com.atsuishio.superbwarfare.init.ModMobEffects
 import com.atsuishio.superbwarfare.item.gun.GunItem
+import com.atsuishio.superbwarfare.item.misc.InterceptorItem
 import com.atsuishio.superbwarfare.network.message.send.MouseMoveMessage
 import com.atsuishio.superbwarfare.tools.*
 import net.minecraft.client.CameraType
@@ -300,6 +302,12 @@ object ClientMouseHandler {
                 vehicle.getSeatIndex(player),
                 vehicle.onGround()
             )
+        }
+
+        if (stack.item is InterceptorItem && mc.options.cameraType == CameraType.FIRST_PERSON) {
+            // как у Glock 17: DEFAULT_ZOOM = 1.25, Sensitivity = 0 -> 1 + 0.2 * 1.25 * zoomTime
+            return original / (1 + 0.2 * 1.25 * InterceptorControlsHandler.aimProgress).coerceAtLeast(0.1) *
+                    (ControlConfig.MOUSE_SENSITIVITY.get() / 100f)
         }
 
         if (stack.item is GunItem) {

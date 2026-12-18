@@ -8,6 +8,7 @@ import com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneEntity
 import com.atsuishio.superbwarfare.init.ModItems
 import com.atsuishio.superbwarfare.init.ModSounds
 import net.minecraft.client.model.HumanoidModel
+import net.minecraft.network.protocol.game.ClientboundStopSoundPacket
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.level.entity.EntityTypeTest
@@ -73,8 +74,18 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             )
         }
         if (stack != null && isSpinningUp(stack)) {
-            // винты раскручиваются, дрон ещё на пусковой
-            return state.setAndContinue(RawAnimation.begin().thenPlay("animation.interceptor.spinup"))
+            // винты раскручиваются, дрон ещё на пусковой. После раскрутки (2 c) винты держат полные обороты
+            // (spinup_hold), пока сервер не отделит дрон: иначе при пинге анимация кончается раньше и винты сбрасываются в 0°
+            return state.setAndContinue(
+                RawAnimation.begin().thenPlay("animation.interceptor.spinup").thenLoop("animation.interceptor.spinup_hold")
+            )
+        }
+        if (stack != null && !isLaunched(stack)) {
+            // раскрутку прервали, и пусковую взяли обратно в руку: винты доворачиваются и замирают, а не встают в 0° сразу
+            val down = spinDownAnimation(stack)
+            if (down != null) {
+                return state.setAndContinue(RawAnimation.begin().thenPlay(down).thenLoop("animation.interceptor.idle"))
+            }
         }
         if (stack != null && isLaunched(stack)) {
             // fire — только сразу после выстрела, а не при каждом доставании пустой пусковой
@@ -155,9 +166,12 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         stack.orCreateTag.putLong(TAG_SPINUP_START, level.gameTime)
 
         if (!level.isClientSide) {
+            // раскрутка винтов: звук длится ровно SPINUP_TICKS (2 с), как animation.interceptor.spinup.
+            // Стрелку (первый аргумент) сервер звук не шлёт: у него он уже играет локально и едет за ним
+            // (InterceptorSpinSoundInstance), остальные слышат его из точки нажатия.
             level.playSound(
-                null, player.x, player.y, player.z,
-                ModSounds.INTERCEPTOR_LAUNCH_ENGINE.get(), SoundSource.PLAYERS, 0.8f, 1.0f
+                player, player.x, player.y, player.z,
+                ModSounds.INTERCEPTOR_SPINUP.get(), SoundSource.PLAYERS, 1.0f, 1.0f
             )
         }
         return true
@@ -166,6 +180,8 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     /** Через SPINUP_TICKS после начала раскрутки: дрон отделяется от пусковой (только сервер) */
     private fun launchDrone(level: Level, player: Player, stack: ItemStack) {
         stopSpinUp(stack)
+        stack.removeTagKey(TAG_SPINDOWN_START)
+        stack.removeTagKey(TAG_SPINDOWN_BUCKET)
         stack.orCreateTag.putBoolean(TAG_LAUNCHED, true)
         stack.orCreateTag.putLong(TAG_LAUNCH_TIME, level.gameTime)
 
@@ -178,6 +194,21 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         drone.xRotO = drone.xRot
         drone.deltaMovement = look.scale(LAUNCH_SPEED)
         level.addFreshEntity(drone)
+        // дрон отделился от пусковой: пуск. Стрелку не шлём: он играет его сам в момент отделения по локальным часам
+        // (InterceptorLaunchPrediction), остальные слышат серверный звук
+        level.playSound(
+            player, player.x, player.y, player.z,
+            ModSounds.INTERCEPTOR_LAUNCH_ENGINE.get(), SoundSource.PLAYERS, 0.8f, 1.0f
+        )
+    }
+
+    /** Раскрутка прервана (убрали пусковую из руки): обрываем звук раскрутки у всех, кто его слышит */
+    private fun stopSpinSound(level: Level, player: Player) {
+        if (level !is ServerLevel) return
+        level.server.playerList.broadcast(
+            null, player.x, player.y, player.z, 64.0, level.dimension(),
+            ClientboundStopSoundPacket(ModSounds.INTERCEPTOR_SPINUP.id, SoundSource.PLAYERS)
+        )
     }
 
     private fun stopSpinUp(stack: ItemStack) {
@@ -236,7 +267,22 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             val shooter = entity as? Player
             if (shooter == null || !selected) {
                 // убрали из руки — раскрутка прерывается, дрон остаётся на пусковой
+                // запоминаем, до каких оборотов дошли: клиент по этому покажет спад винтов (spindown_N)
+                val elapsed = (level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: 0L)).coerceIn(0L, SPINUP_TICKS)
+                stack.orCreateTag.putLong(TAG_SPINDOWN_START, level.gameTime)
+                val bucket = spinDownBucket(elapsed)
+                stack.orCreateTag.putInt(TAG_SPINDOWN_BUCKET, bucket)
                 stopSpinUp(stack)
+                if (shooter != null) {
+                    stopSpinSound(level, shooter)
+                    // спад звука вместе со спадом винтов; стрелку не шлём: у него он играется локально (InterceptorSpinSoundInstance)
+                    if (bucket >= 3) {
+                        level.playSound(
+                            shooter, shooter.x, shooter.y, shooter.z,
+                            ModSounds.INTERCEPTOR_SPINDOWN[bucket - 3].get(), SoundSource.PLAYERS, 1.0f, 1.0f
+                        )
+                    }
+                }
             } else if (level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: 0L) >= SPINUP_TICKS) {
                 launchDrone(level, shooter, stack)
             }
@@ -348,6 +394,31 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
          */
         const val FIRST_PERSON_SCALE = 0.55f
         const val FIRST_PERSON_LEFT_FACTOR = 0.7f
+
+        /** Прерванная раскрутка: когда (игровое время) и до какого оборота дошла (см. [spinDownBucket]) */
+        const val TAG_SPINDOWN_START = "InterceptorSpindownStart"
+        const val TAG_SPINDOWN_BUCKET = "InterceptorSpindownBucket"
+        /** Дольше самой длинной animation.interceptor.spindown_N (2.07 c) спад уже не показываем */
+        const val SPINDOWN_TICKS = 42L
+
+        /**
+         * Номер анимации spindown_N (3..10, шаг 0.2 c раскрутки, 4 тика) по тому, сколько тиков успели раскручивать.
+         * Раньше 10 тиков (0.5 c) винты почти стоят, и спад не нужен: возвращает 0.
+         */
+        fun spinDownBucket(elapsedTicks: Long): Int {
+            val k = Math.round(elapsedTicks / 4.0).toInt().coerceAtMost(10)
+            return if (k < 3) 0 else k
+        }
+
+        /** Имя анимации спада для этой пусковой прямо сейчас или null (только клиент, берёт игровое время клиента) */
+        fun spinDownAnimation(stack: ItemStack): String? {
+            val tag = stack.tag ?: return null
+            val bucket = tag.getInt(TAG_SPINDOWN_BUCKET)
+            if (bucket < 3 || !tag.contains(TAG_SPINDOWN_START)) return null
+            val since = InterceptorHandMotion.clientGameTime() - tag.getLong(TAG_SPINDOWN_START)
+            if (since < 0 || since > SPINDOWN_TICKS) return null
+            return "animation.interceptor.spindown_$bucket"
+        }
 
         fun isSpinningUp(stack: ItemStack) = stack.tag?.getBoolean(TAG_SPINUP) == true
 

@@ -1556,5 +1556,9 @@
   "tooltip.superbwarfare.interceptor.mode.nearest": "Nearest",
   "tooltip.superbwarfare.interceptor.mode.fastest": "Fastest",
   "message.superbwarfare.interceptor.mode_changed": "Target mode: %s",
-  "hud.superbwarfare.interceptor.mode": "TARGET MODE: %s"
+  "hud.superbwarfare.interceptor.mode": "TARGET MODE: %s",
+  "hud.superbwarfare.interceptor.status.spinup": "SPIN-UP: %s s",
+  "hud.superbwarfare.interceptor.status.searching": "SEARCHING",
+  "hud.superbwarfare.interceptor.status.locked": "LOCKED",
+  "hud.superbwarfare.interceptor.status.lost": "NO TARGET"
 }

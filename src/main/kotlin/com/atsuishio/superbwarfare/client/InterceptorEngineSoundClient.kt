@@ -2,6 +2,7 @@ package com.atsuishio.superbwarfare.client
 
 import com.atsuishio.superbwarfare.client.sound.InterceptorEngineSoundInstance
 import com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneEntity
+import com.atsuishio.superbwarfare.tools.localPlayer
 import net.minecraft.client.Minecraft
 
 /**
@@ -19,7 +20,9 @@ object InterceptorEngineSoundClient {
             if (manager.isActive(current)) return
             if (drone.tickCount % 5 != 0) return
         }
-        val instance = InterceptorEngineSoundInstance(drone)
+        // свой только что запущенный дрон: передача тона отсчитывается от локального момента отделения (не зависит от пинга)
+        val own = current == null && drone.tickCount < 20 && drone.ownerEntityId == (localPlayer?.id ?: -2)
+        val instance = InterceptorEngineSoundInstance(drone, if (own) InterceptorLaunchPrediction.takeOver() else 0)
         drone.engineSound = instance
         Minecraft.getInstance().soundManager.play(instance)
     }

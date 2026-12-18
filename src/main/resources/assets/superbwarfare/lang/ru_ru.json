@@ -1508,5 +1508,9 @@
   "tooltip.superbwarfare.interceptor.mode.nearest": "Ближайшая",
   "tooltip.superbwarfare.interceptor.mode.fastest": "Самая быстрая",
   "message.superbwarfare.interceptor.mode_changed": "Режим целей: %s",
-  "hud.superbwarfare.interceptor.mode": "РЕЖИМ ЦЕЛИ: %s"
+  "hud.superbwarfare.interceptor.mode": "РЕЖИМ ЦЕЛИ: %s",
+  "hud.superbwarfare.interceptor.status.spinup": "РАСКРУТКА: %s с",
+  "hud.superbwarfare.interceptor.status.searching": "ПОИСК ЦЕЛИ",
+  "hud.superbwarfare.interceptor.status.locked": "ЗАХВАТ",
+  "hud.superbwarfare.interceptor.status.lost": "ЦЕЛЬ НЕ НАЙДЕНА"
 }

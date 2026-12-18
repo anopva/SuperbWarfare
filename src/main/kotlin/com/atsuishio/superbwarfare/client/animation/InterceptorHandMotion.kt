@@ -2,15 +2,19 @@ package com.atsuishio.superbwarfare.client.animation
 
 import com.atsuishio.superbwarfare.client.input.InterceptorControlsHandler
 import com.atsuishio.superbwarfare.event.ClientEventHandler
+import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.item.misc.InterceptorItem
 import com.atsuishio.superbwarfare.tools.localPlayer
 import com.atsuishio.superbwarfare.tools.mc
+import net.minecraft.client.CameraType
+import net.minecraft.client.resources.sounds.SimpleSoundInstance
 import net.minecraft.util.Mth
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.player.Player
 import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.client.event.RenderHandEvent
 import net.minecraftforge.client.event.ViewportEvent
+import net.minecraftforge.event.TickEvent
 import net.minecraftforge.eventbus.api.EventPriority
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod
@@ -29,18 +33,19 @@ import kotlin.math.sin
 object InterceptorHandMotion {
     private const val WEIGHT = 1.0
 
-    /** Скорость доставания относительно формулы пистолета (1.0 — как у Glock по формуле, меньше — медленнее). */
-    private const val DRAW_SPEED_FACTOR = 0.45
-
-    // Прицеливание как у пистолета (у Glock: gun.setPos(1.23, 1.43, 7) * zoomPos). Единицы — пиксели модели.
-    // Значения подобраны по геометрии и display-трансформу, в игре при необходимости подкрутить:
-    // AIM_X — вправо/влево, AIM_Y — вверх/вниз, AIM_Z — к камере, AIM_DIP — «просадка» в середине движения.
+    // Прицеливание: смещение модели на линию взгляда. У Glock это gun.setPos(1.23, 1.43, 7) * zoomPos
+    // с «просадкой» -0.2 * zoomPosZ по Y и +0.3 * zoomPosZ по Z; у пусковой своя геометрия, поэтому X/Y/Z подобраны
+    // отдельно (единицы — пиксели модели), а кривые (EASE_IN_OUT_QUINT / PARABOLA), AIM_DIP и AIM_DIP_Z — как у пистолета.
+    // AIM_X — вправо/влево, AIM_Y — вверх/вниз, AIM_Z — к камере.
     private const val AIM_X = 2.0
-    private const val AIM_Y = 2.0
+    private const val AIM_Y = 5.2
     private const val AIM_Z = 6.0
     private const val AIM_DIP = 0.2
-    /** Во сколько раз гасятся покачивание и ходьба при полном прицеливании */
-    private const val AIM_SWAY_DAMP = 0.7
+    private const val AIM_DIP_Z = 0.3
+
+    /** Толчок камеры при пуске: градусов вверх в пике и сколько тиков длится (в прицеливании гасится вдвое) */
+    private const val LAUNCH_KICK_DEG = 1.2
+    private const val LAUNCH_KICK_TICKS = 8.0
 
     private var swayTime = 0.0
     private var swayX = 0.0
@@ -71,6 +76,17 @@ object InterceptorHandMotion {
     private var wasHolding = false
     private var lastSlot = -1
 
+    /** Как ClientEventHandler.noSprintTicks: пока > 0, поза спринта не включается (после прицеливания держится ещё несколько тиков) */
+    private var noSprintTicks = 0f
+
+    /** Раз в тик клиента: после прицеливания спринт-поза возвращается не сразу (как у пистолетов) */
+    @SubscribeEvent
+    fun onClientTick(event: TickEvent.ClientTickEvent) {
+        if (event.phase != TickEvent.Phase.END) return
+        if (InterceptorControlsHandler.isAiming) noSprintTicks = 3f
+        if (noSprintTicks > 0) noSprintTicks--
+    }
+
     /** Игровое время клиента (для анимации выстрела в InterceptorItem) */
     @JvmStatic
     fun clientGameTime(): Long = mc.level?.gameTime ?: 0L
@@ -88,9 +104,30 @@ object InterceptorHandMotion {
         if (!wasHolding || slot != lastSlot) {
             wasHolding = true
             lastSlot = slot
+            // как ClientEventHandler.resetGunStatus при взятии оружия: доставание с нуля, без прицеливания, спринт-поза 10 тиков не включается
             drawTime = 1.0
+            noSprintTicks = 10f
+            InterceptorControlsHandler.resetAim()
+            // шорох и щелчок при доставании (как у пистолетов); играем локально, без пакета и без задержки на пинг
+            mc.soundManager.play(SimpleSoundInstance.forUI(ModSounds.INTERCEPTOR_DRAW.get(), 1.0f, 0.9f))
         }
         tick(player)
+        launchKick(event, player)
+    }
+
+    /**
+     * Отдача пуска на камеру: короткий рывок взгляда вверх (нарастает за ~1 тик, спадает за ~7 тиков). Только отрисовка,
+     * прицел и сам угол игрока не меняются. Только первое лицо. Отсчёт от TAG_LAUNCH_TIME, который пишет сервер при отделении дрона.
+     */
+    private fun launchKick(event: ViewportEvent.ComputeCameraAngles, player: Player) {
+        if (mc.options.cameraType != CameraType.FIRST_PERSON) return
+        val stack = player.mainHandItem
+        if (!InterceptorItem.isLaunched(stack)) return
+        val start = stack.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: return
+        val since = (clientGameTime() - start) + event.partialTick
+        if (since < 0.0 || since > LAUNCH_KICK_TICKS) return
+        val k = if (since < 1.0) since else (1.0 - (since - 1.0) / (LAUNCH_KICK_TICKS - 1.0)).let { it * it }
+        event.pitch = (event.pitch - LAUNCH_KICK_DEG * k * (1.0 - 0.5 * InterceptorControlsHandler.aimProgress)).toFloat()
     }
 
     /** Как у пистолетов: пока идёт доставание, ванильную руку не рисуем */
@@ -118,29 +155,34 @@ object InterceptorHandMotion {
     private fun tick(player: Player) {
         val delta = mc.deltaFrameTime
 
-        // draw
+        // draw: ровно ClientEventHandler.handleWeaponDraw (speed = 20 / (вес + 5), нижний порог шага 0.0008 не зависит от delta)
         val drawSpeed = 20 / (WEIGHT + 5)
-        drawTime = (drawTime - (0.2 * drawSpeed * DRAW_SPEED_FACTOR * delta * drawTime).coerceAtLeast(0.0008 * delta * DRAW_SPEED_FACTOR)).coerceAtLeast(0.0)
+        drawTime = (drawTime - (0.2 * drawSpeed * delta * drawTime).coerceAtLeast(0.0008)).coerceAtLeast(0.0)
+
+        // zoomTime пистолетов: линейный 0..1 (см. InterceptorControlsHandler)
+        val zt = InterceptorControlsHandler.aimProgress
+        // как handleWeaponZoom: у прицеленного оружия спринт-поза гаснет ещё на несколько тиков
+        if (AnimationCurves.EASE_IN_OUT_QUINT.apply(zt) > 0.8) noSprintTicks = 5f
 
         // sway
         swayTime += 0.05 * 2 * delta.coerceAtMost(0.8f)
-        swayX = -0.008 * sin(swayTime)
-        swayY = 0.125 * sin(swayTime - 1.585) - 3 * moveRotZ
+        swayX = -0.008 * sin(swayTime) * (1 - 0.95 * zt)
+        swayY = 0.125 * sin(swayTime - 1.585) * (1 - 0.95 * zt) - 3 * moveRotZ
 
         // move
         val times = 3.7f * delta.coerceAtMost(0.8f)
         val moveSpeed = player.deltaMovement.horizontalDistance()
         val animSpeed = if (player.onGround()) (if (player.isSprinting) 1.8 else 2.0) else 0.005
         val w = WEIGHT.coerceIn(1.0, 50.0)
-        val sprintAnim = player.isSprinting && drawTime < 0.01
+        val sprintAnim = player.isSprinting && drawTime < 0.01 && noSprintTicks == 0f
 
         moveRotZ = if (!player.isSprinting && mc.options.keyUp.isDown) {
-            ease(0.2 * times, moveRotZ, 0.14)
+            ease(0.2 * times, moveRotZ, 0.14) * (1 - zt)
         } else {
-            ease(0.2 * times, moveRotZ, 0.0)
+            ease(0.2 * times, moveRotZ, 0.0) * (1 - zt)
         }
 
-        if (sprintAnim) {
+        if (sprintAnim && zt < 0.5) {
             sprintBasicRotX = ease(0.3f * times / (w + 4), sprintBasicRotX, 1.0).coerceIn(0.0, 1.0)
             sprintBasicRotY = ease(0.18f * times / (w + 4), sprintBasicRotY, 1.0).coerceIn(0.0, 1.0)
             sprintBasicRotZ = ease(0.3f * times / (w + 4), sprintBasicRotZ, 1.0).coerceIn(0.0, 1.0)
@@ -178,8 +220,8 @@ object InterceptorHandMotion {
             sprintFadeTime = ease(0.1 * times, sprintFadeTime, 0.0)
         }
 
-        movePosX = 0.2 * sin(1 * PI * moveTime) * moveFadeTime
-        movePosY = -0.135 * sin(2 * PI * (moveTime - 0.25)) * moveFadeTime
+        movePosX = 0.2 * sin(1 * PI * moveTime) * (1 - 0.4 * zt) * moveFadeTime
+        movePosY = -0.135 * sin(2 * PI * (moveTime - 0.25)) * (1 - 0.4 * zt) * moveFadeTime
 
         val left = mc.options.keyLeft.isDown
         val right = mc.options.keyRight.isDown
@@ -187,10 +229,10 @@ object InterceptorHandMotion {
         if (left) pos = -0.04
         if (right) pos = 0.04
         if (left && right) pos = 0.0
-        movePosHorizon = ease(0.1 * times, movePosHorizon, pos)
+        movePosHorizon = ease(0.1 * times, movePosHorizon, pos * (1 - 1 * zt))
 
         val velocity = player.deltaMovement.y + 0.078
-        velocityY = ease(0.23 * times, velocityY, velocity).coerceIn(-0.8, 0.8)
+        velocityY = (ease(0.23 * times, velocityY, velocity) * (1 - 0.5 * zt)).coerceIn(-0.8, 0.8)
     }
 
     /** Применить к кости root (аналог ClientEventHandler.gunRootMove с параметрами Glock 17: 4, 2, 3) */
@@ -210,25 +252,25 @@ object InterceptorHandMotion {
         val walkRotY = (0.2f * movePosX).toFloat()
         val walkRotZ = (0.2f * movePosX).toFloat()
 
-        root.posX = (movePosX + basicSprintPosX + sprintPosX + 20 * drawTime + 9.3f * movePosHorizon).toFloat()
-        root.posY = (walkPosY + basicSprintPosY + sprintPosY - 40 * drawTime - 2f * velocityY).toFloat()
-        root.posZ = basicSprintPosZ
-        root.rotX = (swayX + basicSprintRotX - Mth.DEG_TO_RAD * 60 * drawTime - 0.15f * velocityY + Mth.DEG_TO_RAD * turn[0]).toFloat()
-        root.rotY = (walkRotY + basicSprintRotY + (0.2f * sprintBasicPosX) + Mth.DEG_TO_RAD * 300 * drawTime + Mth.DEG_TO_RAD * turn[1]).toFloat()
-        root.rotZ = (walkRotZ + basicSprintRotZ + moveRotZ + Mth.DEG_TO_RAD * 90 * drawTime + 2.7f * movePosHorizon + Mth.DEG_TO_RAD * turn[2]).toFloat()
+        // Всё как в ClientEventHandler.gunRootMove (i = 1): при прицеливании движение гасится по zoomTime
+        val zt = InterceptorControlsHandler.aimProgress
+        root.posX = ((movePosX + basicSprintPosX + sprintPosX + 20 * drawTime + 9.3f * movePosHorizon) * (1 - 0.5 * zt)).toFloat()
+        root.posY = ((walkPosY + basicSprintPosY + sprintPosY - 40 * drawTime - 2f * velocityY) * (1 - 0.5 * zt)).toFloat()
+        root.posZ = (basicSprintPosZ * (1 - 1 * zt)).toFloat()
+        root.rotX = ((swayX + basicSprintRotX - Mth.DEG_TO_RAD * 60 * drawTime - 0.15f * velocityY) * (1 - 0.5 * zt) +
+                Mth.DEG_TO_RAD * turn[0] * (1 - 0.75 * zt)).toFloat()
+        root.rotY = ((walkRotY + basicSprintRotY + (0.2f * sprintBasicPosX) + Mth.DEG_TO_RAD * 300 * drawTime) * (1 - 0.75 * zt) +
+                Mth.DEG_TO_RAD * turn[1] * (1 - 0.75 * zt)).toFloat()
+        root.rotZ = ((walkRotZ + basicSprintRotZ + moveRotZ + Mth.DEG_TO_RAD * 90 * drawTime + 2.7f * movePosHorizon) * (1 - 0.5 * zt) +
+                Mth.DEG_TO_RAD * turn[2] * (1 - 1 * zt)).toFloat()
 
-        // прицеливание (ПКМ): модель уезжает на линию взгляда, качание затухает
-        val aim = InterceptorControlsHandler.aimProgress
-        if (aim > 0.0) {
-            val p = AnimationCurves.EASE_IN_OUT_QUINT.apply(aim)
-            val pz = AnimationCurves.PARABOLA.apply(aim)
-            val calm = (1.0 - AIM_SWAY_DAMP * p).toFloat()
-            root.posX = root.posX * calm + (AIM_X * p).toFloat()
-            root.posY = root.posY * calm + (AIM_Y * p - AIM_DIP * pz).toFloat()
-            root.posZ = root.posZ * calm + (AIM_Z * p + 0.3 * pz).toFloat()
-            root.rotX = root.rotX * calm
-            root.rotY = root.rotY * calm
-            root.rotZ = root.rotZ * calm
+        // прицеливание: модель уезжает на линию взгляда (zoomPos / zoomPosZ как у пистолетов)
+        if (zt > 0.0) {
+            val zp = AnimationCurves.EASE_IN_OUT_QUINT.apply(zt)
+            val zpz = AnimationCurves.PARABOLA.apply(zt)
+            root.posX += (AIM_X * zp).toFloat()
+            root.posY += (AIM_Y * zp - AIM_DIP * zpz).toFloat()
+            root.posZ += (AIM_Z * zp + AIM_DIP_Z * zpz).toFloat()
         }
     }
 

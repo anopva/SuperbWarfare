@@ -145,9 +145,9 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         /** Масштаб дрона в начале проявления (растёт до 1.0) */
         const val GUI_DRONE_START_SCALE = 0.75f
         /** Третье лицо: дрон проявляется, когда рука заносит его над пусковой (ключ 1.9 с в InterceptorReloadPose), к 2.2 с он на месте */
-        const val HAND_DRONE_APPEAR_TICK = 34.0f
-        /** Третье лицо: длительность проявления, тики (10 тиков = 0.5 с, до 44 тика = 2.2 с) */
-        const val HAND_DRONE_APPEAR_TICKS = 10.0f
+        const val HAND_DRONE_APPEAR_TICK = 30.0f
+        /** Третье лицо: длительность проявления, тики (14 тиков = 0.7 с, до 44 тика = 2.2 с; дольше = мягче) */
+        const val HAND_DRONE_APPEAR_TICKS = 14.0f
         /** Третье лицо: на сколько пикселей модели дрон опускается на пусковую во время проявления */
         const val HAND_DRONE_DROP = 5.0f
     }

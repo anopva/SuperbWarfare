@@ -1,0 +1,16 @@
+Чувствительность мыши при прицеливании пусковой (как у пистолетов).
+ClientMouseHandler.kt не входит в архив, поэтому правка ручная. В том же методе, где стоит
+`if (stack.item is GunItem) { ... }` (около строки 300), ПЕРЕД этим блоком добавить:
+
+        if (stack.item is InterceptorItem && mc.options.cameraType == CameraType.FIRST_PERSON) {
+            // как у Glock 17: DEFAULT_ZOOM = 1.25, Sensitivity = 0 -> 1 + 0.2 * 1.25 * zoomTime
+            return original / (1 + 0.2 * 1.25 * InterceptorControlsHandler.aimProgress).coerceAtLeast(0.1) *
+                    (ControlConfig.MOUSE_SENSITIVITY.get() / 100f)
+        }
+
+Импорты: com.atsuishio.superbwarfare.item.misc.InterceptorItem,
+         com.atsuishio.superbwarfare.client.input.InterceptorControlsHandler
+Без этой правки всё остальное прицеливание работает, но мышь при зуме 1.25x не замедляется.
+
+
+[ПРИМЕНЕНО] Патч уже вставлен: src/main/kotlin/.../event/ClientMouseHandler.kt (полная версия файла с правкой). Заменить оригинал этим файлом.

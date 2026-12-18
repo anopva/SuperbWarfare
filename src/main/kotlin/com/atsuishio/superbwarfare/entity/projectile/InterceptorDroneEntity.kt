@@ -97,6 +97,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     /** Линия визирования (единичный вектор дрон → цель) в прошлом тике; по её повороту работает пропорциональная навигация */
     private var prevLos: Vec3? = null
 
+    /** Центр круга облёта и его высота (null — облёт ещё не начат или цель только что потеряна) */
+    private var loiterCenter: Vec3? = null
+    private var loiterY: Double = 0.0
+
     /** Дистанция до цели в прошлом тике (для подрыва в точке наибольшего сближения); MAX_VALUE — ещё не измерялась */
     private var prevDist: Double = Double.MAX_VALUE
 
@@ -199,6 +203,32 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         this.boundingBox = AABB(x - hx, cy - hy, z - hz, x + hx, cy + hy, z + hz)
     }
 
+    // ---------------------------------------------------------------- аварийное удаление зависшего дрона
+
+    /** Игровое время добавления в мир (только сервер) */
+    @JvmField
+    var spawnGameTime: Long = -1L
+
+    /**
+     * Максимальный возраст дрона в тиках по игровому времени: поиск + падение с запасом.
+     * Если дрон улетел в чанк, который сервер не тикает, его собственный таймер замирает, а клиент
+     * считает дрон живым (HUD вечно «ПОИСК ЦЕЛИ»). Watchdog удаляет такой дрон по игровому времени.
+     */
+    val maxLifeTicks: Long get() = SEARCH_TIMEOUT.toLong() + 200L
+
+    override fun onAddedToWorld() {
+        super.onAddedToWorld()
+        if (!level().isClientSide) {
+            spawnGameTime = level().gameTime
+            InterceptorDroneWatchdog.register(this)
+        }
+    }
+
+    override fun onRemovedFromWorld() {
+        super.onRemovedFromWorld()
+        if (!level().isClientSide) InterceptorDroneWatchdog.unregister(this)
+    }
+
     override fun getDefaultItem(): Item = ModItems.INTERCEPTOR_DRONE.get()
 
     override fun getNoHitTicks(): Int = 5
@@ -272,6 +302,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         }
 
         setLockTargetId(target.id)
+        loiterCenter = null // следующий облёт (если цель потеряется) начнётся заново от текущего курса
 
         val pos = position()
         val dist = target.boundingBox.center.distanceTo(pos)
@@ -359,17 +390,22 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         val current = this.deltaMovement
         var dir = if (current.lengthSqr() < 1.0E-6) this.lookAngle.normalize() else current.normalize()
 
-        // боковая ось (перпендикулярна курсу и вертикали; у вертикального курса берём X)
-        var left = Vec3(0.0, 1.0, 0.0).cross(dir)
-        left = if (left.lengthSqr() < 1.0E-6) Vec3(1.0, 0.0, 0.0) else left.normalize()
+        if (tickCount < LOITER_START_TICK) {
+            // боковая ось (перпендикулярна курсу и вертикали; у вертикального курса берём X)
+            var left = Vec3(0.0, 1.0, 0.0).cross(dir)
+            left = if (left.lengthSqr() < 1.0E-6) Vec3(1.0, 0.0, 0.0) else left.normalize()
 
-        // покачивание: поворот в такт синусоиде, за период в сумме даёт ноль — курс не уплывает
-        val wobble = Math.toRadians(WEAVE_RATE_DEG) * cos(tickCount * WEAVE_OMEGA)
-        dir = dir.scale(cos(wobble)).add(left.scale(sin(wobble))).normalize()
+            // покачивание: поворот в такт синусоиде, за период в сумме даёт ноль — курс не уплывает
+            val wobble = Math.toRadians(WEAVE_RATE_DEG) * cos(tickCount * WEAVE_OMEGA)
+            dir = dir.scale(cos(wobble)).add(left.scale(sin(wobble))).normalize()
 
-        // плавный набор высоты, пока наклон вверх меньше предела
-        if (dir.y < sin(Math.toRadians(MAX_CLIMB_PITCH_DEG))) {
-            dir = rotateToward(dir, Vec3(0.0, 1.0, 0.0), Math.toRadians(CLIMB_DEG))
+            // плавный набор высоты, пока наклон вверх меньше предела
+            if (dir.y < sin(Math.toRadians(MAX_CLIMB_PITCH_DEG))) {
+                dir = rotateToward(dir, Vec3(0.0, 1.0, 0.0), Math.toRadians(CLIMB_DEG))
+            }
+        } else {
+            // цели нет: кружим над местом пуска по кругу, чтобы сканировать зону поиска, а не улетать по прямой
+            dir = loiterDirection(dir)
         }
 
         var speed = (current.length() + ACCELERATION).coerceAtMost(CRUISE_SPEED)
@@ -385,6 +421,54 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         }
 
         this.deltaMovement = dir.scale(speed)
+    }
+
+    /**
+     * Облёт по кругу в поиске цели. Радиус круга — [loiterRadius]: половина горизонтального радиуса поиска, поэтому любая
+     * точка внутри круга всегда лежит в зоне поиска дрона (расстояние до неё не больше 2R = радиус поиска).
+     * Центр круга ставится сбоку от курса в момент начала облёта (дрон входит в круг по касательной), высота — чуть выше
+     * точки начала (сверху обзор лучше). Наведение: целимся в точку круга чуть впереди по ходу, поворот ограничен [MAX_TURN_DEG].
+     */
+    private fun loiterDirection(heading: Vec3): Vec3 {
+        val radius = loiterRadius()
+        var center = loiterCenter
+        if (center == null) {
+            var h = Vec3(heading.x, 0.0, heading.z)
+            if (h.lengthSqr() < 1.0E-6) h = Vec3(lookAngle.x, 0.0, lookAngle.z)
+            h = if (h.lengthSqr() < 1.0E-6) Vec3(0.0, 0.0, 1.0) else h.normalize()
+            // центр сбоку: поворот курса на +90° в плоскости XZ ((x, z) -> (-z, x))
+            center = Vec3(x - h.z * radius, y, z + h.x * radius)
+            loiterCenter = center
+            loiterY = y + LOITER_CLIMB
+        }
+        // радиус-вектор от центра до дрона (горизонтально)
+        var rx = x - center.x
+        var rz = z - center.z
+        val len = Math.sqrt(rx * rx + rz * rz)
+        if (len < 1.0E-6) {
+            rx = radius; rz = 0.0
+        } else {
+            rx /= len; rz /= len
+        }
+        // точка на круге чуть впереди по ходу (поворот на +LOITER_LEAD рад, это то же направление, что и при входе)
+        val c = cos(LOITER_LEAD)
+        val sn = sin(LOITER_LEAD)
+        val tx = center.x + (rx * c - rz * sn) * radius
+        val tz = center.z + (rx * sn + rz * c) * radius
+        var hx = tx - x
+        var hz = tz - z
+        val hl = Math.sqrt(hx * hx + hz * hz)
+        if (hl < 1.0E-6) return heading
+        hx /= hl; hz /= hl
+        val vy = ((loiterY - y) * LOITER_CLIMB_GAIN).coerceIn(-LOITER_MAX_VERTICAL, LOITER_MAX_VERTICAL)
+        val wanted = Vec3(hx, vy, hz).normalize()
+        return rotateToward(heading, wanted, Math.toRadians(MAX_TURN_DEG))
+    }
+
+    /** Радиус облёта: половина радиуса поиска, но не меньше минимального радиуса разворота на крейсерской скорости (с запасом) */
+    private fun loiterRadius(): Double {
+        val minTurnRadius = CRUISE_SPEED / Math.toRadians(MAX_TURN_DEG)
+        return (SEARCH_RADIUS_H * LOITER_RADIUS_FACTOR).coerceAtLeast(minTurnRadius * 1.5).coerceAtLeast(LOITER_MIN_RADIUS)
     }
 
     /** Поворачивает единичный вектор [from] к [to] не более чем на [maxAngle] радиан (по дуге большого круга) */
@@ -636,6 +720,23 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         /** Набор высоты при поиске: градусов подъёма курса за тик и предельный наклон вверх (градусы) */
         const val CLIMB_DEG = 0.8
         const val MAX_CLIMB_PITCH_DEG = 30.0
+
+        /** С какого тика после пуска дрон без цели кружит (до этого — короткий подъём по курсу пуска) */
+        const val LOITER_START_TICK = 10
+
+        /** Радиус облёта = доля горизонтального радиуса поиска (0.5: вся площадь круга всегда в зоне поиска) */
+        const val LOITER_RADIUS_FACTOR = 0.5
+
+        /** Радиус облёта не меньше этого (блоки) */
+        const val LOITER_MIN_RADIUS = 12.0
+
+        /** На сколько блоков выше точки начала облёта держится круг, усиление подъёма и предел вертикальной составляющей курса */
+        const val LOITER_CLIMB = 10.0
+        const val LOITER_CLIMB_GAIN = 0.05
+        const val LOITER_MAX_VERTICAL = 0.25
+
+        /** Насколько вперёд по кругу (радианы) целится дрон при облёте */
+        const val LOITER_LEAD = 0.3
 
         /** Сколько тиков до отказа мотора «чихает» и насколько (доля) падает скорость в самом конце */
         const val SPUTTER_TICKS = 12
