@@ -79,8 +79,8 @@ object InterceptorControlsHandler {
             InterceptorItem.isLaunched(player.mainHandItem)) return
         InterceptorLaunchPrediction.cancel()
         if (player == null) return
-        if (player.inventory.selected == heldSlot) {
-            val stack = player.mainHandItem
+        if (heldSlot in 0..8) {
+            val stack = player.inventory.getItem(heldSlot)
             (stack.item as? InterceptorItem)?.finishHold(player, stack, false, press)
         }
         InterceptorSpinSoundClient.release(player)
@@ -91,6 +91,15 @@ object InterceptorControlsHandler {
 
     private fun matches(key: InputConstants.Key, button: Int) =
         key.type == InputConstants.Type.MOUSE && key.value == button
+
+    // The base mod handles R at NORMAL priority. Leave reload dispatch to it.
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    fun beforeReload(event: InputEvent.Key) {
+        if (event.action == GLFW.GLFW_PRESS && event.key >= 0 &&
+            event.key == ModKeyMappings.RELOAD.key.value && !notInGame && heldInterceptor() != null) {
+            syncInterceptorSlot()
+        }
+    }
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     fun onMouseButton(event: InputEvent.MouseButton.Pre) {
@@ -121,6 +130,7 @@ object InterceptorControlsHandler {
             event.isCanceled = true
             // заряжена -> выстрел; пустая -> сервер сам начнёт перезарядку (как по R)
             if (heldButton >= 0) return
+            syncInterceptorSlot()
             val nextPress = if (press == Int.MAX_VALUE) 1 else press + 1
             val fired = item.tryFire(player.level(), player, stack, nextPress)
             // звук раскрутки играем сразу на клиенте (без задержки на пинг); сервер этому игроку его не шлёт
@@ -168,7 +178,12 @@ object InterceptorControlsHandler {
                 }
             }
         }
-        if (aiming && (heldInterceptor() == null || mc.screen != null)) aiming = false
+        if (aiming) {
+            val zoom = ModKeyMappings.HOLD_ZOOM.key
+            if (notInGame || heldInterceptor() == null || localPlayer?.isAlive != true ||
+                zoom.type != InputConstants.Type.MOUSE || zoom.value !in 0..GLFW.GLFW_MOUSE_BUTTON_LAST ||
+                GLFW.glfwGetMouseButton(mc.window.window, zoom.value) != GLFW.GLFW_PRESS) aiming = false
+        }
         // как у пистолетов (ClientEventHandler.handlePlayerSprint): при прицеливании спринт выключается
         if (aiming) localPlayer?.isSprinting = false
     }
@@ -222,4 +237,13 @@ object InterceptorControlsHandler {
             event.fov = event.fov / (1.0 + zoomPos * 0.01)
         }
     }
+}
+
+// Keep the vanilla selected-slot cache and packet order in sync for raw mouse input.
+interface InterceptorSlotSync {
+    fun sbwSyncInterceptorSlot()
+}
+
+internal fun syncInterceptorSlot() {
+    (mc.gameMode as? InterceptorSlotSync)?.sbwSyncInterceptorSlot()
 }

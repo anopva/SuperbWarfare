@@ -1557,6 +1557,8 @@
   "tooltip.superbwarfare.interceptor.mode.all": "All suitable",
   "tooltip.superbwarfare.interceptor.mode.nearest": "Nearest",
   "tooltip.superbwarfare.interceptor.mode.fastest": "Fastest",
+  "tooltip.superbwarfare.interceptor.mode.fpv_only": "FPV only",
+  "tooltip.superbwarfare.interceptor.mode.wing_only": "Wing drones only",
   "hud.superbwarfare.interceptor.mode": "TARGET MODE: %s",
   "hud.superbwarfare.interceptor.status.spinup": "SPIN-UP: %s s",
   "hud.superbwarfare.interceptor.status.searching": "SEARCHING",

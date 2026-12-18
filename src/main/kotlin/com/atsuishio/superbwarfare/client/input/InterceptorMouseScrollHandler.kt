@@ -7,60 +7,44 @@ import com.atsuishio.superbwarfare.tools.sendPacketToServer
 import net.minecraft.client.gui.screens.Screen
 import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.client.event.InputEvent
-import net.minecraftforge.event.TickEvent
+import com.atsuishio.superbwarfare.tools.notInGame
+import com.atsuishio.superbwarfare.init.ModMobEffects
 import net.minecraftforge.eventbus.api.EventPriority
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod.EventBusSubscriber
 
-/**
- * Shift + колёсико: смена режима выбора цели. Работает только пока дрон лежит на пусковой (не выпущен и нет перезарядки);
- * на пустой пусковой Shift + колёсико ничего не меняет, но и хотбар не листает.
- *
- * Защита от листания двойная: 1) событие колёсика отменяется на самом раннем приоритете; 2) если слот всё равно успел
- * сдвинуться (другой мод, нестандартный ввод, смещение прокрутки по оси X при зажатом Shift), в начале следующего тика
- * клиента он возвращается на прежний — до того, как ваниль отправит смену слота на сервер.
- */
 @EventBusSubscriber(modid = com.atsuishio.superbwarfare.Mod.MODID, value = [Dist.CLIENT], bus = EventBusSubscriber.Bus.FORGE)
 object InterceptorMouseScrollHandler {
-    /** Слот, который нельзя менять колёсиком, пока идёт Shift + колёсико с пусковой в руке */
-    private var guardSlot = -1
+    private var lastStep = 0L
+    private var lastSlot = -1
+    private var lastDirection = 0
 
-    /** Сколько ближайших тиков клиента слот сторожится после последней прокрутки */
-    private var guardTicks = 0
-
-    private const val GUARD_TICKS = 2
-
-    @SubscribeEvent(priority = EventPriority.HIGHEST)
-    fun onMouseScroll(event: InputEvent.MouseScrollingEvent) {
-        val player = localPlayer ?: return
+    @JvmStatic
+    fun consumeWheel(horizontal: Double, vertical: Double): Boolean {
+        if (notInGame) return false
+        val player = localPlayer ?: return false
         val stack = player.mainHandItem
-        val item = stack.item as? InterceptorItem ?: return
-        // Shift проверяем по физической клавише (как в остальных обработчиках мода), а не по состоянию приседания
-        if (!Screen.hasShiftDown() && !player.isShiftKeyDown) return
-        // Shift + колёсико с пусковой в руке никогда не листает хотбар, даже если режим менять нельзя
-        event.isCanceled = true
-        guardSlot = player.inventory.selected
-        guardTicks = GUARD_TICKS
-        // дрон уже выпущен или идёт перезарядка — режим менять нечем
-        if (!item.canChangeTargetMode(stack)) return
-
-        val delta = event.scrollDelta
-        if (delta == 0.0) return
-        sendPacketToServer(InterceptorTargetModeMessage(if (delta > 0.0) 1 else -1))
+        val item = stack.item as? InterceptorItem ?: return false
+        if (player.isSpectator || (!Screen.hasShiftDown() && !player.isShiftKeyDown)) return false
+        val delta = if (vertical != 0.0) vertical else -horizontal
+        if (delta == 0.0 || !delta.isFinite()) return false
+        if (!item.canChangeTargetMode(stack) || player.hasEffect(ModMobEffects.SHOCK.get())) return true
+        val direction = if (delta > 0.0) 1 else -1
+        val slot = player.inventory.selected
+        val now = System.nanoTime()
+        // Collapse small high-resolution wheel bursts, not deliberate reversals.
+        if (slot == lastSlot && direction == lastDirection && now - lastStep in 0L until 65_000_000L) return true
+        lastStep = now
+        lastSlot = slot
+        lastDirection = direction
+        syncInterceptorSlot()
+        sendPacketToServer(InterceptorTargetModeMessage(direction, slot))
+        return true
     }
 
-    /** Страховка: до ванильной отправки смены слота возвращаем выбранный слот, если прокрутка всё же успела его сдвинуть */
+    // The raw hook cancels before Forge dispatches, so the two paths cannot double-step.
     @SubscribeEvent(priority = EventPriority.HIGHEST)
-    fun onClientTick(event: TickEvent.ClientTickEvent) {
-        if (event.phase != TickEvent.Phase.START || guardTicks <= 0) return
-        guardTicks--
-        val player = localPlayer
-        if (player == null) {
-            guardTicks = 0
-            return
-        }
-        if (guardSlot in 0..8 && player.inventory.selected != guardSlot) {
-            player.inventory.selected = guardSlot
-        }
+    fun onMouseScroll(event: InputEvent.MouseScrollingEvent) {
+        if (consumeWheel(0.0, event.scrollDelta)) event.isCanceled = true
     }
 }

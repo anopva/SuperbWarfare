@@ -34,8 +34,8 @@ object InterceptorConfig {
 
     @JvmField
     val SEARCH_TIMEOUT = buildServerConfig {
-        comment("Search ticks without a target after climbing before self-destruction (20 ticks = 1 s)")
-        comment("Тиков поиска без цели после набора высоты, до самоподрыва (минимум 160 тиков, 8 с)")
+        comment("Search ticks after climb or each lost lock before self-destruction (20 ticks = 1 s)")
+        comment("Тиков поиска после подъёма или каждой потери цели до самоподрыва (минимум 160 тиков, 8 с)")
         defineInRange("search_timeout_ticks", 160, 160, 1200)
     }
 

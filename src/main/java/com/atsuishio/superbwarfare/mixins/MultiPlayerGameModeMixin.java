@@ -11,7 +11,17 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MultiPlayerGameMode.class)
-public class MultiPlayerGameModeMixin {
+public class MultiPlayerGameModeMixin implements com.atsuishio.superbwarfare.client.input.InterceptorSlotSync {
+
+    @Shadow
+    private void ensureHasSentCarriedItem() {
+        throw new AssertionError();
+    }
+
+    @Override
+    public void sbwSyncInterceptorSlot() {
+        ensureHasSentCarriedItem();
+    }
 
     @Shadow
     @Final

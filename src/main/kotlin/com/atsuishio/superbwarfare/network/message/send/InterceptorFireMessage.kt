@@ -14,13 +14,13 @@ data class InterceptorFireMessage(val slot: Int, val press: Int) : ServerPacketP
         val stack = player.mainHandItem
         val item = stack.item as? InterceptorItem
         if (slot != player.inventory.selected || item == null) {
-            if (press > 0) player.containerMenu.sendAllDataToRemote()
+            if (press > 0) InterceptorItem.syncHotbarSlot(player, slot)
             return
         }
         if (press == 0) {
             item.tryReload(player, stack)
         } else if (!item.tryFire(player.level(), player, stack, press)) {
-            player.containerMenu.sendAllDataToRemote()
+            InterceptorItem.syncHotbarSlot(player, slot)
         }
     }
 }

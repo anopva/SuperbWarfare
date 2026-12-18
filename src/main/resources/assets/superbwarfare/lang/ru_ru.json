@@ -1509,6 +1509,8 @@
   "tooltip.superbwarfare.interceptor.mode.all": "Все подходящие",
   "tooltip.superbwarfare.interceptor.mode.nearest": "Ближайшая",
   "tooltip.superbwarfare.interceptor.mode.fastest": "Самая быстрая",
+  "tooltip.superbwarfare.interceptor.mode.fpv_only": "Только FPV",
+  "tooltip.superbwarfare.interceptor.mode.wing_only": "Только крылатые",
   "hud.superbwarfare.interceptor.mode": "РЕЖИМ ЦЕЛИ: %s",
   "hud.superbwarfare.interceptor.status.spinup": "РАСКРУТКА: %s с",
   "hud.superbwarfare.interceptor.status.searching": "ПОИСК ЦЕЛИ",

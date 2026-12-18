@@ -99,10 +99,17 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         packedLight: Int,
         packedOverlay: Int
     ) {
+        val previousType = this.transformType
+        val previousStack = this.currentStack
         this.transformType = transformType
         this.currentStack = stack
-        if (transformType.firstPerson()) updateRotors(stack)
-        super.renderByItem(stack, transformType, poseStack, bufferIn, packedLight, packedOverlay)
+        try {
+            if (transformType.firstPerson()) updateRotors(stack)
+            super.renderByItem(stack, transformType, poseStack, bufferIn, packedLight, packedOverlay)
+        } finally {
+            this.transformType = previousType
+            this.currentStack = previousStack
+        }
     }
 
     override fun renderRecursively(
@@ -224,6 +231,20 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         // Each subtree has its own unmodified 64x64 UV layout. Restore the
         // launcher buffer before GeckoLib continues with the arm siblings.
         if (name == "drone") {
+            // The drone is rigidly attached until the server confirms the launch.
+            // Keep the child propeller animation, but discard any stale reload/fire offset.
+            if (!InterceptorItem.isLaunched(currentStack) && !InterceptorItem.isReloading(currentStack)) {
+                withInterceptorIconPose(bone) {
+                    try {
+                        super.renderRecursively(stack, animatable, bone, droneLayer, buffer,
+                            buffer.getBuffer(droneLayer), isReRender, partialTick, packedLightIn,
+                            packedOverlayIn, red, green, blue, boneAlpha)
+                    } finally {
+                        buffer.getBuffer(type)
+                    }
+                }
+                return
+            }
             if (boneAlpha <= 0f) return
             if (ctx?.firstPerson() == true && InterceptorItem.isLaunched(currentStack) &&
                 !InterceptorItem.isReloading(currentStack)) {
@@ -276,10 +297,11 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
         val sinceLaunch = InterceptorHandMotion.clientGameTime() - (stack.tag?.getLong(InterceptorItem.TAG_LAUNCH_TIME) ?: 0L)
         val tag = stack.tag ?: return true
         if (sinceLaunch !in -4L..12L) return true
+        if (!tag.contains(InterceptorItem.TAG_FLIGHT_ID)) return true
         val drone = localPlayer?.level()?.getEntity(tag.getInt(InterceptorItem.TAG_FLIGHT_ID))
             as? com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneEntity
-        if (drone != null) return drone.syncedTick > drone.getHiddenTicks()
-        return sinceLaunch >= InterceptorItem.DRONE_GONE_TICKS
+        if (drone == null) return sinceLaunch >= InterceptorItem.DRONE_GONE_TICKS
+        return drone.isRemoved || drone.syncedTick > drone.getHiddenTicks()
     }
 
     private companion object {

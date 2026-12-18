@@ -150,7 +150,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         if (isEmpty(stack) || isReloading(stack) || isSpinningUp(stack)) return false
 
         // Лимит одновременно летящих дронов проверяет только сервер. Клиент уже мог начать раскрутку
-        // локально, поэтому при отказе сервер заново отправляет клиенту содержимое инвентаря.
+        // локально, поэтому при отказе сервер заново синхронизирует с клиентом только ячейку пусковой.
         if (!level.isClientSide && player is ServerPlayer) {
             val limit = InterceptorConfig.MAX_ACTIVE_PER_PLAYER.get()
             if (limit > 0 && InterceptorDroneWatchdog.atLimit(player, limit)) {
@@ -166,7 +166,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         stack.orCreateTag.putLong(TAG_SPINUP_START, level.gameTime)
 
         if (!level.isClientSide) {
-            actions[stack] = Action(player.uuid, level.gameTime, press)
+            actions[stack] = Action(player.uuid, player.inventory.selected, level.gameTime, press)
             player.sendPacketToTrackingThis(InterceptorSpinMessage(player.id))
         }
         return true
@@ -219,7 +219,8 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     // A saved or copied stack must never resume an old launch or spend ammo.
     private fun continuing(player: Player, stack: ItemStack, now: Long): Boolean {
         val action = actions[stack] ?: return false
-        if (action.owner != player.uuid || now - action.lastTick !in 0L..1L || !canOperate(player, stack)) return false
+        if (action.owner != player.uuid || action.slot != player.inventory.selected ||
+            now - action.lastTick !in 0L..1L || !canOperate(player, stack)) return false
         action.lastTick = now
         return true
     }
@@ -227,12 +228,12 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     // A press starts the motor, never a launch by itself. A separate, ordered
     // input edge confirms a completed hold. Missing input defaults to cancel.
     fun finishHold(player: Player, stack: ItemStack, complete: Boolean, press: Int) {
-        if (player.mainHandItem !== stack || !isSpinningUp(stack)) return
+        if (!isSpinningUp(stack) || (complete && player.mainHandItem !== stack)) return
         val level = player.level()
         if (!level.isClientSide) {
             val action = actions[stack] ?: return
             if (action.owner != player.uuid || action.press != press || press <= 0) return
-            if (complete && canOperate(player, stack)) {
+            if (complete && action.slot == player.inventory.selected && canOperate(player, stack)) {
                 action.confirmed = true
                 return
             }
@@ -257,23 +258,24 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     /** Пусковая без дрона и не в перезарядке: ЛКМ запускает перезарядку (клиент проверяет это перед отправкой пакета) */
     fun canStartReload(stack: ItemStack): Boolean = isEmpty(stack) && !isReloading(stack)
 
-    /** Режим цели можно менять, только пока дрон на пусковой: не выпущен и не идёт перезарядка */
-    fun canChangeTargetMode(stack: ItemStack): Boolean = !isEmpty(stack) && !isReloading(stack) && !isSpinningUp(stack)
+    /** Selection applies to the next launch, including a currently empty launcher. */
+    fun canChangeTargetMode(stack: ItemStack): Boolean = !isReloading(stack) && !isSpinningUp(stack)
 
-    /** Установка режима выбора цели по прокрутке колёсика мыши (вызывается серверным пакетом). */
-    fun changeTargetMode(player: Player, stack: ItemStack, direction: Int) {
-        if (player.level().isClientSide || direction == 0) return
+    fun changeTargetMode(player: ServerPlayer, stack: ItemStack, direction: Int) {
         if (!canOperate(player, stack) || !canChangeTargetMode(stack)) return
-        // защита от спама пакетами: не чаще раза в MODE_CHANGE_COOLDOWN тиков на игрока
+        if (direction != 1 && direction != -1) return
         val now = player.level().gameTime
         val last = lastModeChange[player]
-        if (last != null && now - last in 0 until MODE_CHANGE_COOLDOWN) return
-        lastModeChange[player] = now
+        if (last != null && last.tick == now && last.slot == player.inventory.selected &&
+            last.direction == direction) return
+        lastModeChange[player] = ModeStep(now, player.inventory.selected, direction)
         val current = (stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
             .coerceIn(InterceptorDroneEntity.TARGET_MODE_ALL, InterceptorDroneEntity.TARGET_MODE_LAST)
         val count = InterceptorDroneEntity.TARGET_MODE_LAST - InterceptorDroneEntity.TARGET_MODE_ALL + 1
         val next = Math.floorMod(current - InterceptorDroneEntity.TARGET_MODE_ALL + Integer.signum(direction), count) + InterceptorDroneEntity.TARGET_MODE_ALL
         stack.orCreateTag.putInt(TAG_TARGET_MODE, next)
+        player.inventory.setChanged()
+        syncHotbarSlot(player, player.inventory.selected)
     }
 
     private fun targetModeName(mode: Int): Component =
@@ -288,7 +290,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
             return
         }
         val tag = stack.orCreateTag
-        actions[stack] = Action(player.uuid, player.level().gameTime)
+        actions[stack] = Action(player.uuid, player.inventory.selected, player.level().gameTime)
         tag.putBoolean(TAG_RELOADING, true)
         tag.putLong(TAG_RELOAD_START, player.level().gameTime)
         tag.putInt(TAG_RELOAD_STAGE, 0)
@@ -392,10 +394,19 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     }
 
     companion object {
-        /** Минимальный интервал между сменами режима одним игроком (тики); обращения только с серверного потока */
-        const val MODE_CHANGE_COOLDOWN = 2L
-        private val lastModeChange = java.util.WeakHashMap<Player, Long>()
-        private class Action(val owner: java.util.UUID, var lastTick: Long, val press: Int = 0, var confirmed: Boolean = false)
+        // Vanilla -2 targets a player inventory slot even in the creative menu.
+        fun syncHotbarSlot(player: ServerPlayer, slot: Int) {
+            if (slot !in 0..8) return
+            player.connection.send(net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
+                -2, 0, slot, player.inventory.getItem(slot)
+            ))
+        }
+
+
+        private class ModeStep(val tick: Long, val slot: Int, val direction: Int)
+        private val lastModeChange = java.util.WeakHashMap<Player, ModeStep>()
+        private class Action(val owner: java.util.UUID, val slot: Int, var lastTick: Long,
+                             val press: Int = 0, var confirmed: Boolean = false)
         private val actions = java.util.WeakHashMap<ItemStack, Action>()
 
         const val TAG_SPINUP = "InterceptorSpinup"

@@ -105,7 +105,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     private var loiterY = Double.NaN
     private var patrolTicks = 0
     private var timedOut = false
-    private var climbBudget = 0
+    private var searchStartAge = 0L
     private var departureYaw = 0.0
     private var departurePitch = 0.0
 
@@ -153,8 +153,12 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         val forward = Math.sqrt(maxOf(0.0, speed * speed - up * up))
         val fade = (1.0 - age / 10.0).coerceIn(0.0, 1.0)
         val carry = fade * fade * (3.0 - 2.0 * fade)
-        return Vec3(forward * cos(departureYaw) + carryX * carry, up,
-            forward * sin(departureYaw) + carryZ * carry)
+        val dx = cos(departureYaw)
+        val dz = sin(departureYaw)
+        // Do not let a backwards step reverse the model during the slow release.
+        val inherited = (carryX * dx + carryZ * dz) * carry
+        val adjusted = forward + maxOf(0.0, -0.5 * forward - inherited)
+        return Vec3(adjusted * dx + carryX * carry, up, adjusted * dz + carryZ * carry)
     }
     val isClimbing: Boolean get() = entityData.get(CLIMBING)
 
@@ -307,7 +311,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
      * Если дрон улетел в чанк, который сервер не тикает, его собственный таймер замирает, а клиент
      * считает дрон живым (HUD вечно «ПОИСК ЦЕЛИ»). Watchdog удаляет такой дрон по игровому времени.
      */
-    val maxLifeTicks: Long get() = climbBudget.toLong() + SEARCH_TIMEOUT + 200L
+    val maxLifeTicks: Long get() = searchStartAge + SEARCH_TIMEOUT + 200L
 
     override fun onAddedToWorld() {
         super.onAddedToWorld()
@@ -315,9 +319,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             spawnGameTime = level().gameTime
             if (loiterY.isNaN()) loiterY = y + SEARCH_RADIUS_V
             loiterY = minOf(loiterY, level().maxBuildHeight - 2.0)
-            climbBudget = if (isClimbing)
+            val climbBudget = if (isClimbing)
                 kotlin.math.ceil((loiterY - y).coerceAtLeast(0.0) / CRUISE_SPEED).toInt() + 40 else 0
-            lifeValue = maxOf(lifeValue, climbBudget + SEARCH_TIMEOUT + 220)
+            searchStartAge = climbBudget.toLong()
+            lifeValue = maxOf(lifeValue, tickCount + climbBudget + SEARCH_TIMEOUT + 220)
             InterceptorDroneWatchdog.register(this)
         }
     }
@@ -329,8 +334,11 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun getDefaultItem(): Item = ModItems.INTERCEPTOR_DRONE.get()
 
-    override fun getHiddenTicks(): Int =
-        com.atsuishio.superbwarfare.item.misc.InterceptorItem.DRONE_GONE_TICKS.toInt() - 1
+    override fun getHiddenTicks(): Int {
+        val cutoff = com.atsuishio.superbwarfare.item.misc.InterceptorItem.DRONE_GONE_TICKS.toInt()
+        // World and hand renderers must switch together even if syncedTick stalls.
+        return if (level().isClientSide && tickCount > cutoff + 2) -1 else cutoff - 1
+    }
 
     override fun getNoHitTicks(): Int = 0
 
@@ -391,7 +399,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     private fun guide() {
         // Migrate old saves where the drone had already run out of time.
-        if (falling || (!isClimbing && targetUuid.isEmpty() && patrolTicks >= SEARCH_TIMEOUT)) {
+        if (falling || (!isClimbing && targetUuid.isEmpty() && patrolTicks > SEARCH_TIMEOUT)) {
             expireSearch()
             return
         }
@@ -405,25 +413,38 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             deltaMovement = Vec3(deltaMovement.x, 0.0, deltaMovement.z)
         }
 
+        val previous = targetUuid
         var target = currentTarget()
-        if (target == null && patrolTicks % SEARCH_INTERVAL == 0) {
-            target = findTarget()
+        if (target == null && previous.isNotEmpty()) {
+            // Transition once per lost lock, never once per unsuccessful scan.
+            patrolTicks = 0
+            loiterCenter = null
+            resetLock()
+            setLockTargetId(-1)
+            searchStartAge = level().gameTime - spawnGameTime
+            lifeValue = maxOf(lifeValue, tickCount + SEARCH_TIMEOUT + 220)
+        }
+        // The last scheduled scan can be up to one interval before expiry.
+        // Check once at the deadline, without adding a tick of patrol.
+        val deadline = target == null && patrolTicks >= SEARCH_TIMEOUT
+        if (target == null && (deadline || patrolTicks % SEARCH_INTERVAL == 0)) {
+            target = findTarget(previous)
             targetUuid = target?.stringUUID ?: ""
         }
 
         // The ascent does not consume any of the search timeout.
         if (target == null) {
-            // был захват, а цель пропала (сбита / вышла из зоны) — тихий сигнал владельцу
-            if (lockedUuid.isNotEmpty()) notifyOwner(ModSounds.RADAR_SEARCH_END.get(), 0.6f, 1.2f)
-            resetLock()
-            setLockTargetId(-1)
-            if (patrolTicks >= SEARCH_TIMEOUT) expireSearch()
-            else {
-                // поиск: тихий низкий «пинг» владельцу, пока цели нет
-                if (patrolTicks > 0 && patrolTicks % SEARCH_BLIP_INTERVAL == 0) notifyOwner(ModSounds.MISSILE_LOCKED.get(), SEARCH_BLIP_VOLUME, SEARCH_BLIP_PITCH)
-                searchFlight()
-                patrolTicks++
+            if (deadline) {
+                expireSearch()
+                return
             }
+            // был захват, а цель пропала (сбита / вышла из зоны) — тихий сигнал владельцу
+            if (previous.isNotEmpty()) notifyOwner(ModSounds.RADAR_SEARCH_END.get(), 0.6f, 1.2f)
+            if (patrolTicks > 0 && patrolTicks % SEARCH_BLIP_INTERVAL == 0) {
+                notifyOwner(ModSounds.MISSILE_LOCKED.get(), SEARCH_BLIP_VOLUME, SEARCH_BLIP_PITCH)
+            }
+            searchFlight()
+            patrolTicks++
             return
         }
 
@@ -588,14 +609,28 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     private fun currentTarget(): Entity? {
         if (targetUuid.isEmpty()) return null
         // The synced ID is already available. Verify UUID in case of entity ID reuse.
+        // A UUID restored from a save has no live ID yet. Recheck cover before steering.
         val known = if (lockTargetId >= 0) level().getEntity(lockTargetId) else null
         val e = if (known != null && known.stringUUID == targetUuid) known
             else EntityFindUtil.findEntity(level(), targetUuid)
-        if (e == null || !isValidTarget(e)) {
+        if (e == null || !isValidTarget(e) ||
+            ((known !== e || lockTicks % SEARCH_INTERVAL == 0) && !visibleForLock(e))) {
             targetUuid = ""
             return null
         }
         return e
+    }
+
+    // Check solid cover on scan ticks only. Avoid loading terrain for visibility checks.
+    private fun visibleForLock(candidate: Entity): Boolean {
+        val end = candidate.boundingBox.center
+        val world = level()
+        val a = blockPosition()
+        val b = net.minecraft.core.BlockPos.containing(end.x, end.y, end.z)
+        if (!world.hasChunksAt(minOf(a.x, b.x), minOf(a.y, b.y), minOf(a.z, b.z),
+                maxOf(a.x, b.x), maxOf(a.y, b.y), maxOf(a.z, b.z))) return false
+        return world.clip(ClipContext(position(), end, ClipContext.Block.COLLIDER,
+            ClipContext.Fluid.NONE, this)).type == net.minecraft.world.phys.HitResult.Type.MISS
     }
 
     private fun searchBox(): AABB {
@@ -617,11 +652,14 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
      * Лучшая цель в зоне поиска: не просто ближайшая, а до которой быстрее долететь.
      * Меньше оценка — лучше (см. [targetScore]).
      */
-    private fun findTarget(): Entity? {
+    private fun findTarget(excluded: String): Entity? {
         val box = searchBox()
-        val fpv = level().getEntitiesOfClass(DroneEntity::class.java, box) { isValidTarget(it) }
-        val wings = level().getEntitiesOfClass(WingDroneEntity::class.java, box) { isValidTarget(it) }
-        if (fpv.size + wings.size <= 1) return fpv.firstOrNull() ?: wings.firstOrNull()
+        // Restricted modes never query the other class, including on the last scan.
+        val fpv: List<DroneEntity> = if (targetMode == TARGET_MODE_WING_ONLY) emptyList()
+            else level().getEntitiesOfClass(DroneEntity::class.java, box) { isValidTarget(it) }
+        val wings: List<WingDroneEntity> = if (targetMode == TARGET_MODE_FPV_ONLY) emptyList()
+            else level().getEntitiesOfClass(WingDroneEntity::class.java, box) { isValidTarget(it) }
+        if (fpv.isEmpty() && wings.isEmpty()) return null
 
         // Keep the original iteration and tie order, without copying both result lists.
         val heading = currentHeading()
@@ -629,12 +667,13 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         var bestScore = Double.POSITIVE_INFINITY
         for (i in 0 until (fpv.size + wings.size)) {
             val candidate: Entity = if (i < fpv.size) fpv[i] else wings[i - fpv.size]
+            if (excluded.isNotEmpty() && candidate.stringUUID == excluded) continue
             val score = when (targetMode) {
                 TARGET_MODE_NEAREST -> candidate.boundingBox.center.distanceToSqr(position())
                 TARGET_MODE_FASTEST -> -candidate.deltaMovement.lengthSqr()
                 else -> targetScore(candidate, heading)
             }
-            if (best == null || score < bestScore) {
+            if ((best == null || score < bestScore) && visibleForLock(candidate)) {
                 best = candidate
                 bestScore = score
             }
@@ -653,7 +692,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
      *  - растёт с углом разворота от текущего курса (цель сзади «дороже» цели впереди на [ANGLE_WEIGHT]·дистанцию),
      *  - снижается, если цель летит навстречу (сближение быстрее): бонус [CLOSING_WEIGHT] блоков за блок/тик сближения,
      *    и растёт, если цель улетает.
-     * Единственная цель выбирается в любом случае — хоть справа, хоть слева, хоть сзади.
+     * Единственная видимая цель выбирается независимо от направления — хоть справа, хоть слева, хоть сзади.
      */
     private fun targetScore(e: Entity, heading: Vec3): Double {
         val to = e.boundingBox.center.subtract(position())
@@ -670,6 +709,9 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         if (e === this || !e.isAlive || e.isRemoved) return false
         if (e is InterceptorDroneEntity) return false // другой перехватчик — не цель
         if (e !is DroneEntity && e !is WingDroneEntity) return false
+        // Revalidate saved locks too. DroneEntity is open, so check the mod's exact type.
+        if (targetMode == TARGET_MODE_FPV_ONLY && e.type !== ModEntities.DRONE.get()) return false
+        if (targetMode == TARGET_MODE_WING_ONLY && e.type !== ModEntities.WING_DRONE.get()) return false
         if (e !is VehicleEntity || e.isWreck || e.health <= 0f || !inSearchZone(e)) return false
         return !isFriendly(e)
     }
@@ -817,15 +859,19 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         const val TARGET_MODE_ALL = 0
         const val TARGET_MODE_NEAREST = 1
         const val TARGET_MODE_FASTEST = 2
+        const val TARGET_MODE_FPV_ONLY = 3
+        const val TARGET_MODE_WING_ONLY = 4
 
         /** Последний (по номеру) допустимый режим */
-        const val TARGET_MODE_LAST = TARGET_MODE_FASTEST
+        const val TARGET_MODE_LAST = TARGET_MODE_WING_ONLY
 
         /** Ключ локализации названия режима выбора цели */
         @JvmStatic
         fun targetModeKey(mode: Int): String = when (mode) {
             TARGET_MODE_NEAREST -> "tooltip.superbwarfare.interceptor.mode.nearest"
             TARGET_MODE_FASTEST -> "tooltip.superbwarfare.interceptor.mode.fastest"
+            TARGET_MODE_FPV_ONLY -> "tooltip.superbwarfare.interceptor.mode.fpv_only"
+            TARGET_MODE_WING_ONLY -> "tooltip.superbwarfare.interceptor.mode.wing_only"
             else -> "tooltip.superbwarfare.interceptor.mode.all"
         }
 

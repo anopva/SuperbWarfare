@@ -1,5 +1,8 @@
 package com.atsuishio.superbwarfare.mixins;
 
+import com.atsuishio.superbwarfare.client.input.InterceptorMouseScrollHandler;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity;
 import com.atsuishio.superbwarfare.event.ClientMouseHandler;
 import net.minecraft.client.CameraType;
@@ -18,6 +21,15 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
  */
 @Mixin(MouseHandler.class)
 public class MouseHandlerMixin {
+
+    // GLFW may move Shift+wheel to the horizontal axis before Forge sees it.
+    @Inject(method = "onScroll(JDD)V", at = @At("HEAD"), cancellable = true, require = 0)
+    private void sbw$interceptorWheel(long window, double horizontal, double vertical, CallbackInfo ci) {
+        if (window == Minecraft.getInstance().getWindow().getWindow()
+                && InterceptorMouseScrollHandler.consumeWheel(horizontal, vertical)) {
+            ci.cancel();
+        }
+    }
 
     @Unique
     private static double sbw$x;

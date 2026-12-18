@@ -21,7 +21,7 @@ import java.util.function.Consumer
  * Дрон-перехватчик как предмет (боеприпас для пусковой): 3D-модель одного дрона без пусковой
  * (та же модель interceptor.geo.json, пусковая скрыта анимацией `animation.interceptor.drone_only`).
  */
-open class InterceptorDroneItem : Item(Properties().stacksTo(16)), GeoItem {
+open class InterceptorDroneItem : Item(Properties().stacksTo(32)), GeoItem {
     private val cache: AnimatableInstanceCache = GeckoLibUtil.createInstanceCache(this)
 
     override fun appendHoverText(stack: ItemStack, level: Level?, list: MutableList<Component>, flag: TooltipFlag) {
