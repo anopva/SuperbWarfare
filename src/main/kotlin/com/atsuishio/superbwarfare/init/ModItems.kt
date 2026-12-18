@@ -216,6 +216,9 @@ object ModItems {
     @JvmField val DRONE = registerItem("drone") { DroneItem() }
 
     @JvmField val MONITOR = registerItem("monitor") { MonitorItem() }
+    @JvmField val INTERCEPTOR = registerItem("interceptor") { InterceptorItem() }
+    @JvmField val INTERCEPTOR_LAUNCHER = registerItem("interceptor_launcher") { InterceptorLauncherItem() }
+    @JvmField val INTERCEPTOR_DRONE = registerItem("interceptor_drone") { InterceptorDroneItem() }
     @JvmField val WING_DRONE = registerItem("wing_drone") { WingDroneItem() }
     @JvmField val WING_DRONE_MONITOR = registerItem("wing_drone_monitor") { WingDroneMonitorItem() }
     @JvmField val WING_DRONE_LAUNCHER_DEPLOYER = registerItem("wing_drone_launcher_deployer") { WingDroneLauncherDeployerItem() }

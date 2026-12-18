@@ -1,0 +1,670 @@
+package com.atsuishio.superbwarfare.entity.projectile
+
+import com.atsuishio.superbwarfare.client.animation.AnimationPlayType
+import com.atsuishio.superbwarfare.client.animation.entity.BasicProjectileAnimationInstance
+import com.atsuishio.superbwarfare.client.InterceptorEngineSoundClient
+import com.atsuishio.superbwarfare.config.server.InterceptorConfig
+import com.atsuishio.superbwarfare.entity.vehicle.DroneEntity
+import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
+import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity
+import com.atsuishio.superbwarfare.init.ModEntities
+import com.atsuishio.superbwarfare.init.ModItems
+import com.atsuishio.superbwarfare.init.ModSounds
+import com.atsuishio.superbwarfare.tools.EntityFindUtil
+import com.atsuishio.superbwarfare.tools.CustomExplosion
+import com.atsuishio.superbwarfare.tools.ParticleTool
+import com.atsuishio.superbwarfare.config.server.ExplosionConfig
+import com.atsuishio.superbwarfare.tools.SeekTool
+import net.minecraft.core.particles.ParticleTypes
+import net.minecraft.nbt.CompoundTag
+import net.minecraft.network.syncher.EntityDataAccessor
+import net.minecraft.network.syncher.EntityDataSerializers
+import net.minecraft.network.syncher.SynchedEntityData
+import net.minecraft.sounds.SoundEvent
+import net.minecraft.sounds.SoundEvents
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.server.level.ServerPlayer
+import net.minecraft.sounds.SoundSource
+import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.EntityType
+import net.minecraft.world.entity.LivingEntity
+import net.minecraft.world.item.Item
+import net.minecraft.world.level.Level
+import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.Vec3
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Дрон-перехватчик.
+ *
+ * После запуска сам ищет цель — FPV-дрон ([DroneEntity]) или крылатый дрон ([WingDroneEntity]) —
+ * в зоне [SEARCH_RADIUS_H] блоков по длине и ширине и [SEARCH_RADIUS_V] блоков по высоте вокруг себя,
+ * наводится на ближайшую и взрывается при попадании (взрыв как у гранаты M67).
+ * Взлёт: дрон летит по курсу пуска (вверх, если запущен вверх; вперёд, если вперёд) и разгоняется,
+ * цель ищет по всем сторонам. Как только цель найдена — сразу наводится на неё, справа она или слева.
+ * Цель выбирается не просто по близости, а по «стоимости перехвата»: учитываются дистанция, угол разворота и движение цели.
+ * Если цель потеряна или сбита — ищет следующую.
+ * Захват цели: писк владельцу и вспышка частиц; при потере цели — тихий сигнал.
+ * Подрыв: при сближении до [FUSE_DISTANCE] или в точке наибольшего сближения (дистанция пошла расти ближе [PROXIMITY_FUSE_DISTANCE]).
+ * Пока цели нет — слегка покачивается и набирает высоту; если цель не нашлась за [SEARCH_TIMEOUT] тиков —
+ * мотор «чихает», дрон теряет тягу, падает и взрывается о землю.
+ *
+ * У дрона есть своё здоровье ([MAX_HEALTH]) и хитбокс (см. [DestroyableProjectile]): его можно сбить оружием
+ * мода и любым другим уроном, в том числе взрывом или касанием другого перехватчика.
+ * Другие перехватчики дрон как цель не выбирает (только FPV и крылатые дроны). При потере всего здоровья дрон взрывается там, где его сбили.
+ */
+open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEntity {
+    constructor(type: EntityType<out InterceptorDroneEntity>, level: Level) : super(type, level)
+
+    constructor(shooter: LivingEntity?, level: Level) : super(ModEntities.INTERCEPTOR_DRONE.get(), shooter, level)
+
+    /** Клиентская анимация: вращение винтов (animations/bedrock/projectile/interceptor_drone.animation.json) */
+    val anim: BasicProjectileAnimationInstance<*>? =
+        if (this.level().isClientSide) BasicProjectileAnimationInstance(this, true) else null
+
+    override fun getAnimationInstance() = this.anim
+
+    /** Клиент получил FALLING = true: мотор заглох, винты плавно останавливаются и замирают */
+    override fun onSyncedDataUpdated(key: EntityDataAccessor<*>) {
+        super.onSyncedDataUpdated(key)
+        if (key == FALLING && falling) {
+            anim?.context?.playAnimation("animation.projectile.fall", AnimationPlayType.PLAY_ONCE_HOLD)
+        }
+    }
+
+    /** UUID захваченной цели ("" — цели нет) */
+    private var targetUuid: String = ""
+
+    /** Режим выбора цели, заданный пусковой: all / nearest / fastest. */
+    private var targetMode: Int = TARGET_MODE_ALL
+
+    fun setTargetMode(mode: Int) {
+        targetMode = mode.coerceIn(TARGET_MODE_ALL, TARGET_MODE_LAST)
+        entityData.set(TARGET_MODE_DATA, targetMode)
+    }
+
+    /** Текущий режим для HUD владельца (синхронизируется с сервера). */
+    val hudTargetMode: Int get() = entityData.get(TARGET_MODE_DATA)
+
+    /** UUID цели, по которой считаются [lockTicks] и [prevLos] (чтобы сбросить их при смене цели) */
+    private var lockedUuid: String = ""
+
+    /** Сколько тиков дрон наводится на текущую цель: от этого зависит, насколько круто он может поворачивать */
+    private var lockTicks: Int = 0
+
+    /** Линия визирования (единичный вектор дрон → цель) в прошлом тике; по её повороту работает пропорциональная навигация */
+    private var prevLos: Vec3? = null
+
+    /** Дистанция до цели в прошлом тике (для подрыва в точке наибольшего сближения); MAX_VALUE — ещё не измерялась */
+    private var prevDist: Double = Double.MAX_VALUE
+
+    /** Цель не найдена: дрон падает без тяги (синхронизируется с клиентом — нужно для звука мотора) */
+    private var falling: Boolean
+        get() = entityData.get(FALLING)
+        set(value) = entityData.set(FALLING, value)
+
+    override fun defineSynchedData() {
+        super.defineSynchedData()
+        entityData.define(FALLING, false)
+        entityData.define(LOCK_TARGET_ID, -1)
+        entityData.define(OWNER_ID, -1)
+        entityData.define(TARGET_MODE_DATA, TARGET_MODE_ALL)
+    }
+
+    /** Entity id захваченной цели (-1 — цели нет, дрон ищет). Нужен клиенту для HUD владельца */
+    val lockTargetId: Int get() = entityData.get(LOCK_TARGET_ID)
+
+    /** Entity id владельца (-1 — неизвестен). Клиент по нему понимает, чей это дрон */
+    val ownerEntityId: Int get() = entityData.get(OWNER_ID)
+
+    /** Мотор заглох и дрон падает (для HUD) */
+    val isOutOfFuel: Boolean get() = falling
+
+    private fun setLockTargetId(id: Int) {
+        if (entityData.get(LOCK_TARGET_ID) != id) entityData.set(LOCK_TARGET_ID, id)
+    }
+
+    init {
+        this.noCulling = true
+        this.damageValue = 1f
+        // Свои настройки взрыва; по умолчанию совпадают с гранатой M67
+        this.explosionDamageValue = InterceptorConfig.EXPLOSION_DAMAGE.get().toFloat()
+        this.explosionRadiusValue = InterceptorConfig.EXPLOSION_RADIUS.get().toFloat()
+        this.gravityValue = 0f
+        this.lifeValue = 400
+    }
+
+    override val maxHealth: Float
+        get() = MAX_HEALTH
+
+    /**
+     * Хитбокс по размеру модели (~0.64 x 0.64 x 1.34 блока, длинная ось — вдоль полёта).
+     * AABB не поворачивается, поэтому каждый тик пересчитываем коробку, описанную вокруг повёрнутой по курсу модели.
+     */
+    override fun tick() {
+        super.tick()
+        if (level().isClientSide) {
+            updateVisualDirection()
+            InterceptorEngineSoundClient.tick(this)
+        } else {
+            val ownerId = this.owner?.id ?: -1
+            if (entityData.get(OWNER_ID) != ownerId) entityData.set(OWNER_ID, ownerId)
+        }
+        if (!isRemoved) updateHitbox()
+    }
+
+    // ---------------------------------------------------------------- визуальное направление (клиент)
+
+    /** Направление модели в текущем и прошлом тике: рендер интерполирует между ними по partialTick */
+    @JvmField
+    var visualDir: Vec3 = Vec3.ZERO
+
+    @JvmField
+    var visualDirO: Vec3 = Vec3.ZERO
+
+    private fun updateVisualDirection() {
+        val m = this.deltaMovement
+        val target = when {
+            m.lengthSqr() > 1.0E-6 -> m.normalize()
+            visualDir != Vec3.ZERO -> visualDir
+            else -> this.lookAngle
+        }
+        visualDirO = if (visualDir == Vec3.ZERO) target else visualDir
+        visualDir = target
+    }
+
+    /** Направление для рендера с интерполяцией между тиками (без ступенек на высоком FPS) */
+    fun getRenderDirection(partialTick: Float): Vec3 {
+        if (visualDir == Vec3.ZERO) return this.lookAngle
+        val d = visualDirO.lerp(visualDir, partialTick.toDouble())
+        return if (d.lengthSqr() < 1.0E-6) visualDir else d.normalize()
+    }
+
+    private fun updateHitbox() {
+        var f = this.deltaMovement
+        if (f.lengthSqr() < 1.0E-6) f = this.lookAngle
+        f = f.normalize()
+        // боковая ось: перпендикулярна курсу и «верху» мира (для почти вертикального полёта берём X)
+        var r = Vec3(0.0, 1.0, 0.0).cross(f)
+        r = if (r.lengthSqr() < 1.0E-6) Vec3(1.0, 0.0, 0.0) else r.normalize()
+        val u = f.cross(r)
+        // полуразмеры модели: поперёк — HALF_WIDTH, вдоль курса — HALF_LENGTH
+        val hx = Math.abs(r.x) * HALF_WIDTH + Math.abs(u.x) * HALF_WIDTH + Math.abs(f.x) * HALF_LENGTH
+        val hy = Math.abs(r.y) * HALF_WIDTH + Math.abs(u.y) * HALF_WIDTH + Math.abs(f.y) * HALF_LENGTH
+        val hz = Math.abs(r.z) * HALF_WIDTH + Math.abs(u.z) * HALF_WIDTH + Math.abs(f.z) * HALF_LENGTH
+        // центр модели при рендере — на половине высоты хитбокса сущности (см. BasicProjectileRenderer)
+        val cy = this.y + this.bbHeight / 2.0
+        this.boundingBox = AABB(x - hx, cy - hy, z - hz, x + hx, cy + hy, z + hz)
+    }
+
+    override fun getDefaultItem(): Item = ModItems.INTERCEPTOR_DRONE.get()
+
+    override fun getNoHitTicks(): Int = 5
+
+    override fun isNoGravity(): Boolean = true
+
+    /** Клиент: звук мотора (InterceptorEngineSoundInstance); тип Any, чтобы сервер не грузил клиентский класс */
+    @JvmField
+    var engineSound: Any? = null
+
+    // Звук полёта играет свой экземпляр (тон и громкость от скорости, как у крылатого дрона), а не стандартный FlySound снарядов
+    override fun getSound(): SoundEvent = SoundEvents.EMPTY
+
+    /** Без тяги мотор не звучит: петля полёта гаснет, когда дрон падает */
+    override fun isFastMoving(): Boolean = !falling && super.isFastMoving()
+
+    /** Гравитация включается только когда дрон падает без цели */
+    override fun getCustomGravity(): Float = if (falling) FALL_GRAVITY else 0f
+
+    override fun projectileMove(level: Level) {
+        if (!level.isClientSide) guide()
+        super.projectileMove(level)
+    }
+
+    // ---------------------------------------------------------------- наведение
+
+    private fun guide() {
+        if (falling) {
+            setLockTargetId(-1)
+            // без тяги: горизонтальная скорость гаснет, вертикальную даёт гравитация
+            this.deltaMovement = this.deltaMovement.multiply(0.97, 1.0, 0.97)
+            return
+        }
+        if (tickCount < SEARCH_DELAY) return
+
+        var target = currentTarget()
+        if (target == null && tickCount % SEARCH_INTERVAL == 0) {
+            target = findTarget()
+            targetUuid = target?.stringUUID ?: ""
+        }
+
+        // Цели нет: летим по курсу пуска (вверх / вперёд), разгоняясь, и продолжаем искать.
+        if (target == null) {
+            // был захват, а цель пропала (сбита / вышла из зоны) — тихий сигнал владельцу
+            if (lockedUuid.isNotEmpty()) notifyOwner(ModSounds.RADAR_SEARCH_END.get(), 0.6f, 1.2f)
+            resetLock()
+            setLockTargetId(-1)
+            if (tickCount >= SEARCH_TIMEOUT) startFalling()
+            else {
+                // поиск: тихий низкий «пинг» владельцу, пока цели нет
+                if (tickCount % SEARCH_BLIP_INTERVAL == 0) notifyOwner(ModSounds.MISSILE_LOCKED.get(), SEARCH_BLIP_VOLUME, SEARCH_BLIP_PITCH)
+                searchFlight()
+            }
+            return
+        }
+
+        // Новая цель — новая дуга: сначала широкий разворот, потом всё круче
+        if (lockedUuid != targetUuid) {
+            lockedUuid = targetUuid
+            lockTicks = 0
+            prevLos = null
+            prevDist = Double.MAX_VALUE
+            onLockOn()
+        }
+
+        setLockTargetId(target.id)
+
+        val pos = position()
+        val dist = target.boundingBox.center.distanceTo(pos)
+        closingBeep(dist)
+        if (dist < FUSE_DISTANCE) {
+            detonate()
+            return
+        }
+        // Неконтактный взрыватель: если дистанция начала расти, а дрон был близко — самая близкая точка пройдена.
+        // Подрываемся сразу, а не улетаем мимо цели на крейсерской скорости.
+        if (dist > prevDist && prevDist < PROXIMITY_FUSE_DISTANCE) {
+            detonate()
+            return
+        }
+        prevDist = dist
+
+        // Скорость плавно растёт до крейсерской
+        val speed = (this.deltaMovement.length() + ACCELERATION).coerceAtMost(CRUISE_SPEED)
+
+        // Упреждение: целимся туда, где цель будет к моменту подлёта (с ограничением, чтобы
+        // шум скорости цели не уводил точку прицеливания далеко)
+        var lead = target.deltaMovement.scale(dist / speed * LEAD_FACTOR)
+        if (lead.length() > MAX_LEAD) lead = lead.normalize().scale(MAX_LEAD)
+        val aim = target.boundingBox.center.add(lead)
+        val wanted = aim.subtract(pos).normalize()
+
+        // Пропорциональная навигация: добавляем к упреждению поправку по скорости поворота линии визирования.
+        // Если цель «уходит вбок» относительно дрона, он опережает её, а не гонится за хвостом.
+        val los = target.boundingBox.center.subtract(pos).normalize()
+        val rate = prevLos?.let { los.subtract(it) } ?: Vec3.ZERO
+        prevLos = los
+        var cmd = wanted.add(rate.scale(PN_GAIN))
+        cmd = if (cmd.lengthSqr() < 1.0E-8) wanted else cmd.normalize()
+
+        // Манёвренность нарастает с разгоном: широкая дуга в начале, круто — к концу сближения
+        lockTicks++
+        val ramp = (lockTicks.toDouble() / TURN_RAMP_TICKS).coerceAtMost(1.0)
+        val turnDeg = START_TURN_DEG + (MAX_TURN_DEG - START_TURN_DEG) * ramp
+
+        val current = this.deltaMovement
+        val currentDir = if (current.lengthSqr() < 1.0E-6) cmd else current.normalize()
+        // Поворот с ограничением угловой скорости: не больше turnDeg за тик
+        val dir = rotateToward(currentDir, cmd, Math.toRadians(turnDeg))
+        this.deltaMovement = dir.scale(speed)
+    }
+
+    /**
+     * Сопровождение цели: писк владельцу тем чаще и выше, чем ближе дрон к цели
+     * (дальше [BEEP_FAR_DISTANCE] — раз в [BEEP_MAX_INTERVAL] тиков, у самой цели — каждые [BEEP_MIN_INTERVAL])
+     */
+    private fun closingBeep(dist: Double) {
+        val k = (1.0 - dist / BEEP_FAR_DISTANCE).coerceIn(0.0, 1.0)
+        val interval = (BEEP_MAX_INTERVAL - (BEEP_MAX_INTERVAL - BEEP_MIN_INTERVAL) * k).toInt()
+        if (lockTicks > 0 && lockTicks % interval == 0) {
+            notifyOwner(ModSounds.MISSILE_LOCKED.get(), 0.5f, (1.0 + 0.8 * k).toFloat())
+        }
+    }
+
+    /** Захват цели: писк только владельцу и вспышка частиц вокруг дрона */
+    private fun onLockOn() {
+        notifyOwner(ModSounds.MISSILE_LOCKED.get(), 0.8f, 1.0f)
+        (level() as? ServerLevel)?.sendParticles(
+            ParticleTypes.END_ROD, x, y + bbHeight / 2.0, z, LOCK_PARTICLES, 0.15, 0.15, 0.15, 0.08
+        )
+    }
+
+    /** Звук слышит только владелец дрона (если он игрок) */
+    private fun notifyOwner(sound: SoundEvent, volume: Float, pitch: Float) {
+        (this.owner as? ServerPlayer)?.playNotifySound(sound, SoundSource.PLAYERS, volume, pitch)
+    }
+
+    private fun resetLock() {
+        lockedUuid = ""
+        lockTicks = 0
+        prevLos = null
+        prevDist = Double.MAX_VALUE
+    }
+
+    /**
+     * Полёт в поиске цели: держим курс пуска, плавно набираем высоту (сверху обзор лучше) и слегка «покачиваемся»,
+     * будто сканируем местность. В последние [SPUTTER_TICKS] тиков перед отказом мотор «чихает»:
+     * скорость рваная и падает, из дрона идёт дым.
+     */
+    private fun searchFlight() {
+        val current = this.deltaMovement
+        var dir = if (current.lengthSqr() < 1.0E-6) this.lookAngle.normalize() else current.normalize()
+
+        // боковая ось (перпендикулярна курсу и вертикали; у вертикального курса берём X)
+        var left = Vec3(0.0, 1.0, 0.0).cross(dir)
+        left = if (left.lengthSqr() < 1.0E-6) Vec3(1.0, 0.0, 0.0) else left.normalize()
+
+        // покачивание: поворот в такт синусоиде, за период в сумме даёт ноль — курс не уплывает
+        val wobble = Math.toRadians(WEAVE_RATE_DEG) * cos(tickCount * WEAVE_OMEGA)
+        dir = dir.scale(cos(wobble)).add(left.scale(sin(wobble))).normalize()
+
+        // плавный набор высоты, пока наклон вверх меньше предела
+        if (dir.y < sin(Math.toRadians(MAX_CLIMB_PITCH_DEG))) {
+            dir = rotateToward(dir, Vec3(0.0, 1.0, 0.0), Math.toRadians(CLIMB_DEG))
+        }
+
+        var speed = (current.length() + ACCELERATION).coerceAtMost(CRUISE_SPEED)
+
+        // «чихание» мотора перед отказом
+        val ticksLeft = SEARCH_TIMEOUT - tickCount
+        if (ticksLeft <= SPUTTER_TICKS) {
+            val k = 1.0 - ticksLeft.toDouble() / SPUTTER_TICKS // 0..1 — насколько близок отказ
+            speed *= 1.0 - SPUTTER_DROP * k * (0.4 + 0.6 * this.random.nextDouble())
+            (level() as? ServerLevel)?.sendParticles(
+                ParticleTypes.SMOKE, x, y + bbHeight / 2.0, z, 2, 0.1, 0.1, 0.1, 0.01
+            )
+        }
+
+        this.deltaMovement = dir.scale(speed)
+    }
+
+    /** Поворачивает единичный вектор [from] к [to] не более чем на [maxAngle] радиан (по дуге большого круга) */
+    private fun rotateToward(from: Vec3, to: Vec3, maxAngle: Double): Vec3 {
+        val angle = acos(from.dot(to).coerceIn(-1.0, 1.0))
+        if (angle <= maxAngle) return to
+        var axis = from.cross(to)
+        if (axis.lengthSqr() < 1.0E-8) {
+            // векторы противоположны: ось поворота выбираем любую, перпендикулярную from
+            axis = from.cross(Vec3(0.0, 1.0, 0.0))
+            if (axis.lengthSqr() < 1.0E-8) axis = from.cross(Vec3(1.0, 0.0, 0.0))
+        }
+        axis = axis.normalize()
+        return from.scale(cos(maxAngle)).add(axis.cross(from).scale(sin(maxAngle))).normalize()
+    }
+
+    private fun currentTarget(): Entity? {
+        if (targetUuid.isEmpty()) return null
+        val e = EntityFindUtil.findEntity(level(), targetUuid)
+        if (e == null || !e.isAlive || e.isRemoved || !inSearchZone(e)) {
+            targetUuid = ""
+            return null
+        }
+        return e
+    }
+
+    private fun searchBox(): AABB {
+        val p = position()
+        return AABB(
+            p.x - SEARCH_RADIUS_H, p.y - SEARCH_RADIUS_V, p.z - SEARCH_RADIUS_H,
+            p.x + SEARCH_RADIUS_H, p.y + SEARCH_RADIUS_V, p.z + SEARCH_RADIUS_H
+        )
+    }
+
+    private fun inSearchZone(e: Entity): Boolean {
+        val p = position()
+        return Math.abs(e.x - p.x) <= SEARCH_RADIUS_H &&
+                Math.abs(e.z - p.z) <= SEARCH_RADIUS_H &&
+                Math.abs(e.y - p.y) <= SEARCH_RADIUS_V
+    }
+
+    /**
+     * Лучшая цель в зоне поиска: не просто ближайшая, а до которой быстрее долететь.
+     * Меньше оценка — лучше (см. [targetScore]).
+     */
+    private fun findTarget(): Entity? {
+        val box = searchBox()
+        val candidates = ArrayList<Entity>()
+
+        // Два запроса по конкретным классам вместо Entity::class.java: сервер не перебирает все сущности в зоне
+        candidates += level().getEntitiesOfClass(DroneEntity::class.java, box) { isValidTarget(it) }
+        candidates += level().getEntitiesOfClass(WingDroneEntity::class.java, box) { isValidTarget(it) }
+
+        return when (targetMode) {
+            TARGET_MODE_NEAREST -> candidates.minByOrNull {
+                it.boundingBox.center.distanceToSqr(position())
+            }
+            TARGET_MODE_FASTEST -> candidates.maxByOrNull {
+                it.deltaMovement.lengthSqr()
+            }
+            else -> candidates.minByOrNull {
+                targetScore(it, currentHeading())
+            }
+        }
+    }
+
+    /** Текущий курс дрона (единичный вектор): по скорости, а пока она нулевая — по направлению взгляда */
+    private fun currentHeading(): Vec3 {
+        val m = this.deltaMovement
+        return if (m.lengthSqr() < 1.0E-6) this.lookAngle.normalize() else m.normalize()
+    }
+
+    /**
+     * Оценка цели — «эффективная дистанция»:
+     *  - растёт с углом разворота от текущего курса (цель сзади «дороже» цели впереди на [ANGLE_WEIGHT]·дистанцию),
+     *  - снижается, если цель летит навстречу (сближение быстрее): бонус [CLOSING_WEIGHT] блоков за блок/тик сближения,
+     *    и растёт, если цель улетает.
+     * Единственная цель выбирается в любом случае — хоть справа, хоть слева, хоть сзади.
+     */
+    private fun targetScore(e: Entity, heading: Vec3): Double {
+        val to = e.boundingBox.center.subtract(position())
+        val dist = to.length()
+        if (dist < 1.0E-6) return 0.0
+        val dirToTarget = to.scale(1.0 / dist)
+        val turn = acos(heading.dot(dirToTarget).coerceIn(-1.0, 1.0)) // 0..π
+        // скорость сближения: проекция скорости цели на направление «цель → дрон»
+        val closing = e.deltaMovement.dot(dirToTarget.scale(-1.0))
+        return dist * (1.0 + ANGLE_WEIGHT * turn / Math.PI) - closing * CLOSING_WEIGHT
+    }
+
+    private fun isValidTarget(e: Entity): Boolean {
+        if (e === this || !e.isAlive || e.isRemoved) return false
+        if (e is InterceptorDroneEntity) return false // другой перехватчик — не цель
+        if (e !is DroneEntity && e !is WingDroneEntity) return false
+        return !isFriendly(e)
+    }
+
+    /** Свои дроны и дроны союзников по команде не трогаем */
+    private fun isFriendly(e: Entity): Boolean {
+        val shooter = this.owner ?: return false
+        if (SeekTool.IS_FRIENDLY.test(shooter, e)) return true
+        when (e) {
+            is DroneEntity -> {
+                val c = e.getController()
+                if (c != null && (c === shooter || SeekTool.IN_SAME_TEAM.test(shooter, c))) return true
+            }
+
+            is WingDroneEntity -> {
+                val controllerUuid = e.getController()
+                if (controllerUuid == shooter.stringUUID) return true
+                // Контроллер крылатого БПЛА хранится UUID-строкой: учитываем и союзников.
+                if (controllerUuid.isNotEmpty()) {
+                    val controller = EntityFindUtil.findEntity(level(), controllerUuid)
+                    if (controller != null && SeekTool.IN_SAME_TEAM.test(shooter, controller)) return true
+                }
+            }
+        }
+        if (e is VehicleEntity && e.lastDriverUUID == shooter.stringUUID) return true
+        return false
+    }
+
+    private fun startFalling() {
+        if (falling) return
+        falling = true
+        targetUuid = ""
+        // мотор глохнет
+        level().playSound(
+            null, x, y, z, ModSounds.WING_DRONE_ENGINE_STOP.get(), SoundSource.NEUTRAL, 0.8f, 1.0f
+        )
+        // теряем половину скорости, дальше — баллистическое падение
+        this.deltaMovement = this.deltaMovement.scale(0.5)
+    }
+
+    /**
+     * Взрыв как у гранаты M67: тот же урон и радиус (см. init) и та же защита редстоун-блоков
+     * (граната из мода не ломает редстоун-пыль, репитеры и т. п. слабым взрывом; перехватчик ведёт себя так же).
+     * Действует и на взрыв при сбитии дрона.
+     */
+    override fun buildExplosion(vec3: Vec3): CustomExplosion.Builder =
+        super.buildExplosion(vec3)
+            .protectRedstone(true)
+            // Звук и частицы взрыва — ровно как у гранаты M67 (независимо от радиуса взрыва перехватчика в конфиге)
+            .withParticleType(
+                ParticleTool.particleTypeForRadius(ExplosionConfig.M67_GRENADE_EXPLOSION_RADIUS.get().toFloat())
+            )
+
+    private fun detonate() {
+        causeExplode(position())
+        causeRangedEffects(position())
+        this.discard()
+    }
+
+    // ---------------------------------------------------------------- NBT
+
+    override fun addAdditionalSaveData(compound: CompoundTag) {
+        super.addAdditionalSaveData(compound)
+        compound.putString("TargetUuid", targetUuid)
+        compound.putInt("TargetMode", targetMode)
+        compound.putBoolean("Falling", falling)
+        // состояние захвата: после загрузки мира звук захвата не повторяется, а разворот не начинается заново
+        compound.putString("LockedUuid", lockedUuid)
+        compound.putInt("LockTicks", lockTicks)
+    }
+
+    override fun readAdditionalSaveData(compound: CompoundTag) {
+        super.readAdditionalSaveData(compound)
+        if (compound.contains("TargetUuid")) targetUuid = compound.getString("TargetUuid")
+        if (compound.contains("TargetMode")) setTargetMode(compound.getInt("TargetMode"))
+        if (compound.contains("Falling")) falling = compound.getBoolean("Falling")
+        if (compound.contains("LockedUuid")) lockedUuid = compound.getString("LockedUuid")
+        if (compound.contains("LockTicks")) lockTicks = compound.getInt("LockTicks")
+    }
+
+    companion object {
+        @JvmField
+        val FALLING: EntityDataAccessor<Boolean> =
+            SynchedEntityData.defineId(InterceptorDroneEntity::class.java, EntityDataSerializers.BOOLEAN)
+
+        @JvmField
+        val LOCK_TARGET_ID: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(InterceptorDroneEntity::class.java, EntityDataSerializers.INT)
+
+        @JvmField
+        val OWNER_ID: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(InterceptorDroneEntity::class.java, EntityDataSerializers.INT)
+
+        @JvmField
+        val TARGET_MODE_DATA: EntityDataAccessor<Int> =
+            SynchedEntityData.defineId(InterceptorDroneEntity::class.java, EntityDataSerializers.INT)
+
+        /** Режимы выбора целей, сохраняются в NBT перехватчика. */
+        const val TARGET_MODE_ALL = 0
+        const val TARGET_MODE_NEAREST = 1
+        const val TARGET_MODE_FASTEST = 2
+
+        /** Последний (по номеру) допустимый режим */
+        const val TARGET_MODE_LAST = TARGET_MODE_FASTEST
+
+        /** Ключ локализации названия режима выбора цели */
+        @JvmStatic
+        fun targetModeKey(mode: Int): String = when (mode) {
+            TARGET_MODE_NEAREST -> "tooltip.superbwarfare.interceptor.mode.nearest"
+            TARGET_MODE_FASTEST -> "tooltip.superbwarfare.interceptor.mode.fastest"
+            else -> "tooltip.superbwarfare.interceptor.mode.all"
+        }
+
+        /** Поиск цели: раз в сколько тиков звучит тихий «пинг», его громкость и тон */
+        const val SEARCH_BLIP_INTERVAL = 16
+        const val SEARCH_BLIP_VOLUME = 0.25f
+        const val SEARCH_BLIP_PITCH = 0.6f
+
+        /** Сопровождение цели: интервал писка (тики) у дальней и у ближней границы и дистанция «далеко» (блоки) */
+        const val BEEP_MAX_INTERVAL = 10.0
+        const val BEEP_MIN_INTERVAL = 2.0
+        const val BEEP_FAR_DISTANCE = 40.0
+
+        /** Здоровье дрона-перехватчика (сбивается оружием мода) */
+        val MAX_HEALTH: Float get() = InterceptorConfig.MAX_HEALTH.get().toFloat()
+
+        /** Размер модели: ширина/высота ~0.64, длина ~1.34 блока (полуразмеры для хитбокса) */
+        const val HALF_WIDTH = 0.32
+        const val HALF_LENGTH = 0.67
+
+        /** Зона поиска: по длине и ширине (радиус от дрона), в блоках */
+        val SEARCH_RADIUS_H: Double get() = InterceptorConfig.SEARCH_RADIUS_H.get()
+
+        /** Зона поиска по высоте (вверх и вниз от дрона), в блоках */
+        val SEARCH_RADIUS_V: Double get() = InterceptorConfig.SEARCH_RADIUS_V.get()
+
+        /** Первые тики после пуска дрон просто вылетает из пусковой */
+        const val SEARCH_DELAY = 4
+
+        /** Как часто искать цель (тики) */
+        val SEARCH_INTERVAL: Int get() = InterceptorConfig.SEARCH_INTERVAL.get()
+
+        /** Если за это время цели нет — дрон падает (тики с момента пуска, 2,75 с; последние [SPUTTER_TICKS] тиков мотор «чихает») */
+        val SEARCH_TIMEOUT: Int get() = InterceptorConfig.SEARCH_TIMEOUT.get()
+
+        /** Штраф за угол разворота: цель строго позади «стоит» на ANGLE_WEIGHT·дистанцию дороже цели строго впереди */
+        const val ANGLE_WEIGHT = 1.5
+
+        /** Бонус за сближение: блоков эффективной дистанции за 1 блок/тик скорости цели навстречу дрону */
+        const val CLOSING_WEIGHT = 10.0
+
+        /** Покачивание при поиске: амплитуда поворота (градусы за тик) и частота (рад/тик, период ≈ 20 тиков) */
+        const val WEAVE_RATE_DEG = 2.0
+        const val WEAVE_OMEGA = 0.314
+
+        /** Набор высоты при поиске: градусов подъёма курса за тик и предельный наклон вверх (градусы) */
+        const val CLIMB_DEG = 0.8
+        const val MAX_CLIMB_PITCH_DEG = 30.0
+
+        /** Сколько тиков до отказа мотора «чихает» и насколько (доля) падает скорость в самом конце */
+        const val SPUTTER_TICKS = 12
+        const val SPUTTER_DROP = 0.6
+
+        val CRUISE_SPEED: Double get() = InterceptorConfig.CRUISE_SPEED.get()
+        const val ACCELERATION = 0.12
+
+        /** Максимальный поворот курса за тик (градусы): 14°/тик ≈ 280°/с, радиус разворота ≈ 7 блоков */
+        val MAX_TURN_DEG: Double get() = InterceptorConfig.MAX_TURN_DEG.get()
+
+        /** Максимальный поворот за тик в момент захвата (градусы): дальше растёт до [MAX_TURN_DEG] */
+        const val START_TURN_DEG = 5.0
+
+        /** За сколько тиков после захвата манёвренность вырастает от [START_TURN_DEG] до [MAX_TURN_DEG] */
+        const val TURN_RAMP_TICKS = 14
+
+        /** Коэффициент пропорциональной навигации (поправка за поворот линии визирования) */
+        const val PN_GAIN = 3.0
+        const val LEAD_FACTOR = 0.8
+
+        /** Максимальная длина упреждения (блоки) */
+        const val MAX_LEAD = 12.0
+
+        /** Дистанция до цели, с которой срабатывает взрыватель (блоки) */
+        const val FUSE_DISTANCE = 1.6
+
+        /** Частиц во вспышке при захвате цели */
+        const val LOCK_PARTICLES = 10
+
+        /**
+         * Неконтактный взрыватель: если дрон ближе этой дистанции (блоки) и расстояние до цели
+         * начало расти — он подрывается в точке наибольшего сближения
+         */
+        const val PROXIMITY_FUSE_DISTANCE = 4.5
+
+        const val FALL_GRAVITY = 0.06f
+    }
+}

@@ -1,0 +1,296 @@
+package com.atsuishio.superbwarfare.item.misc
+
+import com.atsuishio.superbwarfare.client.animation.InterceptorHandMotion
+import com.atsuishio.superbwarfare.client.animation.InterceptorReloadPose
+import com.atsuishio.superbwarfare.client.renderer.item.InterceptorItemRenderer
+import com.atsuishio.superbwarfare.config.server.InterceptorConfig
+import com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneEntity
+import com.atsuishio.superbwarfare.init.ModItems
+import com.atsuishio.superbwarfare.init.ModSounds
+import net.minecraft.client.model.HumanoidModel
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.server.level.ServerPlayer
+import net.minecraft.world.level.entity.EntityTypeTest
+import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer
+import net.minecraft.world.entity.LivingEntity
+import net.minecraft.sounds.SoundSource
+import net.minecraft.world.InteractionHand
+import net.minecraft.world.InteractionResultHolder
+import net.minecraft.world.entity.Entity
+import net.minecraft.ChatFormatting
+import net.minecraft.network.chat.Component
+import net.minecraft.world.entity.player.Player
+import net.minecraft.world.item.Item
+import net.minecraft.world.item.ItemStack
+import net.minecraft.world.item.TooltipFlag
+import net.minecraft.world.level.Level
+import net.minecraftforge.client.extensions.common.IClientItemExtensions
+import software.bernie.geckolib.animatable.GeoItem
+import software.bernie.geckolib.constant.DataTickets
+import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache
+import software.bernie.geckolib.core.animation.AnimatableManager
+import software.bernie.geckolib.core.animation.AnimationController
+import software.bernie.geckolib.core.animation.AnimationState
+import software.bernie.geckolib.core.animation.RawAnimation
+import software.bernie.geckolib.core.`object`.PlayState
+import software.bernie.geckolib.util.GeckoLibUtil
+import java.util.function.Consumer
+
+/**
+ * Пусковая с дроном-перехватчиком. ПКМ -> дрон улетает, модель меняется на пустую пусковую (она остаётся в руках).
+ * Перезарядка — клавиша R (общий [com.atsuishio.superbwarfare.network.message.send.ReloadMessage]): пока не пройдёт
+ * [RELOAD_TICKS] тиков, пусковая должна оставаться в основной руке; из инвентаря берётся один предмет
+ * [ModItems.INTERCEPTOR_DRONE] (в творческом режиме не нужен).
+ */
+open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
+    private val cache: AnimatableInstanceCache = GeckoLibUtil.createInstanceCache(this)
+
+    override fun initializeClient(consumer: Consumer<IClientItemExtensions>) {
+        super.initializeClient(consumer)
+        consumer.accept(object : IClientItemExtensions {
+            private val renderer: BlockEntityWithoutLevelRenderer = InterceptorItemRenderer()
+
+            override fun getCustomRenderer(): BlockEntityWithoutLevelRenderer = renderer
+
+            private val reloadPose = InterceptorReloadPose.POSE
+
+            // Поза рук как у пистолетов мода (см. PoseTool): целится двумя руками,
+            // при спринте на земле — поза «заряженного арбалета»
+            override fun getArmPose(entity: LivingEntity, hand: InteractionHand, stack: ItemStack): HumanoidModel.ArmPose =
+                if (isReloading(stack)) reloadPose
+                else if (entity.isSprinting && entity.onGround()) HumanoidModel.ArmPose.CROSSBOW_CHARGE
+                else HumanoidModel.ArmPose.BOW_AND_ARROW
+        })
+    }
+
+    protected open fun predicate(state: AnimationState<InterceptorItem>): PlayState {
+        val stack = state.getData(DataTickets.ITEMSTACK)
+        if (stack != null && isReloading(stack)) {
+            return state.setAndContinue(
+                RawAnimation.begin().thenPlay("animation.interceptor.reload").thenLoop("animation.interceptor.idle")
+            )
+        }
+        if (stack != null && isLaunched(stack)) {
+            // fire — только сразу после выстрела, а не при каждом доставании пустой пусковой
+            val sinceLaunch = InterceptorHandMotion.clientGameTime() - (stack.tag?.getLong(TAG_LAUNCH_TIME) ?: 0L)
+            if (sinceLaunch >= FIRE_TICKS) {
+                return state.setAndContinue(RawAnimation.begin().thenLoop("animation.interceptor.launched"))
+            }
+            return state.setAndContinue(
+                RawAnimation.begin().thenPlay("animation.interceptor.fire").thenLoop("animation.interceptor.launched")
+            )
+        }
+        return state.setAndContinue(
+            RawAnimation.begin().thenLoop("animation.interceptor.idle")
+        )
+    }
+
+    override fun registerControllers(data: AnimatableManager.ControllerRegistrar) {
+        data.add(AnimationController(this, "controller", 0) { predicate(it) })
+    }
+
+    override fun getAnimatableInstanceCache(): AnimatableInstanceCache = cache
+
+    override fun appendHoverText(stack: ItemStack, level: Level?, list: MutableList<Component>, flag: TooltipFlag) {
+        super.appendHoverText(stack, level, list, flag)
+        if (!isEmpty(stack)) {
+            list.add(Component.translatable("tooltip.superbwarfare.interceptor.launch").withStyle(ChatFormatting.GRAY))
+        }
+        list.add(Component.translatable("tooltip.superbwarfare.interceptor.reload").withStyle(ChatFormatting.GRAY))
+        val mode = (stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
+            .coerceIn(InterceptorDroneEntity.TARGET_MODE_ALL, InterceptorDroneEntity.TARGET_MODE_LAST)
+        list.add(Component.translatable("tooltip.superbwarfare.interceptor.priority", targetModeName(mode)).withStyle(ChatFormatting.YELLOW))
+        list.add(Component.translatable("tooltip.superbwarfare.interceptor.scroll_hint").withStyle(ChatFormatting.DARK_GRAY))
+        list.add(Component.translatable("tooltip.superbwarfare.interceptor.need_drone").withStyle(ChatFormatting.DARK_GRAY))
+    }
+
+    /** Сколько дронов-перехватчиков этого игрока сейчас летает (во всех измерениях сервера) */
+    private fun countActiveDrones(player: ServerPlayer): Int {
+        var count = 0
+        for (serverLevel in player.server.allLevels) {
+            count += serverLevel.getEntities(EntityTypeTest.forClass(InterceptorDroneEntity::class.java)) {
+                it.isAlive && it.owner === player
+            }.size
+        }
+        return count
+    }
+
+    /** Пусковая без дрона: после выстрела (метка [TAG_LAUNCHED]); у [InterceptorLauncherItem] всегда */
+    protected open fun isEmpty(stack: ItemStack): Boolean = isLaunched(stack)
+
+    override fun use(level: Level, player: Player, hand: InteractionHand): InteractionResultHolder<ItemStack> {
+        val stack = player.getItemInHand(hand)
+        if (isEmpty(stack) || isReloading(stack)) return InteractionResultHolder.fail(stack)
+
+        // Лимит одновременно летящих дронов проверяет только сервер. Клиент уже мог поставить метку «выстрелено»
+        // (чтобы модель менялась сразу), поэтому при отказе сервер заново отправляет клиенту содержимое инвентаря.
+        if (!level.isClientSide && player is ServerPlayer) {
+            val limit = InterceptorConfig.MAX_ACTIVE_PER_PLAYER.get()
+            if (limit > 0 && countActiveDrones(player) >= limit) {
+                player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.limit", limit), true)
+                player.containerMenu.sendAllDataToRemote()
+                return InteractionResultHolder.fail(stack)
+            }
+        }
+
+        // Метка ставится и на клиенте, и на сервере, чтобы модель сменилась сразу
+        stack.orCreateTag.putBoolean(TAG_LAUNCHED, true)
+        stack.orCreateTag.putLong(TAG_LAUNCH_TIME, level.gameTime)
+
+        if (!level.isClientSide) {
+            val look = player.lookAngle
+            val drone = InterceptorDroneEntity(player, level)
+            drone.setTargetMode(stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
+            val pos = player.eyePosition.add(look.scale(0.8)).add(0.0, -0.2, 0.0)
+            drone.moveTo(pos.x, pos.y, pos.z, player.yRot, player.xRot)
+            drone.yRotO = drone.yRot
+            drone.xRotO = drone.xRot
+            drone.deltaMovement = look.scale(LAUNCH_SPEED)
+            level.addFreshEntity(drone)
+
+            level.playSound(
+                null, player.x, player.y, player.z,
+                ModSounds.INTERCEPTOR_LAUNCH_ENGINE.get(), SoundSource.PLAYERS, 0.8f, 1.0f
+            )
+        }
+        return InteractionResultHolder.success(stack)
+    }
+
+    /** Установка режима выбора цели по прокрутке колёсика мыши (вызывается серверным пакетом). */
+    fun changeTargetMode(player: Player, stack: ItemStack, direction: Int) {
+        if (player.level().isClientSide || direction == 0) return
+        // защита от спама пакетами: не чаще раза в MODE_CHANGE_COOLDOWN тиков на игрока
+        val now = player.level().gameTime
+        val last = lastModeChange[player.uuid]
+        if (last != null && now - last in 0 until MODE_CHANGE_COOLDOWN) return
+        lastModeChange[player.uuid] = now
+        val current = (stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
+            .coerceIn(InterceptorDroneEntity.TARGET_MODE_ALL, InterceptorDroneEntity.TARGET_MODE_LAST)
+        val count = InterceptorDroneEntity.TARGET_MODE_LAST - InterceptorDroneEntity.TARGET_MODE_ALL + 1
+        val next = Math.floorMod(current - InterceptorDroneEntity.TARGET_MODE_ALL + Integer.signum(direction), count) + InterceptorDroneEntity.TARGET_MODE_ALL
+        stack.orCreateTag.putInt(TAG_TARGET_MODE, next)
+        player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.mode_changed", targetModeName(next)), true)
+    }
+
+    private fun targetModeName(mode: Int): Component =
+        Component.translatable(InterceptorDroneEntity.targetModeKey(mode))
+
+    /** Клавиша R (сервер): начать перезарядку основной руки. Вызывается из ReloadMessage. */
+    fun tryReload(player: Player, stack: ItemStack) {
+        if (!isEmpty(stack) || isReloading(stack)) return
+        if (!player.isCreative && findDrone(player) == null) {
+            player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.no_drone"), true)
+            return
+        }
+        val tag = stack.orCreateTag
+        tag.putBoolean(TAG_RELOADING, true)
+        tag.putLong(TAG_RELOAD_START, player.level().gameTime)
+        tag.putInt(TAG_RELOAD_STAGE, 0)
+        player.level().playSound(
+            null, player.x, player.y, player.z,
+            ModSounds.INTERCEPTOR_RELOAD_START.get(), SoundSource.PLAYERS, 0.9f, 1.0f
+        )
+    }
+
+    override fun inventoryTick(stack: ItemStack, level: Level, entity: Entity, slot: Int, selected: Boolean) {
+        super.inventoryTick(stack, level, entity, slot, selected)
+        // свой ID у каждого стака, иначе все пусковые делят одно состояние анимации
+        if (level is ServerLevel) GeoItem.getOrAssignId(stack, level)
+        if (level.isClientSide || !isReloading(stack)) return
+        val tag = stack.tag ?: return
+        val player = entity as? Player
+
+        // Убрал из руки — перезарядка отменяется
+        if (player == null || !selected) {
+            cancelReload(stack)
+            player?.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.reload_cancelled"), true)
+            return
+        }
+
+        val elapsed = level.gameTime - tag.getLong(TAG_RELOAD_START)
+
+        // 1) дрон влетает в кадр (анимация: появляется на 0.3 с и летит к пусковой)
+        if (tag.getInt(TAG_RELOAD_STAGE) < 1 && elapsed >= ARRIVE_TICK) {
+            tag.putInt(TAG_RELOAD_STAGE, 1)
+            level.playSound(
+                null, player.x, player.y, player.z,
+                ModSounds.INTERCEPTOR_DRONE_ARRIVE.get(), SoundSource.PLAYERS, 0.9f, 1.0f
+            )
+        }
+
+        // 2) дрон встал на место — лязг
+        if (tag.getInt(TAG_RELOAD_STAGE) < 2 && elapsed >= CLICK_TICK) {
+            tag.putInt(TAG_RELOAD_STAGE, 2)
+            level.playSound(
+                null, player.x, player.y, player.z,
+                ModSounds.INTERCEPTOR_RELOAD_DOCK.get(), SoundSource.PLAYERS, 1.0f, 1.0f
+            )
+        }
+
+        // 3) всё встало и успокоилось — щелчок готовности
+        if (tag.getInt(TAG_RELOAD_STAGE) < 3 && elapsed >= READY_TICK) {
+            tag.putInt(TAG_RELOAD_STAGE, 3)
+            level.playSound(
+                null, player.x, player.y, player.z,
+                ModSounds.INTERCEPTOR_RELOAD_READY.get(), SoundSource.PLAYERS, 0.8f, 1.0f
+            )
+        }
+
+        if (elapsed >= RELOAD_TICKS) {
+            if (!player.isCreative) {
+                val ammo = findDrone(player)
+                if (ammo == null) {
+                    // дрон успели убрать из инвентаря
+                    cancelReload(stack)
+                    player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.no_drone"), true)
+                    return
+                }
+                ammo.shrink(1)
+            }
+            finishReload(player, stack)
+        }
+    }
+
+    protected open fun finishReload(player: Player, stack: ItemStack) {
+        cancelReload(stack)
+        stack.removeTagKey(TAG_LAUNCHED)
+    }
+
+    private fun cancelReload(stack: ItemStack) {
+        stack.removeTagKey(TAG_RELOADING)
+        stack.removeTagKey(TAG_RELOAD_START)
+        stack.removeTagKey(TAG_RELOAD_STAGE)
+    }
+
+    private fun findDrone(player: Player): ItemStack? =
+        player.inventory.items.firstOrNull { !it.isEmpty && it.`is`(ModItems.INTERCEPTOR_DRONE.get()) }
+
+    // Смена NBT (Launched) не должна запускать анимацию «доставания» предмета
+    override fun shouldCauseReequipAnimation(oldStack: ItemStack, newStack: ItemStack, slotChanged: Boolean): Boolean {
+        return slotChanged || oldStack.item != newStack.item
+    }
+
+    companion object {
+        /** Минимальный интервал между сменами режима одним игроком (тики); обращения только с серверного потока */
+        const val MODE_CHANGE_COOLDOWN = 2L
+        private val lastModeChange = HashMap<java.util.UUID, Long>()
+
+        const val TAG_LAUNCHED = "InterceptorLaunched"
+        const val TAG_TARGET_MODE = "InterceptorTargetMode"
+        const val TAG_RELOADING = "InterceptorReloading"
+        const val TAG_LAUNCH_TIME = "InterceptorLaunchTime"
+        const val FIRE_TICKS = 18L // 0.9 c, как длина animation.interceptor.fire
+        const val DRONE_GONE_TICKS = 4L // 0.2 c: дрон в модели вылетел из кадра (конец движения в animation.interceptor.fire), кость скрывается
+        const val TAG_RELOAD_START = "InterceptorReloadStart"
+        const val TAG_RELOAD_STAGE = "InterceptorReloadStage" // 0 — идёт, 1 — сыгран влёт дрона, 2 — сыгран лязг посадки
+        const val RELOAD_TICKS = 68L // 3.4 c, как длина animation.interceptor.reload
+        const val ARRIVE_TICK = 11L // 0.55 c: рука взяла дрон из инвентаря (дрон появляется в руке)
+        const val CLICK_TICK = 43L // 2.15 c: звук посадки стартует за 0.15 с до пика, пик на 2.3 c — первое прижатие
+        const val READY_TICK = 64L // 3.2 c: рука отпустила и вернулась на рукоять — щелчок готовности
+        const val LAUNCH_SPEED = 1.2
+
+        fun isLaunched(stack: ItemStack) = stack.tag?.getBoolean(TAG_LAUNCHED) == true
+
+        fun isReloading(stack: ItemStack) = stack.tag?.getBoolean(TAG_RELOADING) == true
+    }
+}

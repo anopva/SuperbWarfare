@@ -3,6 +3,7 @@ package com.atsuishio.superbwarfare.mixins;
 import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity;
 import com.atsuishio.superbwarfare.item.curio.ParachuteItem;
 import com.atsuishio.superbwarfare.item.gun.GunItem;
+import com.atsuishio.superbwarfare.item.misc.InterceptorItem;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.util.Mth;
@@ -129,7 +130,7 @@ public abstract class HumanoidModelMixin {
         }
 
         // 趴下持枪
-        if (livingEntity.getMainHandItem().getItem() instanceof GunItem && livingEntity.getPose() == Pose.SWIMMING && !livingEntity.isSwimming()) {
+        if ((livingEntity.getMainHandItem().getItem() instanceof GunItem || livingEntity.getMainHandItem().getItem() instanceof InterceptorItem) && livingEntity.getPose() == Pose.SWIMMING && !livingEntity.isSwimming()) {
             this.hat.xRot = (livingEntity.getViewXRot(1) - 90) * Mth.DEG_TO_RAD;
             this.head.xRot = (livingEntity.getViewXRot(1) - 90) * Mth.DEG_TO_RAD;
             this.hat.yRot = 0;

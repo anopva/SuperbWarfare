@@ -307,6 +307,137 @@ class ModItemModelProvider(output: PackOutput, existingFileHelper: ExistingFileH
         evenSimplerBlockItem(ModBlocks.CREATIVE_SUPERB_ITEM_INTERFACE)
         evenSimplerBlockItem(ModBlocks.BIOGAS_GENERATOR)
         simpleItem(ModItems.FUMO_25)
+
+        // Предметы перехватчика: рисуются GeckoLib-рендерером (builtin/entity), здесь только display
+        entityRenderedItem(
+            ModItems.INTERCEPTOR,
+            ItemDisplayContext.THIRD_PERSON_RIGHT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-1.25f, -1.9f, 2.09f),
+                floatArrayOf(0.7f, 0.7f, 0.7f)
+            ),
+            ItemDisplayContext.THIRD_PERSON_LEFT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, 1.0f, -2.0f),
+                floatArrayOf(0.45f, 0.45f, 0.45f)
+            ),
+            ItemDisplayContext.FIRST_PERSON_RIGHT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-7.75f, 2.21f, 1.49f),
+                floatArrayOf(1.0f, 1.0f, 1.0f)
+            ),
+            ItemDisplayContext.FIRST_PERSON_LEFT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-3.0f, -2.0f, -3.0f),
+                floatArrayOf(0.7f, 0.7f, 0.7f)
+            ),
+            ItemDisplayContext.GUI to ItemTransformData(
+                floatArrayOf(20.0f, 140.0f, 0.0f),
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.5f, 0.5f, 0.5f)
+            ),
+            ItemDisplayContext.GROUND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, 3.0f, 0.0f),
+                floatArrayOf(0.35f, 0.35f, 0.35f)
+            ),
+            ItemDisplayContext.FIXED to ItemTransformData(
+                floatArrayOf(0.0f, 90.0f, 0.0f),
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.5f, 0.5f, 0.5f)
+            ),
+            ItemDisplayContext.HEAD to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, 6.5f, 0.0f),
+                floatArrayOf(0.6f, 0.6f, 0.6f)
+            )
+        )
+        entityRenderedItem(
+            ModItems.INTERCEPTOR_LAUNCHER,
+            ItemDisplayContext.THIRD_PERSON_RIGHT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-1.25f, -1.9f, 2.09f),
+                floatArrayOf(0.7f, 0.7f, 0.7f)
+            ),
+            ItemDisplayContext.THIRD_PERSON_LEFT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, 3.311f, -1.973f),
+                floatArrayOf(0.45f, 0.45f, 0.45f)
+            ),
+            ItemDisplayContext.FIRST_PERSON_RIGHT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-7.75f, 2.21f, 1.49f),
+                floatArrayOf(1.0f, 1.0f, 1.0f)
+            ),
+            ItemDisplayContext.FIRST_PERSON_LEFT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-3.0f, 1.594f, -2.958f),
+                floatArrayOf(0.7f, 0.7f, 0.7f)
+            ),
+            ItemDisplayContext.GUI to ItemTransformData(
+                floatArrayOf(20.0f, 140.0f, 0.0f),
+                floatArrayOf(1.527f, -0.764f, -2.215f),
+                floatArrayOf(0.6f, 0.6f, 0.6f)
+            ),
+            ItemDisplayContext.GROUND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, 4.797f, 0.021f),
+                floatArrayOf(0.35f, 0.35f, 0.35f)
+            ),
+            ItemDisplayContext.FIXED to ItemTransformData(
+                floatArrayOf(0.0f, 90.0f, 0.0f),
+                floatArrayOf(0.03f, 2.567f, 0.0f),
+                floatArrayOf(0.5f, 0.5f, 0.5f)
+            ),
+            ItemDisplayContext.HEAD to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, 9.581f, 0.036f),
+                floatArrayOf(0.6f, 0.6f, 0.6f)
+            )
+        )
+        entityRenderedItem(
+            ModItems.INTERCEPTOR_DRONE,
+            ItemDisplayContext.THIRD_PERSON_RIGHT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-1.25f, -6.354f, 2.09f),
+                floatArrayOf(0.7f, 0.7f, 0.7f)
+            ),
+            ItemDisplayContext.THIRD_PERSON_LEFT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, -1.863f, -2.0f),
+                floatArrayOf(0.45f, 0.45f, 0.45f)
+            ),
+            ItemDisplayContext.FIRST_PERSON_RIGHT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-7.75f, -4.152f, 1.49f),
+                floatArrayOf(1.0f, 1.0f, 1.0f)
+            ),
+            ItemDisplayContext.FIRST_PERSON_LEFT_HAND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(-3.0f, -6.454f, -3.0f),
+                floatArrayOf(0.7f, 0.7f, 0.7f)
+            ),
+            ItemDisplayContext.GUI to ItemTransformData(
+                floatArrayOf(20.0f, 140.0f, 0.0f),
+                floatArrayOf(1.253f, -6.046f, -3.79f),
+                floatArrayOf(0.5f, 0.5f, 0.5f)
+            ),
+            ItemDisplayContext.GROUND to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, 0.773f, 0.0f),
+                floatArrayOf(0.35f, 0.35f, 0.35f)
+            ),
+            ItemDisplayContext.FIXED to ItemTransformData(
+                floatArrayOf(0.0f, 90.0f, 0.0f),
+                floatArrayOf(0.0f, -3.181f, 0.0f),
+                floatArrayOf(0.5f, 0.5f, 0.5f)
+            ),
+            ItemDisplayContext.HEAD to ItemTransformData(
+                floatArrayOf(0.0f, 0.0f, 0.0f),
+                floatArrayOf(0.0f, 2.683f, 0.0f),
+                floatArrayOf(0.6f, 0.6f, 0.6f)
+            )
+        )
     }
 
     private fun simpleMaterials(materials: Materials) {
@@ -372,6 +503,28 @@ class ModItemModelProvider(output: PackOutput, existingFileHelper: ExistingFileH
             .perspective(ItemDisplayContext.GUI, icon)
             .texture("particle", modLoc("item/" + name + "_icon"))
             .end()
+    }
+
+
+    private class ItemTransformData(val rotation: FloatArray, val translation: FloatArray, val scale: FloatArray)
+
+    /** Предмет, который целиком рисуется своим рендерером (GeckoLib): builtin/entity + настройки display */
+    private fun entityRenderedItem(
+        item: RegistryObject<Item>,
+        vararg transforms: Pair<ItemDisplayContext, ItemTransformData>
+    ): ItemModelBuilder {
+        val builder = getBuilder(item.id.path)
+            .parent(UncheckedModelFile("builtin/entity"))
+            .guiLight(BlockModel.GuiLight.FRONT)
+        val display = builder.transforms()
+        for ((context, t) in transforms) {
+            display.transform(context)
+                .rotation(t.rotation[0], t.rotation[1], t.rotation[2])
+                .translation(t.translation[0], t.translation[1], t.translation[2])
+                .scale(t.scale[0], t.scale[1], t.scale[2])
+                .end()
+        }
+        return display.end()
     }
 
     @JvmOverloads

@@ -3,6 +3,7 @@ package com.atsuishio.superbwarfare.mixins;
 import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity;
 import com.atsuishio.superbwarfare.init.ModItems;
 import com.atsuishio.superbwarfare.item.gun.GunItem;
+import com.atsuishio.superbwarfare.item.misc.InterceptorItem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.layers.ItemInHandLayer;
@@ -32,7 +33,7 @@ public class ItemInHandLayerMixin {
             }
             if (arm == HumanoidArm.LEFT) {
                 ItemStack mainHand = entity.getMainHandItem();
-                if (mainHand.getItem() instanceof GunItem || mainHand.is(ModItems.LUNGE_MINE.get())) {
+                if (mainHand.getItem() instanceof GunItem || mainHand.getItem() instanceof InterceptorItem || mainHand.is(ModItems.LUNGE_MINE.get())) {
                     ci.cancel();
                 }
             }

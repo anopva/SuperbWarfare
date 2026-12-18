@@ -4,6 +4,7 @@ import com.atsuishio.superbwarfare.data.gun.GunData.Companion.from
 import com.atsuishio.superbwarfare.entity.vehicle.base.VehicleEntity
 import com.atsuishio.superbwarfare.event.GunEventHandler.tryStartReload
 import com.atsuishio.superbwarfare.item.gun.GunItem
+import com.atsuishio.superbwarfare.item.misc.InterceptorItem
 import com.atsuishio.superbwarfare.network.PayloadContext
 import com.atsuishio.superbwarfare.network.ServerPacketPayload
 
@@ -18,7 +19,12 @@ object ReloadMessage : ServerPacketPayload() {
         }
 
         val stack = player.mainHandItem
-        if (stack.item !is GunItem) return
+        val item = stack.item
+        if (item is InterceptorItem) {
+            item.tryReload(player, stack)
+            return
+        }
+        if (item !is GunItem) return
         tryStartReload(player, from(stack))
     }
 }

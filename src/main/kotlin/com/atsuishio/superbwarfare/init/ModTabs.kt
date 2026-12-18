@@ -96,9 +96,19 @@ object ModTabs {
             .icon { ItemStack(ModItems.TARGET_DEPLOYER.get()) }
             .withTabsBefore(AMMO_TAB.getKey())
             .displayItems { param: CreativeModeTab.ItemDisplayParameters, output: CreativeModeTab.Output ->
+                // Перехватчик показываем сразу после монитора, а не в общем порядке регистрации
+                val interceptorItems = listOf<Item>(
+                    ModItems.INTERCEPTOR.get(),
+                    ModItems.INTERCEPTOR_LAUNCHER.get(),
+                    ModItems.INTERCEPTOR_DRONE.get()
+                )
                 ModItems.ITEMS.getEntries().forEach {
                     val item = it.get()
+                    if (item in interceptorItems) return@forEach
                     output.accept(item)
+                    if (item === ModItems.MONITOR.get()) {
+                        interceptorItems.forEach { output.accept(it) }
+                    }
                     if (item === ModItems.ARMOR_PLATE.get()) {
                         output.accept(ArmorPlateItem.getInfiniteInstance())
                     }

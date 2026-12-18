@@ -228,6 +228,12 @@ object ModEntities {
     val SWARM_DRONE = register("swarm_drone", fastProjectile(::SwarmDroneEntity).fireImmune().sized(0.5f, 0.5f))
 
     @JvmField
+    val INTERCEPTOR_DRONE = register(
+        "interceptor_drone",
+        fastProjectile(::InterceptorDroneEntity).fireImmune().sized(0.64f, 0.64f).setTrackingRange(128)
+    )
+
+    @JvmField
     val MK_82 = register("mk_82", fastProjectile(::Mk82Entity).sized(0.8f, 0.8f))
 
     @JvmField

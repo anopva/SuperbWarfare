@@ -228,7 +228,8 @@ class ModItemTagProvider(
         this.tag(ModTags.Items.MACHINE_GUN).add(ModItems.MINIGUN.get(), ModItems.M_2_HB.get())
         this.tag(ModTags.Items.LAUNCHER).add(
             ModItems.RPG.get(), ModItems.JAVELIN.get(), ModItems.IGLA_9K38.get(),
-            ModItems.M_79.get(), ModItems.SECONDARY_CATACLYSM.get(), ModItems.SUPER_STAR_SHOOTER.get()
+            ModItems.M_79.get(), ModItems.SECONDARY_CATACLYSM.get(), ModItems.SUPER_STAR_SHOOTER.get(),
+            ModItems.INTERCEPTOR.get(), ModItems.INTERCEPTOR_LAUNCHER.get()
         )
 
         this.tag(ModTags.Items.MILITARY_ARMOR).add(ModItems.RU_CHEST_6B43.get(), ModItems.US_CHEST_IOTV.get())

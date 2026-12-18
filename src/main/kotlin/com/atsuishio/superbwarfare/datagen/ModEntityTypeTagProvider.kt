@@ -37,6 +37,7 @@ class ModEntityTypeTagProvider(
             ModEntities.MK_84.get(),
             ModEntities.BOR_57.get(),
             ModEntities.SWARM_DRONE.get(),
+            ModEntities.INTERCEPTOR_DRONE.get(),
             ModEntities.WIRE_GUIDE_MISSILE.get(),
             ModEntities.RU_3M14_MISSILE.get()
         )

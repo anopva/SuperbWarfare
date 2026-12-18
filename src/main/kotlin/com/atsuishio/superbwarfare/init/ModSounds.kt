@@ -203,6 +203,14 @@ object ModSounds {
     @JvmField val WING_DRONE_ENGINE_LOOP_FAR = register("wing_drone_engine_loop_far")
     @JvmField val WING_DRONE_ENGINE_STOP = register("wing_drone_engine_stop")
     @JvmField val WING_DRONE_FLYBY = register("wing_drone_flyby")
+
+    // Дрон-перехватчик (пусковая)
+    @JvmField val INTERCEPTOR_RELOAD_START = register("interceptor_reload_start")
+    @JvmField val INTERCEPTOR_DRONE_ARRIVE = register("interceptor_drone_arrive")
+    @JvmField val INTERCEPTOR_RELOAD_DOCK = register("interceptor_reload_dock")
+    @JvmField val INTERCEPTOR_RELOAD_READY = register("interceptor_reload_ready")
+    @JvmField val INTERCEPTOR_LAUNCH_ENGINE = register("interceptor_launch_engine")
+    @JvmField val INTERCEPTOR_ENGINE_LOOP = register("interceptor_engine_loop")
     // @formatter:on
 
     fun register(name: String): RegistryObject<SoundEvent> =

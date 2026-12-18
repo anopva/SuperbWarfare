@@ -59,6 +59,7 @@ object ModEntityRenderers {
             registerEntityRenderer(ModEntities.YX_100.get(), ::Yx100Renderer)
             registerEntityRenderer(ModEntities.PRISM_TANK.get(), ::PrismTankRenderer)
             registerEntityRenderer(ModEntities.SWARM_DRONE.get(), ::BasicProjectileRenderer)
+            registerEntityRenderer(ModEntities.INTERCEPTOR_DRONE.get(), ::InterceptorDroneRenderer)
             registerEntityRenderer(ModEntities.HPJ_11.get(), ::Hpj11Renderer)
             registerEntityRenderer(ModEntities.A_10A.get(), ::A10Renderer)
             registerEntityRenderer(ModEntities.AIR_SHEEP.get(), ::AirSheepRenderer)

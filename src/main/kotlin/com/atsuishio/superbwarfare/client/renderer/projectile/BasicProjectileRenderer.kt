@@ -19,6 +19,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider
 import net.minecraft.client.renderer.texture.OverlayTexture
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.entity.Entity
+import net.minecraft.world.phys.Vec3
 
 open class BasicProjectileRenderer<T>(manager: EntityRendererProvider.Context) :
     EntityRenderer<T>(manager) where T : Entity, T : BasicGeoProjectileEntity {
@@ -41,6 +42,9 @@ open class BasicProjectileRenderer<T>(manager: EntityRendererProvider.Context) :
         return true
     }
 
+    /** Направление модели; наследники могут вернуть интерполированное между тиками */
+    protected open fun getRenderDirection(entity: T, partialTick: Float): Vec3 = entity.lookAngle
+
     override fun render(
         entity: T,
         yaw: Float,
@@ -61,9 +65,11 @@ open class BasicProjectileRenderer<T>(manager: EntityRendererProvider.Context) :
 
         poseStack.translate(0f, entity.bbHeight / 2, 0f)
 
+        val dir = getRenderDirection(entity, partialTick)
+
         // 十分鬼畜而神秘的写法，直接用yaw的话会导致弹体在+-180°偏航时抽搐，遂采用这种脱裤子放屁的写法
-        poseStack.mulPose(Axis.YP.rotationDegrees(VehicleVecUtils.getYRotFromVector(entity.lookAngle).toFloat()))
-        poseStack.mulPose(Axis.XP.rotationDegrees(-VehicleVecUtils.getXRotFromVector(entity.lookAngle).toFloat() + 180f))
+        poseStack.mulPose(Axis.YP.rotationDegrees(VehicleVecUtils.getYRotFromVector(dir).toFloat()))
+        poseStack.mulPose(Axis.XP.rotationDegrees(-VehicleVecUtils.getXRotFromVector(dir).toFloat() + 180f))
         poseStack.mulPose(Axis.ZP.rotationDegrees(180f))
 
         if (entity.getAnimationInstance() != null) {
