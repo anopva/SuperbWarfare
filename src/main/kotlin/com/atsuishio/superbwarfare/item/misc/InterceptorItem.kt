@@ -6,9 +6,15 @@ import com.atsuishio.superbwarfare.client.renderer.item.InterceptorItemRenderer
 import com.atsuishio.superbwarfare.config.server.InterceptorConfig
 import com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneEntity
 import com.atsuishio.superbwarfare.init.ModItems
+import com.atsuishio.superbwarfare.network.message.receive.InterceptorNoticeMessage as Notice
+import com.atsuishio.superbwarfare.tools.sendPacket
 import com.atsuishio.superbwarfare.init.ModSounds
 import net.minecraft.client.model.HumanoidModel
-import net.minecraft.network.protocol.game.ClientboundStopSoundPacket
+import com.atsuishio.superbwarfare.init.ModMobEffects
+import com.atsuishio.superbwarfare.network.message.receive.InterceptorSpinMessage
+import com.atsuishio.superbwarfare.tools.sendPacketToTrackingThis
+import net.minecraft.world.level.ClipContext
+import net.minecraft.world.phys.HitResult
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import com.atsuishio.superbwarfare.entity.projectile.InterceptorDroneWatchdog
@@ -135,19 +141,20 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     override fun canAttackBlock(state: BlockState, level: Level, pos: BlockPos, player: Player): Boolean = false
 
     /**
-     * Выстрел (ЛКМ): вызывается на клиенте (метка «выстрелено» ставится сразу, чтобы модель сменилась без задержки)
+     * Выстрел (ЛКМ): вызывается на клиенте (сразу начинается раскрутка)
      * и на сервере по пакету [com.atsuishio.superbwarfare.network.message.send.InterceptorFireMessage].
      * Возвращает true, если выстрел разрешён.
      */
     fun tryFire(level: Level, player: Player, stack: ItemStack): Boolean {
+        if (!canOperate(player, stack)) return false
         if (isEmpty(stack) || isReloading(stack) || isSpinningUp(stack)) return false
 
-        // Лимит одновременно летящих дронов проверяет только сервер. Клиент уже мог поставить метку «выстрелено»
-        // (чтобы модель менялась сразу), поэтому при отказе сервер заново отправляет клиенту содержимое инвентаря.
+        // Лимит одновременно летящих дронов проверяет только сервер. Клиент уже мог начать раскрутку
+        // локально, поэтому при отказе сервер заново отправляет клиенту содержимое инвентаря.
         if (!level.isClientSide && player is ServerPlayer) {
             val limit = InterceptorConfig.MAX_ACTIVE_PER_PLAYER.get()
             if (limit > 0 && InterceptorDroneWatchdog.atLimit(player, limit)) {
-                player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.limit", limit), true)
+                player.sendPacket(Notice(Notice.LIMIT, limit))
                 player.containerMenu.sendAllDataToRemote()
                 return false
             }
@@ -158,13 +165,8 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         stack.orCreateTag.putLong(TAG_SPINUP_START, level.gameTime)
 
         if (!level.isClientSide) {
-            // раскрутка винтов: звук длится ровно SPINUP_TICKS (2 с), как animation.interceptor.spinup.
-            // Стрелку (первый аргумент) сервер звук не шлёт: у него он уже играет локально и едет за ним
-            // (InterceptorSpinSoundInstance), остальные слышат его из точки нажатия.
-            level.playSound(
-                player, player.x, player.y, player.z,
-                ModSounds.INTERCEPTOR_SPINUP.get(), SoundSource.PLAYERS, 1.0f, 1.0f
-            )
+            actions[stack] = Action(player.uuid, level.gameTime)
+            player.sendPacketToTrackingThis(InterceptorSpinMessage(player.id))
         }
         return true
     }
@@ -174,33 +176,48 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         stopSpinUp(stack)
         stack.removeTagKey(TAG_SPINDOWN_START)
         stack.removeTagKey(TAG_SPINDOWN_BUCKET)
-        stack.orCreateTag.putBoolean(TAG_LAUNCHED, true)
-        stack.orCreateTag.putLong(TAG_LAUNCH_TIME, level.gameTime)
-
+        actions.remove(stack)
+        if (player is ServerPlayer) {
+            val limit = InterceptorConfig.MAX_ACTIVE_PER_PLAYER.get()
+            if (InterceptorDroneWatchdog.atLimit(player, limit)) {
+                player.sendPacket(Notice(Notice.LIMIT, limit))
+                return
+            }
+        }
         val look = player.lookAngle
         val drone = InterceptorDroneEntity(player, level)
         drone.setTargetMode(stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
         val pos = player.eyePosition.add(look.scale(0.8)).add(0.0, -0.2, 0.0)
+        val eye = player.eyePosition
+        val top = pos.add(0.0, 1.0, 0.0)
+        if (pos.y >= level.maxBuildHeight - 2.0 ||
+            level.clip(ClipContext(eye, pos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)).type != HitResult.Type.MISS ||
+            level.clip(ClipContext(pos, top, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)).type != HitResult.Type.MISS) {
+            player.sendPacket(Notice(Notice.BLOCKED, 0))
+            return
+        }
         drone.moveTo(pos.x, pos.y, pos.z, player.yRot, player.xRot)
         drone.yRotO = drone.yRot
         drone.xRotO = drone.xRot
-        drone.deltaMovement = look.scale(LAUNCH_SPEED)
-        level.addFreshEntity(drone)
-        // дрон отделился от пусковой: пуск. Стрелку не шлём: он играет его сам в момент отделения по локальным часам
-        // (InterceptorLaunchPrediction), остальные слышат серверный звук
-        level.playSound(
-            player, player.x, player.y, player.z,
-            ModSounds.INTERCEPTOR_LAUNCH_ENGINE.get(), SoundSource.PLAYERS, 0.8f, 1.0f
-        )
+        drone.deltaMovement = net.minecraft.world.phys.Vec3(0.0, LAUNCH_SPEED, 0.0)
+        if (!level.addFreshEntity(drone) || drone.isRemoved) {
+            player.sendPacket(Notice(Notice.FAILED, 0))
+            return
+        }
+        stack.orCreateTag.putBoolean(TAG_LAUNCHED, true)
+        stack.orCreateTag.putLong(TAG_LAUNCH_TIME, level.gameTime)
     }
 
-    /** Раскрутка прервана (убрали пусковую из руки): обрываем звук раскрутки у всех, кто его слышит */
-    private fun stopSpinSound(level: Level, player: Player) {
-        if (level !is ServerLevel) return
-        level.server.playerList.broadcast(
-            null, player.x, player.y, player.z, 64.0, level.dimension(),
-            ClientboundStopSoundPacket(ModSounds.INTERCEPTOR_SPINUP.id, SoundSource.PLAYERS)
-        )
+    private fun canOperate(player: Player, stack: ItemStack): Boolean =
+        player.mainHandItem === stack && player.isAlive && !player.isSpectator &&
+            !player.hasEffect(ModMobEffects.SHOCK.get())
+
+    // A saved or copied stack must never resume an old launch or spend ammo.
+    private fun continuing(player: Player, stack: ItemStack, now: Long): Boolean {
+        val action = actions[stack] ?: return false
+        if (action.owner != player.uuid || now - action.lastTick !in 0L..1L || !canOperate(player, stack)) return false
+        action.lastTick = now
+        return true
     }
 
     private fun stopSpinUp(stack: ItemStack) {
@@ -217,18 +234,18 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     /** Установка режима выбора цели по прокрутке колёсика мыши (вызывается серверным пакетом). */
     fun changeTargetMode(player: Player, stack: ItemStack, direction: Int) {
         if (player.level().isClientSide || direction == 0) return
-        if (!canChangeTargetMode(stack)) return
+        if (!canOperate(player, stack) || !canChangeTargetMode(stack)) return
         // защита от спама пакетами: не чаще раза в MODE_CHANGE_COOLDOWN тиков на игрока
         val now = player.level().gameTime
-        val last = lastModeChange[player.uuid]
+        val last = lastModeChange[player]
         if (last != null && now - last in 0 until MODE_CHANGE_COOLDOWN) return
-        lastModeChange[player.uuid] = now
+        lastModeChange[player] = now
         val current = (stack.tag?.getInt(TAG_TARGET_MODE) ?: InterceptorDroneEntity.TARGET_MODE_ALL)
             .coerceIn(InterceptorDroneEntity.TARGET_MODE_ALL, InterceptorDroneEntity.TARGET_MODE_LAST)
         val count = InterceptorDroneEntity.TARGET_MODE_LAST - InterceptorDroneEntity.TARGET_MODE_ALL + 1
         val next = Math.floorMod(current - InterceptorDroneEntity.TARGET_MODE_ALL + Integer.signum(direction), count) + InterceptorDroneEntity.TARGET_MODE_ALL
         stack.orCreateTag.putInt(TAG_TARGET_MODE, next)
-        player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.mode_changed", targetModeName(next)), true)
+        player.sendPacket(Notice(Notice.MODE, next))
     }
 
     private fun targetModeName(mode: Int): Component =
@@ -236,12 +253,14 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
 
     /** Клавиша R (сервер): начать перезарядку основной руки. Вызывается из ReloadMessage. */
     fun tryReload(player: Player, stack: ItemStack) {
+        if (player.level().isClientSide || !canOperate(player, stack)) return
         if (!isEmpty(stack) || isReloading(stack)) return
         if (!player.isCreative && findDrone(player) == null) {
-            player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.no_drone"), true)
+            player.sendPacket(Notice(Notice.EMPTY, 0))
             return
         }
         val tag = stack.orCreateTag
+        actions[stack] = Action(player.uuid, player.level().gameTime)
         tag.putBoolean(TAG_RELOADING, true)
         tag.putLong(TAG_RELOAD_START, player.level().gameTime)
         tag.putInt(TAG_RELOAD_STAGE, 0)
@@ -257,7 +276,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         if (level is ServerLevel) GeoItem.getOrAssignId(stack, level)
         if (!level.isClientSide && isSpinningUp(stack)) {
             val shooter = entity as? Player
-            if (shooter == null || !selected) {
+            if (shooter == null || !selected || !continuing(shooter, stack, level.gameTime)) {
                 // убрали из руки — раскрутка прерывается, дрон остаётся на пусковой
                 // запоминаем, до каких оборотов дошли: клиент по этому покажет спад винтов (spindown_N)
                 val elapsed = (level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: 0L)).coerceIn(0L, SPINUP_TICKS)
@@ -265,16 +284,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
                 val bucket = spinDownBucket(elapsed)
                 stack.orCreateTag.putInt(TAG_SPINDOWN_BUCKET, bucket)
                 stopSpinUp(stack)
-                if (shooter != null) {
-                    stopSpinSound(level, shooter)
-                    // спад звука вместе со спадом винтов; стрелку не шлём: у него он играется локально (InterceptorSpinSoundInstance)
-                    if (bucket >= 3) {
-                        level.playSound(
-                            shooter, shooter.x, shooter.y, shooter.z,
-                            ModSounds.INTERCEPTOR_SPINDOWN[bucket - 3].get(), SoundSource.PLAYERS, 1.0f, 1.0f
-                        )
-                    }
-                }
+                actions.remove(stack)
             } else if (level.gameTime - (stack.tag?.getLong(TAG_SPINUP_START) ?: 0L) >= SPINUP_TICKS) {
                 launchDrone(level, shooter, stack)
             }
@@ -285,9 +295,9 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         val player = entity as? Player
 
         // Убрал из руки — перезарядка отменяется
-        if (player == null || !selected) {
+        if (player == null || !selected || !continuing(player, stack, level.gameTime)) {
             cancelReload(stack)
-            player?.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.reload_cancelled"), true)
+            player?.sendPacket(Notice(Notice.CANCEL, 0))
             return
         }
 
@@ -326,7 +336,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
                 if (ammo == null) {
                     // дрон успели убрать из инвентаря
                     cancelReload(stack)
-                    player.displayClientMessage(Component.translatable("message.superbwarfare.interceptor.no_drone"), true)
+                    player.sendPacket(Notice(Notice.EMPTY, 0))
                     return
                 }
                 ammo.shrink(1)
@@ -338,9 +348,11 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     protected open fun finishReload(player: Player, stack: ItemStack) {
         cancelReload(stack)
         stack.removeTagKey(TAG_LAUNCHED)
+        stack.removeTagKey(TAG_LAUNCH_TIME)
     }
 
     private fun cancelReload(stack: ItemStack) {
+        actions.remove(stack)
         stack.removeTagKey(TAG_RELOADING)
         stack.removeTagKey(TAG_RELOAD_START)
         stack.removeTagKey(TAG_RELOAD_STAGE)
@@ -357,7 +369,9 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
     companion object {
         /** Минимальный интервал между сменами режима одним игроком (тики); обращения только с серверного потока */
         const val MODE_CHANGE_COOLDOWN = 2L
-        private val lastModeChange = HashMap<java.util.UUID, Long>()
+        private val lastModeChange = java.util.WeakHashMap<Player, Long>()
+        private class Action(val owner: java.util.UUID, var lastTick: Long)
+        private val actions = java.util.WeakHashMap<ItemStack, Action>()
 
         const val TAG_SPINUP = "InterceptorSpinup"
         const val TAG_SPINUP_START = "InterceptorSpinupStart"
@@ -375,7 +389,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         const val ARRIVE_TICK = 11L // 0.55 c: рука взяла дрон из инвентаря (дрон появляется в руке)
         const val CLICK_TICK = 43L // 2.15 c: звук посадки стартует за 0.15 с до пика, пик на 2.3 c — первое прижатие
         const val READY_TICK = 64L // 3.2 c: рука отпустила и вернулась на рукоять — щелчок готовности
-        /** Начальная скорость дрона при пуске (блоков за тик): дальше он разгоняется сам, см. InterceptorDroneEntity.LAUNCH_ACCELERATION и ACCELERATION */
+        /** Начальная скорость дрона при пуске (блоков за тик): дальше он разгоняется сам, см. InterceptorDroneEntity.ACCELERATION */
         const val LAUNCH_SPEED = 0.5
 
         /**
@@ -406,7 +420,7 @@ open class InterceptorItem : Item(Properties().stacksTo(1)), GeoItem {
         fun spinDownAnimation(stack: ItemStack): String? {
             val tag = stack.tag ?: return null
             val bucket = tag.getInt(TAG_SPINDOWN_BUCKET)
-            if (bucket < 3 || !tag.contains(TAG_SPINDOWN_START)) return null
+            if (bucket !in 3..10 || !tag.contains(TAG_SPINDOWN_START)) return null
             val since = InterceptorHandMotion.clientGameTime() - tag.getLong(TAG_SPINDOWN_START)
             if (since < 0 || since > SPINDOWN_TICKS) return null
             return "animation.interceptor.spindown_$bucket"

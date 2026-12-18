@@ -151,23 +151,22 @@ class InterceptorItemRenderer : GeoItemRenderer<InterceptorItem>(InterceptorItem
                 HAND_DRONE_APPEAR_TICK,
                 HAND_DRONE_APPEAR_TICKS
             )
-            if (appear <= 0.001f) {
-                return
-            } else {
-                bone.setHidden(false)
-                bone.setRotX(0f)
-                bone.setRotY(0f)
-                bone.setRotZ(0f)
-                bone.setPosX(0f)
-                // в третьем лице дрон слегка опускается на пусковую сверху — под такт движению руки («заносит» -> «опускает»)
+            if (appear <= 0.001f) return
+            withInterceptorIconPose(bone) {
                 bone.setPosY(HAND_DRONE_DROP * (1.0f - appear))
-                bone.setPosZ(0f)
                 val scale = HAND_DRONE_START_SCALE + (1.0f - HAND_DRONE_START_SCALE) * appear
                 bone.setScaleX(scale)
                 bone.setScaleY(scale)
                 bone.setScaleZ(scale)
-                boneAlpha = alpha * appear
+                try {
+                    super.renderRecursively(stack, animatable, bone, droneLayer, buffer,
+                        buffer.getBuffer(droneLayer), isReRender, partialTick, packedLightIn,
+                        packedOverlayIn, red, green, blue, alpha * appear)
+                } finally {
+                    buffer.getBuffer(type)
+                }
             }
+            return
         }
 
         // Each subtree has its own unmodified 64x64 UV layout. Restore the

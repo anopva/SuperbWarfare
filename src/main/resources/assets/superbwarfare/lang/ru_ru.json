@@ -920,7 +920,9 @@
   "tooltip.superbwarfare.interceptor_drone.ammo": "Боеприпас для пусковой дрона-перехватчика",
   "tooltip.superbwarfare.interceptor_drone.reload": "Должен лежать в инвентаре: пусковая заряжается по R",
   "message.superbwarfare.interceptor.no_drone": "Нет дрона-перехватчика в инвентаре",
-  "message.superbwarfare.interceptor.reload_cancelled": "Перезарядка прервана: пусковая убрана из руки",
+  "message.superbwarfare.interceptor.launch_failed": "Пуск отклонён",
+  "message.superbwarfare.interceptor.blocked": "Нет места для пуска",
+  "message.superbwarfare.interceptor.reload_cancelled": "Перезарядка прервана",
   "message.superbwarfare.interceptor.limit": "Достигнут лимит перехватчиков: в полёте уже %s",
   "item.superbwarfare.swarm_drone": "Роевой дрон",
   "item.superbwarfare.t_baton": "Ти-Образная дубинка",
@@ -1519,5 +1521,6 @@
   "hud.superbwarfare.interceptor.success": "ПЕРЕХВАТ УСПЕШЕН",
   "hud.superbwarfare.interceptor.down": "ПЕРЕХВАТЧИК СБИТ",
   "hud.superbwarfare.interceptor.timeout": "ПОИСК ЗАВЕРШЁН",
-  "hud.superbwarfare.interceptor.burst": "ПОДРЫВ"
+  "hud.superbwarfare.interceptor.burst": "ПОДРЫВ",
+  "hud.superbwarfare.interceptor.climbing": "НАБОР ВЫСОТЫ"
 }

@@ -241,7 +241,9 @@
   "tooltip.superbwarfare.interceptor_drone.ammo": "Ammo for the interceptor drone launcher",
   "tooltip.superbwarfare.interceptor_drone.reload": "Keep it in your inventory: the launcher reloads with R",
   "message.superbwarfare.interceptor.no_drone": "No interceptor drone in inventory",
-  "message.superbwarfare.interceptor.reload_cancelled": "Reload cancelled: launcher is no longer in hand",
+  "message.superbwarfare.interceptor.launch_failed": "Launch failed",
+  "message.superbwarfare.interceptor.blocked": "Launch path blocked",
+  "message.superbwarfare.interceptor.reload_cancelled": "Reload cancelled",
   "message.superbwarfare.interceptor.limit": "Interceptor limit reached: %s drones already in flight",
   "item.superbwarfare.swarm_drone": "Swarm Drone",
   "item.superbwarfare.small_aerial_bomb": "Small Aerial Bomb",
@@ -1567,5 +1569,6 @@
   "hud.superbwarfare.interceptor.success": "INTERCEPT CONFIRMED",
   "hud.superbwarfare.interceptor.down": "INTERCEPTOR DOWN",
   "hud.superbwarfare.interceptor.timeout": "SEARCH ENDED",
-  "hud.superbwarfare.interceptor.burst": "DETONATED"
+  "hud.superbwarfare.interceptor.burst": "DETONATED",
+  "hud.superbwarfare.interceptor.climbing": "CLIMBING"
 }

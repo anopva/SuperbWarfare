@@ -15,6 +15,11 @@ import java.util.concurrent.ConcurrentHashMap
 object InterceptorDroneWatchdog {
     private val active: MutableSet<InterceptorDroneEntity> = ConcurrentHashMap.newKeySet()
 
+    @SubscribeEvent
+    fun onServerStopped(event: net.minecraftforge.event.server.ServerStoppedEvent) {
+        active.clear()
+    }
+
     fun register(drone: InterceptorDroneEntity) {
         active.add(drone)
     }

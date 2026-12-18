@@ -35,10 +35,8 @@ open class InterceptorLauncherItem : InterceptorItem() {
     /** Готово: в руке теперь заряженная пусковая */
     override fun finishReload(player: Player, stack: ItemStack) {
         val loaded = ItemStack(ModItems.INTERCEPTOR.get())
-        // режим выбора цели не должен сбрасываться при перезарядке
-        stack.tag?.takeIf { it.contains(TAG_TARGET_MODE) }?.let {
-            loaded.orCreateTag.putInt(TAG_TARGET_MODE, it.getInt(TAG_TARGET_MODE))
-        }
+        super.finishReload(player, stack)
+        loaded.tag = stack.tag?.copy()
         player.setItemInHand(InteractionHand.MAIN_HAND, loaded)
     }
 }

@@ -28,13 +28,14 @@ object InterceptorConfig {
     val SEARCH_RADIUS_V = buildServerConfig {
         comment("Target search radius up and down, blocks. Large values make the server scan a bigger area")
         comment("Радиус поиска цели вверх и вниз, блоки. Большие значения заставляют сервер сканировать больше пространства")
+        comment("Also sets climb height above launch, limited by the world ceiling")
         defineInRange("search_radius_vertical", 100.0, 5.0, 320.0)
     }
 
     @JvmField
     val SEARCH_TIMEOUT = buildServerConfig {
-        comment("Ticks after launch with no target before the motor dies and the drone falls (20 ticks = 1 s)")
-        comment("Тиков после пуска без цели, после чего мотор глохнет и дрон падает (20 тиков = 1 с)")
+        comment("Search ticks without a target after climbing before the motor dies and the drone falls (20 ticks = 1 s)")
+        comment("Тиков поиска без цели после набора высоты, после чего мотор глохнет и дрон падает (20 тиков = 1 с)")
         defineInRange("search_timeout_ticks", 100, 20, 1200)
     }
 

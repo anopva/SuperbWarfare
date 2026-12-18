@@ -13,6 +13,9 @@ import net.minecraft.client.Minecraft
 object InterceptorEngineSoundClient {
     @JvmStatic
     fun tick(drone: InterceptorDroneEntity) {
+        // The sound asset attenuates to silence at 96 blocks. Leave a small margin.
+        val client = Minecraft.getInstance()
+        if (drone.distanceToSqr(client.gameRenderer.mainCamera.position) > 100.0 * 100.0) return
         val current = drone.engineSound as? InterceptorEngineSoundInstance
         if (current != null) {
             if (current.finished) return
@@ -22,7 +25,8 @@ object InterceptorEngineSoundClient {
         }
         // свой только что запущенный дрон: передача тона отсчитывается от локального момента отделения (не зависит от пинга)
         val own = current == null && drone.tickCount < 20 && drone.ownerEntityId == (localPlayer?.id ?: -2)
-        val instance = InterceptorEngineSoundInstance(drone, if (own) InterceptorLaunchPrediction.takeOver() else 0)
+        val elapsed = if (own) InterceptorLaunchPrediction.takeOver() else -1
+        val instance = InterceptorEngineSoundInstance(drone, maxOf(0, elapsed), elapsed >= 0)
         drone.engineSound = instance
         Minecraft.getInstance().soundManager.play(instance)
     }

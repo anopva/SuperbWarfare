@@ -29,15 +29,27 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
         var lockedAt = 0L
     }
 
-    private var notice: Component? = null
+    private class Notice(val text: Component, val kind: Int, val color: Int, val until: Long)
+    private val notices = ArrayList<Notice>(ROWS)
     private var noticeLevel: net.minecraft.client.multiplayer.ClientLevel? = null
-    private var noticeUntil = 0L
 
-    fun showSearchEnded(text: Component) {
+    fun showNotice(text: Component, kind: Int) {
         val level = com.atsuishio.superbwarfare.tools.mc.level ?: return
+        if (MiscConfig.HIDE_COMBAT_HUD.get()) return
+        if (noticeLevel !== level) notices.clear()
         noticeLevel = level
-        noticeUntil = level.gameTime + 60L
-        notice = text
+        // Mode changes and identical alerts refresh in place.
+        for (i in notices.lastIndex downTo 0) {
+            if (notices[i].kind == kind && (kind < 100 || notices[i].text == text)) notices.removeAt(i)
+        }
+        val color = when (kind) {
+            101 -> GREEN
+            102, 1, 3, 5, 6 -> RED
+            4 -> GREY
+            else -> AMBER
+        }
+        if (notices.size >= ROWS) notices.removeAt(0)
+        notices.add(Notice(text, kind, color, level.gameTime + 60L))
     }
 
     private var sequence = 0
@@ -59,14 +71,14 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
 
     @SubscribeEvent
     fun cleanup(event: TickEvent.ClientTickEvent) {
-        if (event.phase != TickEvent.Phase.END || (tracks.isEmpty() && notice == null)) return
+        if (event.phase != TickEvent.Phase.END || (tracks.isEmpty() && notices.isEmpty())) return
         val level = com.atsuishio.superbwarfare.tools.mc.level
         val owner = com.atsuishio.superbwarfare.tools.localPlayer?.id
-        if (notice != null && (owner == null || level == null || level !== noticeLevel ||
-                level.gameTime >= noticeUntil)) {
-            notice = null
-            noticeLevel = null
+        if (level == null || owner == null || level !== noticeLevel) notices.clear()
+        else for (i in notices.lastIndex downTo 0) {
+            if (level.gameTime >= notices[i].until) notices.removeAt(i)
         }
+        if (notices.isEmpty()) noticeLevel = null
         for (i in tracks.lastIndex downTo 0) {
             val d = tracks[i].drone
             if (d.isRemoved || d.level() !== level || d.ownerEntityId != owner) tracks.removeAt(i)
@@ -79,7 +91,7 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
     override fun RenderContext.render() {
         val held = player.mainHandItem
         val launcher = held.item is InterceptorItem
-        if (!launcher && tracks.isEmpty() && notice == null) return
+        if (!launcher && tracks.isEmpty() && notices.isEmpty()) return
         val level = player.level()
         val now = level.gameTime
         val g = guiGraphics
@@ -125,13 +137,17 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
         for (track in tracks) {
             val d = track.drone
             if (d.isRemoved || d.level() !== level || d.ownerEntityId != player.id) continue
-            if (d.lockTargetId < 0 && now - track.since > 600L) continue
+            if (d.isOutOfFuel && now - track.since > 1800L) continue
             if (rows >= ROWS) {
                 extra++
                 continue
             }
             rows++
             val line = Component.literal("INT-${track.number}  ")
+            if (d.isClimbing && !d.isOutOfFuel) {
+                row(line.append(Component.translatable(PREFIX + "climbing")), AMBER)
+                continue
+            }
             if (d.isOutOfFuel) {
                 row(line.append(Component.translatable(PREFIX + "status.lost")), GREY)
                 continue
@@ -163,8 +179,11 @@ object InterceptorLockOverlay : CommonOverlay("interceptor_lock") {
             drawBrackets(g, p.x.toInt(), p.y.toInt(), half + (10 * remaining * remaining).toInt(), color)
         }
         if (extra > 0) row(Component.literal("+$extra"), GREY)
-        if (level === noticeLevel && now < noticeUntil) {
-            notice?.let { row(it, AMBER) }
+        if (level === noticeLevel) {
+            for (i in notices.indices) {
+                val n = notices[i]
+                if (now < n.until) row(n.text, n.color)
+            }
         }
     }
 

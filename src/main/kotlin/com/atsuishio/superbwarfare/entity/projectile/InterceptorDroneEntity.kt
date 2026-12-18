@@ -42,13 +42,13 @@ import kotlin.math.sin
  * После запуска сам ищет цель — FPV-дрон ([DroneEntity]) или крылатый дрон ([WingDroneEntity]) —
  * в зоне [SEARCH_RADIUS_H] блоков по длине и ширине и [SEARCH_RADIUS_V] блоков по высоте вокруг себя,
  * наводится на ближайшую и взрывается при попадании (взрыв как у гранаты M67).
- * Взлёт: дрон летит по курсу пуска (вверх, если запущен вверх; вперёд, если вперёд) и разгоняется,
+ * Взлёт: вертикально на высоту SEARCH_RADIUS_V над местом запуска с учётом потолка мира, затем
  * цель ищет по всем сторонам. Как только цель найдена — сразу наводится на неё, справа она или слева.
  * Цель выбирается не просто по близости, а по «стоимости перехвата»: учитываются дистанция, угол разворота и движение цели.
  * Если цель потеряна или сбита — ищет следующую.
  * Захват цели: писк владельцу и вспышка частиц; при потере цели — тихий сигнал.
  * Подрыв: при сближении до [FUSE_DISTANCE] или в точке наибольшего сближения (дистанция пошла расти ближе [PROXIMITY_FUSE_DISTANCE]).
- * Пока цели нет — слегка покачивается и набирает высоту; если цель не нашлась за [SEARCH_TIMEOUT] тиков —
+ * Пока цели нет — держит круг на высоте патрулирования; если цель не нашлась за [SEARCH_TIMEOUT] тиков —
  * мотор «чихает», дрон теряет тягу, падает и взрывается о землю.
  *
  * У дрона есть своё здоровье ([MAX_HEALTH]) и хитбокс (см. [DestroyableProjectile]): его можно сбить оружием
@@ -58,7 +58,9 @@ import kotlin.math.sin
 open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEntity {
     constructor(type: EntityType<out InterceptorDroneEntity>, level: Level) : super(type, level)
 
-    constructor(shooter: LivingEntity?, level: Level) : super(ModEntities.INTERCEPTOR_DRONE.get(), shooter, level)
+    constructor(shooter: LivingEntity?, level: Level) : super(ModEntities.INTERCEPTOR_DRONE.get(), shooter, level) {
+        entityData.set(OWNER_ID, shooter?.id ?: -1)
+    }
 
     /** Клиентская анимация: вращение винтов (animations/bedrock/projectile/interceptor_drone.animation.json) */
     val anim: BasicProjectileAnimationInstance<*>? =
@@ -99,7 +101,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     /** Центр круга облёта и его высота (null — облёт ещё не начат или цель только что потеряна) */
     private var loiterCenter: Vec3? = null
-    private var loiterY: Double = 0.0
+    private var loiterY = Double.NaN
+    private var patrolTicks = 0
+    private var climbBudget = 0
+    val isClimbing: Boolean get() = entityData.get(CLIMBING)
 
     /** Дистанция до цели в прошлом тике (для подрыва в точке наибольшего сближения); MAX_VALUE — ещё не измерялась */
     private var prevDist: Double = Double.MAX_VALUE
@@ -112,6 +117,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     override fun defineSynchedData() {
         super.defineSynchedData()
         entityData.define(FALLING, false)
+        entityData.define(CLIMBING, true)
         entityData.define(LOCK_TARGET_ID, -1)
         entityData.define(OWNER_ID, -1)
         entityData.define(TARGET_MODE_DATA, TARGET_MODE_ALL)
@@ -137,7 +143,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         this.explosionDamageValue = InterceptorConfig.EXPLOSION_DAMAGE.get().toFloat()
         this.explosionRadiusValue = InterceptorConfig.EXPLOSION_RADIUS.get().toFloat()
         this.gravityValue = 0f
-        this.lifeValue = 400
+        this.lifeValue = if (level().isClientSide) Int.MAX_VALUE else 400
     }
 
     override val maxHealth: Float
@@ -148,7 +154,19 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
      * AABB не поворачивается, поэтому каждый тик пересчитываем коробку, описанную вокруг повёрнутой по курсу модели.
      */
     override fun tick() {
+        if (isRemoved) return
+        if (!level().isClientSide) {
+            if (health <= 0f) {
+                causeExplode(position())
+                discard()
+                return
+            }
+            // FastThrowableProjectile traces deltaMovement before projectileMove.
+            guide()
+            if (isRemoved || exploded) return
+        }
         super.tick()
+        if (isRemoved) return
         if (level().isClientSide) {
             updateVisualDirection()
             com.atsuishio.superbwarfare.client.overlay.InterceptorLockOverlay.observe(this)
@@ -158,7 +176,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             val ownerId = this.owner?.id ?: -1
             if (entityData.get(OWNER_ID) != ownerId) entityData.set(OWNER_ID, ownerId)
         }
-        if (!isRemoved) updateHitbox()
+        updateHitbox()
     }
 
     // ---------------------------------------------------------------- визуальное направление (клиент)
@@ -201,17 +219,20 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     }
 
     private fun updateHitbox() {
-        var f = this.deltaMovement
-        if (f.lengthSqr() < 1.0E-6) f = this.lookAngle
-        f = f.normalize()
-        // боковая ось: перпендикулярна курсу и «верху» мира (для почти вертикального полёта берём X)
-        var r = Vec3(0.0, 1.0, 0.0).cross(f)
-        r = if (r.lengthSqr() < 1.0E-6) Vec3(1.0, 0.0, 0.0) else r.normalize()
-        val u = f.cross(r)
-        // полуразмеры модели: поперёк — HALF_WIDTH, вдоль курса — HALF_LENGTH
-        val hx = Math.abs(r.x) * HALF_WIDTH + Math.abs(u.x) * HALF_WIDTH + Math.abs(f.x) * HALF_LENGTH
-        val hy = Math.abs(r.y) * HALF_WIDTH + Math.abs(u.y) * HALF_WIDTH + Math.abs(f.y) * HALF_LENGTH
-        val hz = Math.abs(r.z) * HALF_WIDTH + Math.abs(u.z) * HALF_WIDTH + Math.abs(f.z) * HALF_LENGTH
+        // Same orthogonal basis as up × forward, without temporary vectors.
+        val velocity = deltaMovement
+        val v = if (velocity.lengthSqr() < 1.0E-6) lookAngle else velocity
+        val inv = 1.0 / v.length().coerceAtLeast(1.0E-9)
+        val fx = v.x * inv
+        val fy = v.y * inv
+        val fz = v.z * inv
+        val horizontal = fx * fx + fz * fz
+        val side = if (horizontal < 1.0E-6) 0.0 else 1.0 / Math.sqrt(horizontal)
+        val rx = if (side == 0.0) 1.0 else fz * side
+        val rz = -fx * side
+        val hx = (Math.abs(rx) + Math.abs(fy * rz)) * HALF_WIDTH + Math.abs(fx) * HALF_LENGTH
+        val hy = Math.abs(fz * rx - fx * rz) * HALF_WIDTH + Math.abs(fy) * HALF_LENGTH
+        val hz = (Math.abs(rz) + Math.abs(fy * rx)) * HALF_WIDTH + Math.abs(fz) * HALF_LENGTH
         // центр модели при рендере — на половине высоты хитбокса сущности (см. BasicProjectileRenderer)
         val cy = this.y + this.bbHeight / 2.0
         this.boundingBox = AABB(x - hx, cy - hy, z - hz, x + hx, cy + hy, z + hz)
@@ -228,12 +249,17 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
      * Если дрон улетел в чанк, который сервер не тикает, его собственный таймер замирает, а клиент
      * считает дрон живым (HUD вечно «ПОИСК ЦЕЛИ»). Watchdog удаляет такой дрон по игровому времени.
      */
-    val maxLifeTicks: Long get() = SEARCH_TIMEOUT.toLong() + 200L
+    val maxLifeTicks: Long get() = climbBudget.toLong() + SEARCH_TIMEOUT + 200L
 
     override fun onAddedToWorld() {
         super.onAddedToWorld()
         if (!level().isClientSide) {
             spawnGameTime = level().gameTime
+            if (loiterY.isNaN()) loiterY = y + SEARCH_RADIUS_V
+            loiterY = minOf(loiterY, level().maxBuildHeight - 2.0)
+            climbBudget = if (isClimbing)
+                kotlin.math.ceil((loiterY - y).coerceAtLeast(0.0) / CRUISE_SPEED).toInt() + 40 else 0
+            lifeValue = maxOf(lifeValue, climbBudget + SEARCH_TIMEOUT + 220)
             InterceptorDroneWatchdog.register(this)
         }
     }
@@ -245,7 +271,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun getDefaultItem(): Item = ModItems.INTERCEPTOR_DRONE.get()
 
-    override fun getNoHitTicks(): Int = 5
+    override fun getNoHitTicks(): Int = 0
 
     override fun isNoGravity(): Boolean = true
 
@@ -263,8 +289,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     override fun getCustomGravity(): Float = if (falling) FALL_GRAVITY else 0f
 
     override fun projectileMove(level: Level) {
-        if (!level.isClientSide) guide()
-        super.projectileMove(level)
+        if (!isRemoved && !exploded) super.projectileMove(level)
     }
 
     // ---------------------------------------------------------------- наведение
@@ -276,32 +301,45 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             this.deltaMovement = this.deltaMovement.multiply(0.97, 1.0, 0.97)
             return
         }
-        if (tickCount < SEARCH_DELAY) {
-            // Старт: плавный разгон по курсу пуска (без этого дрон вылетал сразу на высокой скорости)
-            val m = this.deltaMovement
-            if (m.lengthSqr() > 1.0E-6) {
-                this.deltaMovement = m.normalize().scale((m.length() + LAUNCH_ACCELERATION).coerceAtMost(CRUISE_SPEED))
+        if (isClimbing) {
+            val remaining = loiterY - y
+            if (remaining > 0.001) {
+                val speed = minOf(CRUISE_SPEED, deltaMovement.length() + ACCELERATION)
+                // Ease into a horizontal tangent over the last few blocks.
+                if (remaining >= speed * 4.0) {
+                    deltaMovement = Vec3(0.0, speed, 0.0)
+                    return
+                }
+                val bend = remaining / (speed * 4.0)
+                val up = minOf(remaining, speed * kotlin.math.sqrt(bend))
+                val forward = kotlin.math.sqrt(maxOf(0.0, speed * speed - up * up))
+                val heading = if (deltaMovement.horizontalDistanceSqr() > 1.0E-6)
+                    Math.atan2(deltaMovement.z, deltaMovement.x) else Math.toRadians(yRot.toDouble() + 90.0)
+                deltaMovement = Vec3(forward * cos(heading), up, forward * sin(heading))
+                return
             }
-            return
+            entityData.set(CLIMBING, false)
+            deltaMovement = Vec3(deltaMovement.x, 0.0, deltaMovement.z)
         }
 
         var target = currentTarget()
-        if (target == null && tickCount % SEARCH_INTERVAL == 0) {
+        if (target == null && patrolTicks % SEARCH_INTERVAL == 0) {
             target = findTarget()
             targetUuid = target?.stringUUID ?: ""
         }
 
-        // Цели нет: летим по курсу пуска (вверх / вперёд), разгоняясь, и продолжаем искать.
+        // The ascent does not consume any of the search timeout.
         if (target == null) {
             // был захват, а цель пропала (сбита / вышла из зоны) — тихий сигнал владельцу
             if (lockedUuid.isNotEmpty()) notifyOwner(ModSounds.RADAR_SEARCH_END.get(), 0.6f, 1.2f)
             resetLock()
             setLockTargetId(-1)
-            if (tickCount >= SEARCH_TIMEOUT) startFalling()
+            if (patrolTicks >= SEARCH_TIMEOUT) startFalling()
             else {
                 // поиск: тихий низкий «пинг» владельцу, пока цели нет
-                if (tickCount % SEARCH_BLIP_INTERVAL == 0) notifyOwner(ModSounds.MISSILE_LOCKED.get(), SEARCH_BLIP_VOLUME, SEARCH_BLIP_PITCH)
+                if (patrolTicks > 0 && patrolTicks % SEARCH_BLIP_INTERVAL == 0) notifyOwner(ModSounds.MISSILE_LOCKED.get(), SEARCH_BLIP_VOLUME, SEARCH_BLIP_PITCH)
                 searchFlight()
+                patrolTicks++
             }
             return
         }
@@ -395,37 +433,14 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         prevDist = Double.MAX_VALUE
     }
 
-    /**
-     * Полёт в поиске цели: держим курс пуска, плавно набираем высоту (сверху обзор лучше) и слегка «покачиваемся»,
-     * будто сканируем местность. В последние [SPUTTER_TICKS] тиков перед отказом мотор «чихает»:
-     * скорость рваная и падает, из дрона идёт дым.
-     */
     private fun searchFlight() {
         val current = this.deltaMovement
-        var dir = if (current.lengthSqr() < 1.0E-6) this.lookAngle.normalize() else current.normalize()
-
-        if (tickCount < LOITER_START_TICK) {
-            // боковая ось (перпендикулярна курсу и вертикали; у вертикального курса берём X)
-            var left = Vec3(0.0, 1.0, 0.0).cross(dir)
-            left = if (left.lengthSqr() < 1.0E-6) Vec3(1.0, 0.0, 0.0) else left.normalize()
-
-            // покачивание: поворот в такт синусоиде, за период в сумме даёт ноль — курс не уплывает
-            val wobble = Math.toRadians(WEAVE_RATE_DEG) * cos(tickCount * WEAVE_OMEGA)
-            dir = dir.scale(cos(wobble)).add(left.scale(sin(wobble))).normalize()
-
-            // плавный набор высоты, пока наклон вверх меньше предела
-            if (dir.y < sin(Math.toRadians(MAX_CLIMB_PITCH_DEG))) {
-                dir = rotateToward(dir, Vec3(0.0, 1.0, 0.0), Math.toRadians(CLIMB_DEG))
-            }
-        } else {
-            // цели нет: кружим над местом пуска по кругу, чтобы сканировать зону поиска, а не улетать по прямой
-            dir = loiterDirection(dir)
-        }
-
+        val heading = if (current.lengthSqr() < 1.0E-6) Vec3(0.0, 0.0, 1.0) else current.normalize()
+        val dir = loiterDirection(heading)
         var speed = (current.length() + ACCELERATION).coerceAtMost(CRUISE_SPEED)
 
         // «чихание» мотора перед отказом
-        val ticksLeft = SEARCH_TIMEOUT - tickCount
+        val ticksLeft = SEARCH_TIMEOUT - patrolTicks
         if (ticksLeft <= SPUTTER_TICKS) {
             val k = 1.0 - ticksLeft.toDouble() / SPUTTER_TICKS // 0..1 — насколько близок отказ
             speed *= 1.0 - SPUTTER_DROP * k * (0.4 + 0.6 * this.random.nextDouble())
@@ -440,8 +455,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     /**
      * Облёт по кругу в поиске цели. Радиус круга — [loiterRadius]: половина горизонтального радиуса поиска, поэтому любая
      * точка внутри круга всегда лежит в зоне поиска дрона (расстояние до неё не больше 2R = радиус поиска).
-     * Центр круга ставится сбоку от курса в момент начала облёта (дрон входит в круг по касательной), высота — чуть выше
-     * точки начала (сверху обзор лучше). Наведение: целимся в точку круга чуть впереди по ходу, поворот ограничен [MAX_TURN_DEG].
+     * Центр круга ставится сбоку от курса в момент начала облёта (дрон входит в круг по касательной), высота задаётся при старте. Наведение: целимся в точку круга чуть впереди по ходу, поворот ограничен [MAX_TURN_DEG].
      */
     private fun loiterDirection(heading: Vec3): Vec3 {
         val radius = loiterRadius()
@@ -453,14 +467,14 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
             // центр сбоку: поворот курса на +90° в плоскости XZ ((x, z) -> (-z, x))
             center = Vec3(x - h.z * radius, y, z + h.x * radius)
             loiterCenter = center
-            loiterY = y + LOITER_CLIMB
+            // Keep the original patrol height after a lost lock.
         }
         // радиус-вектор от центра до дрона (горизонтально)
         var rx = x - center.x
         var rz = z - center.z
         val len = Math.sqrt(rx * rx + rz * rz)
         if (len < 1.0E-6) {
-            rx = radius; rz = 0.0
+            rx = 1.0; rz = 0.0
         } else {
             rx /= len; rz /= len
         }
@@ -505,7 +519,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         val known = if (lockTargetId >= 0) level().getEntity(lockTargetId) else null
         val e = if (known != null && known.stringUUID == targetUuid) known
             else EntityFindUtil.findEntity(level(), targetUuid)
-        if (e == null || !e.isAlive || e.isRemoved || !inSearchZone(e)) {
+        if (e == null || !isValidTarget(e)) {
             targetUuid = ""
             return null
         }
@@ -584,6 +598,7 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         if (e === this || !e.isAlive || e.isRemoved) return false
         if (e is InterceptorDroneEntity) return false // другой перехватчик — не цель
         if (e !is DroneEntity && e !is WingDroneEntity) return false
+        if (e !is VehicleEntity || e.isWreck || e.health <= 0f || !inSearchZone(e)) return false
         return !isFriendly(e)
     }
 
@@ -672,6 +687,13 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun addAdditionalSaveData(compound: CompoundTag) {
         super.addAdditionalSaveData(compound)
+        compound.putBoolean("Climbing", isClimbing)
+        compound.putDouble("PatrolHeight", loiterY)
+        compound.putInt("PatrolTicks", patrolTicks)
+        loiterCenter?.let {
+            compound.putDouble("PatrolX", it.x)
+            compound.putDouble("PatrolZ", it.z)
+        }
         compound.putString("TargetUuid", targetUuid)
         compound.putInt("TargetMode", targetMode)
         compound.putBoolean("Falling", falling)
@@ -682,6 +704,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
     override fun readAdditionalSaveData(compound: CompoundTag) {
         super.readAdditionalSaveData(compound)
+        entityData.set(CLIMBING, compound.getBoolean("Climbing"))
+        loiterY = if (compound.contains("PatrolHeight")) compound.getDouble("PatrolHeight") else y
+        patrolTicks = compound.getInt("PatrolTicks").coerceAtLeast(0)
+        if (compound.contains("PatrolX")) loiterCenter = Vec3(compound.getDouble("PatrolX"), loiterY, compound.getDouble("PatrolZ"))
         if (compound.contains("TargetUuid")) targetUuid = compound.getString("TargetUuid")
         if (compound.contains("TargetMode")) setTargetMode(compound.getInt("TargetMode"))
         if (compound.contains("Falling")) falling = compound.getBoolean("Falling")
@@ -690,6 +716,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
     }
 
     companion object {
+        @JvmField
+        val CLIMBING: EntityDataAccessor<Boolean> =
+            SynchedEntityData.defineId(InterceptorDroneEntity::class.java, EntityDataSerializers.BOOLEAN)
+
         @JvmField
         val FALLING: EntityDataAccessor<Boolean> =
             SynchedEntityData.defineId(InterceptorDroneEntity::class.java, EntityDataSerializers.BOOLEAN)
@@ -745,13 +775,10 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         /** Зона поиска по высоте (вверх и вниз от дрона), в блоках */
         val SEARCH_RADIUS_V: Double get() = InterceptorConfig.SEARCH_RADIUS_V.get()
 
-        /** Первые тики после пуска дрон просто вылетает из пусковой */
-        const val SEARCH_DELAY = 4
-
         /** Как часто искать цель (тики) */
         val SEARCH_INTERVAL: Int get() = InterceptorConfig.SEARCH_INTERVAL.get()
 
-        /** Если за это время цели нет — дрон падает (тики с момента пуска, 2,75 с; последние [SPUTTER_TICKS] тиков мотор «чихает») */
+        /** Если за это время цели нет — дрон падает (тики без цели после подъёма; последние [SPUTTER_TICKS] тиков мотор «чихает») */
         val SEARCH_TIMEOUT: Int get() = InterceptorConfig.SEARCH_TIMEOUT.get()
 
         /** Штраф за угол разворота: цель строго позади «стоит» на ANGLE_WEIGHT·дистанцию дороже цели строго впереди */
@@ -760,25 +787,12 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
         /** Бонус за сближение: блоков эффективной дистанции за 1 блок/тик скорости цели навстречу дрону */
         const val CLOSING_WEIGHT = 10.0
 
-        /** Покачивание при поиске: амплитуда поворота (градусы за тик) и частота (рад/тик, период ≈ 20 тиков) */
-        const val WEAVE_RATE_DEG = 2.0
-        const val WEAVE_OMEGA = 0.314
-
-        /** Набор высоты при поиске: градусов подъёма курса за тик и предельный наклон вверх (градусы) */
-        const val CLIMB_DEG = 0.8
-        const val MAX_CLIMB_PITCH_DEG = 30.0
-
-        /** С какого тика после пуска дрон без цели кружит (до этого — короткий подъём по курсу пуска) */
-        const val LOITER_START_TICK = 10
-
         /** Радиус облёта = доля горизонтального радиуса поиска (0.5: вся площадь круга всегда в зоне поиска) */
         const val LOITER_RADIUS_FACTOR = 0.5
 
         /** Радиус облёта не меньше этого (блоки) */
         const val LOITER_MIN_RADIUS = 12.0
 
-        /** На сколько блоков выше точки начала облёта держится круг, усиление подъёма и предел вертикальной составляющей курса */
-        const val LOITER_CLIMB = 10.0
         const val LOITER_CLIMB_GAIN = 0.05
         const val LOITER_MAX_VERTICAL = 0.25
 
@@ -791,9 +805,6 @@ open class InterceptorDroneEntity : DestroyableProjectile, BasicGeoProjectileEnt
 
         val CRUISE_SPEED: Double get() = InterceptorConfig.CRUISE_SPEED.get()
         const val ACCELERATION = 0.12
-
-        /** Разгон в первые [SEARCH_DELAY] тиков после пуска (блоков/тик за тик); старт 0.5 -> ~0.9, потом ACCELERATION до крейсерской */
-        const val LAUNCH_ACCELERATION = 0.1
 
         /** Максимальный поворот курса за тик (градусы): 14°/тик ≈ 280°/с, радиус разворота ≈ 7 блоков */
         val MAX_TURN_DEG: Double get() = InterceptorConfig.MAX_TURN_DEG.get()

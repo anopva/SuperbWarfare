@@ -25,7 +25,8 @@ class InterceptorEngineSoundInstance(
      * Сколько тиков до появления дрона на клиенте уже играл локальный звук отделения (только у стрелка, см.
      * InterceptorLaunchPrediction): время передачи тона считается от локального момента отделения, а не от прихода дрона по сети.
      */
-    private val ageOffset: Int = 0
+    private val ageOffset: Int = 0,
+    private val crossfade: Boolean = false
 ) :
     AbstractTickableSoundInstance(
         ModSounds.INTERCEPTOR_ENGINE_LOOP.get(), SoundSource.AMBIENT, drone.level().random
@@ -40,12 +41,17 @@ class InterceptorEngineSoundInstance(
     private var smoothPitch: Float = targetPitch()
     private var smoothVolume: Float = targetVolume()
     private var doppler: Float = 0f
+    private var localAge = 0
+    private fun startupGain(): Float {
+        val span = fadeIn(if (crossfade) localAge + ageOffset else drone.tickCount)
+        return if (crossfade) span * (localAge / 6f).coerceIn(0f, 1f) else span
+    }
 
     init {
         this.looping = true
         this.delay = 0
         // Не 0: SoundEngine.play пропускает звук с нулевой громкостью на старте, и цикл не заиграл бы никогда
-        this.volume = maxOf(0.01f, smoothVolume)
+        this.volume = maxOf(0.01f, smoothVolume * startupGain())
         this.pitch = smoothPitch
         this.x = drone.x
         this.y = drone.y
@@ -71,7 +77,7 @@ class InterceptorEngineSoundInstance(
     private fun targetPitch(): Float {
         if (drone.isOutOfFuel) return STALL_PITCH
         val base = MIN_PITCH + (MAX_PITCH - MIN_PITCH) * speedRatio()
-        return Mth.lerp(handover(), base, maxOf(base, HANDOVER_PITCH))
+        return Mth.lerp(handover(), base, HANDOVER_PITCH)
     }
 
     private fun targetVolume(): Float {
@@ -90,6 +96,7 @@ class InterceptorEngineSoundInstance(
             finish()
             return
         }
+        if (localAge < 12) localAge++
         val falling = drone.isOutOfFuel
 
         smoothPitch += (targetPitch() - smoothPitch) * if (falling) FALL_PITCH_SMOOTHING else PITCH_SMOOTHING
@@ -100,6 +107,10 @@ class InterceptorEngineSoundInstance(
         }
 
         val camera = Minecraft.getInstance().gameRenderer.mainCamera.position
+        if (drone.distanceToSqr(camera) > 104.0 * 104.0) {
+            stop() // Not finished: allow restart on approach.
+            return
+        }
         val to = drone.position().subtract(camera)
         val distance = to.length()
 
@@ -110,7 +121,7 @@ class InterceptorEngineSoundInstance(
         doppler += (dopplerTarget - doppler) * DOPPLER_SMOOTHING
 
         this.pitch = Mth.clamp(smoothPitch + doppler, 0.5f, 1.6f)
-        this.volume = maxOf(0.01f, smoothVolume)
+        this.volume = maxOf(0.01f, smoothVolume * startupGain())
 
         // Позиция: вблизи камеры звук лежит на камере (дрон шагает по 2 блока за тик), дальше плавно переходит к дрону
         val k = Mth.clamp((distance - ANCHOR_NEAR) / ANCHOR_RAMP, 0.0, 1.0)
@@ -120,6 +131,9 @@ class InterceptorEngineSoundInstance(
     }
 
     companion object {
+        fun fadeIn(ticks: Int): Float =
+            kotlin.math.sin((ticks / 6f).coerceIn(0f, 1f) * 1.5707964f)
+
         /** 1.0 — тон и громкость конца раскрутки (выдержка), 0.0 — значения по скорости; ageTicks — тики после отделения */
         @JvmStatic
         fun handoverFactor(ageTicks: Int): Float {
@@ -130,15 +144,15 @@ class InterceptorEngineSoundInstance(
         const val DEFAULT_REF_SPEED = 2.5
 
         /** Тон на малой скорости / на крейсерской; при заглохшем моторе */
-        const val MIN_PITCH = 0.7f
-        const val MAX_PITCH = 1.3f
+        const val MIN_PITCH = 0.54f
+        const val MAX_PITCH = 0.94f
 
-        /** Передача от раскрутки: 1.6 * 540 Гц (основной тон цикла) = 864 Гц, как конец interceptor_spinup */
-        const val HANDOVER_PITCH = 1.6f
+        /** Передача от раскрутки: 0.535 × 1650 Гц (наиболее сильная гармоника) ≈ 883 Гц, как конец interceptor_spinup */
+        const val HANDOVER_PITCH = 0.535f
         const val HANDOVER_VOLUME = 0.9f
         /** Сколько тиков после отделения тон и громкость держатся неподвижно, затем [HANDOVER_TICKS] тиков плавного ухода */
-        const val HANDOVER_HOLD_TICKS = 12
-        const val HANDOVER_TICKS = 40
+        const val HANDOVER_HOLD_TICKS = 6
+        const val HANDOVER_TICKS = 22
         const val STALL_PITCH = 0.5f
 
         /** Громкость на малой скорости (доля) и на крейсерской (множитель к громкости цикла) */

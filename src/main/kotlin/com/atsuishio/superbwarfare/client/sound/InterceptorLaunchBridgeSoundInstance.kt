@@ -27,7 +27,7 @@ class InterceptorLaunchBridgeSoundInstance(private val player: Player) :
     init {
         this.looping = true
         this.delay = 0
-        this.volume = InterceptorEngineSoundInstance.HANDOVER_VOLUME
+        this.volume = 0.01f
         this.pitch = InterceptorEngineSoundInstance.HANDOVER_PITCH
         follow()
     }
@@ -54,6 +54,7 @@ class InterceptorLaunchBridgeSoundInstance(private val player: Player) :
         val f = InterceptorEngineSoundInstance.handoverFactor(age)
         var vol = Mth.lerp(f, BRIDGE_END_VOLUME, InterceptorEngineSoundInstance.HANDOVER_VOLUME)
         this.pitch = Mth.lerp(f, BRIDGE_END_PITCH, InterceptorEngineSoundInstance.HANDOVER_PITCH)
+        vol *= InterceptorEngineSoundInstance.fadeIn(age)
         if (fade >= 0) {
             fade++
             if (fade > FADE_TICKS) {
@@ -67,11 +68,11 @@ class InterceptorLaunchBridgeSoundInstance(private val player: Player) :
     }
 
     private companion object {
-        const val FADE_TICKS = 2
+        const val FADE_TICKS = 5
         /** Дрон не пришёл за 3 с (пинг не бывает таким, значит сервер не запустил дрон): мост сам останавливается */
         const val MAX_TICKS = 60
         /** Значения по скорости на старте дрона (скорость 0.5 из 2.5): MIN_PITCH + (MAX - MIN) * 0.2, громкость по формуле мотора */
-        const val BRIDGE_END_PITCH = 0.82f
+        const val BRIDGE_END_PITCH = 0.91f
         const val BRIDGE_END_VOLUME = 0.43f
     }
 }

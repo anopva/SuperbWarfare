@@ -4783,15 +4783,6 @@
       }
     ]
   },
-  "interceptor_launch_engine": {
-    "sounds": [
-      {
-        "name": "superbwarfare:missile_start",
-        "stream": false,
-        "attenuation_distance": 96
-      }
-    ]
-  },
   "interceptor_flyby": {
     "sounds": ["superbwarfare:interceptor_flyby"]
   },

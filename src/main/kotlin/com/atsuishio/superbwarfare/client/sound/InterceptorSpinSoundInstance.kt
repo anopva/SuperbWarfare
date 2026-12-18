@@ -13,7 +13,7 @@ import net.minecraftforge.api.distmarker.OnlyIn
 /**
  * Звук раскрутки винтов у стрелка (только клиент). Играется сразу в момент ЛКМ, без задержки на пинг,
  * и едет вместе с игроком. Сервер этому игроку звук раскрутки не шлёт (см. InterceptorItem.tryFire),
- * остальные игроки слышат серверный звук из точки нажатия.
+ * у остальных игроков звук тоже следует за стрелком.
  *
  * Если пусковую убрали из руки посреди раскрутки, звук раскрутки обрывается (2 тика), а вместо него играется
  * [InterceptorSpindownSoundInstance]: спад тона вместе со спадом винтов (animation.interceptor.spindown_N).
@@ -51,7 +51,7 @@ class InterceptorSpinSoundInstance(private val player: Player) :
     private fun shouldStop(): Boolean {
         if (player.isRemoved || !player.isAlive) return true
         val stack = player.mainHandItem
-        if (stack.item !is InterceptorItem) return true
+        if (stack.item !is InterceptorItem) return age > 2 || player === Minecraft.getInstance().player
         // Метка приходит с сервера (и может на миг откатиться синхронизацией инвентаря), поэтому ей даётся время
         if (age in TAG_GRACE_TICKS until (InterceptorItem.SPINUP_TICKS - NATURAL_END_TICKS).toInt()) {
             return !InterceptorItem.isSpinningUp(stack)
@@ -80,14 +80,20 @@ class InterceptorSpinSoundInstance(private val player: Player) :
     /** Пусковую убрали из руки до конца раскрутки: дальше звук спада в такт винтам, а эта запись быстро гаснет */
     private fun startSpindown() {
         if (player.isRemoved || !player.isAlive) return
-        if (player.mainHandItem.item is InterceptorItem) return
+        if (InterceptorItem.isSpinningUp(player.mainHandItem)) return
         if (age >= InterceptorItem.SPINUP_TICKS.toInt() - NATURAL_END_TICKS) return
         val bucket = InterceptorItem.spinDownBucket(age.toLong())
         if (bucket < 3) return
         // отмена случилась между ступенями: подгоняем тон по оборотам (запись спада рассчитана на начало ступени)
         val ratio = (OMEGA[age.coerceIn(0, 40)] / OMEGA[bucket * 4]).coerceIn(0.85f, 1.2f)
         fadeTicks = 2
-        Minecraft.getInstance().soundManager.play(InterceptorSpindownSoundInstance(player, bucket, ratio))
+        // Avoid adding a tickable sound while SoundEngine iterates that list.
+        com.atsuishio.superbwarfare.tools.queueClientWorkIfDelayed(1) {
+            if (!player.isRemoved && player.isAlive && player.level() === Minecraft.getInstance().level &&
+                !InterceptorItem.isSpinningUp(player.mainHandItem)) {
+                Minecraft.getInstance().soundManager.play(InterceptorSpindownSoundInstance(player, bucket, ratio))
+            }
+        }
     }
 
     companion object {

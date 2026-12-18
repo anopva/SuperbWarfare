@@ -43,17 +43,8 @@ object InterceptorEffects {
                 103 -> "timeout"
                 else -> "burst"
             }
-            val color = when (code) {
-                101 -> 0x98E6A7
-                102 -> 0xFF6868
-                else -> 0xFFCA64
-            }
-            val text = Component.translatable("hud.superbwarfare.interceptor." + label)
-            if (code == 103) {
-                com.atsuishio.superbwarfare.client.overlay.InterceptorLockOverlay.showSearchEnded(text)
-            } else {
-                player.displayClientMessage(text.withStyle { it.withColor(color) }, true)
-            }
+            com.atsuishio.superbwarfare.client.overlay.InterceptorLockOverlay.showNotice(
+                Component.translatable("hud.superbwarfare.interceptor." + label), code)
         }
         if (!Options.PARTICLES.get() || d.distanceToSqr(mc.gameRenderer.mainCamera.position) > 1024.0) return
         val chips = ItemParticleOption(ParticleTypes.ITEM, ItemStack(Items.IRON_NUGGET))
