@@ -24,7 +24,7 @@ import net.minecraft.world.phys.shapes.Shapes
 import net.minecraft.world.phys.shapes.VoxelShape
 
 class AntiDroneNetBlock : Block(
-    BlockBehaviour.Properties.of().strength(0.5f, 0.6f).sound(Blocks.COBWEB.defaultBlockState().soundType)
+    BlockBehaviour.Properties.of().strength(0.5f, 0.6f).sound(Blocks.IRON_BARS.defaultBlockState().soundType)
         .noOcclusion().dynamicShape()
         .isSuffocating { _, _, _ -> false }
         .isViewBlocking { _, _, _ -> false }
@@ -36,6 +36,16 @@ class AntiDroneNetBlock : Block(
     override fun createBlockStateDefinition(builder: StateDefinition.Builder<Block, BlockState>) {
         builder.add(WEAR, FACE)
     }
+
+    // Keep the solid collision used by vehicles separate from all light and AO queries.
+    override fun getLightBlock(state: BlockState, level: BlockGetter, pos: BlockPos): Int = 0
+
+    override fun propagatesSkylightDown(state: BlockState, level: BlockGetter, pos: BlockPos): Boolean = true
+
+    override fun getShadeBrightness(state: BlockState, level: BlockGetter, pos: BlockPos): Float = 1.0f
+
+    override fun getOcclusionShape(state: BlockState, level: BlockGetter, pos: BlockPos): VoxelShape =
+        Shapes.empty()
 
     override fun skipRendering(state: BlockState, adjacent: BlockState, side: Direction): Boolean =
         adjacent.block === this || super.skipRendering(state, adjacent, side)
