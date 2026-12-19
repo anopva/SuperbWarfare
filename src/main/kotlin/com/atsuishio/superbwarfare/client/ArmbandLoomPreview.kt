@@ -25,10 +25,10 @@ object ArmbandLoomPreview {
     private val flag: ModelPart by lazy { mc.entityModels.bakeLayer(ModelLayers.BANNER).getChild("flag") }
 
     // Размеры и положение предпросмотра относительно левого верхнего угла окна станка (пиксели GUI)
-    private const val W = 32f      // ширина повязки
-    private const val H = 24f      // высота повязки
-    private const val CX = 151f    // центр по X (там же, где центр ванильного флага)
-    private const val Y0 = 16f     // верхний край повязки
+    private const val W = 20f      // ширина повязки (рамка предпросмотра ~19 px)
+    private const val H = 16f      // высота повязки
+    private const val CX = 151.5f  // центр по X (центр рамки, где стоял флаг)
+    private const val Y0 = 20.5f   // верхний край повязки (рамка по высоте j+9..j+48)
 
     @SubscribeEvent
     fun onRenderPost(event: ScreenEvent.Render.Post) {
@@ -50,7 +50,7 @@ object ArmbandLoomPreview {
 
         // 2. Рисуем повязку: флаг 20x40 сжимается до W x H
         pose.pushPose()
-        pose.translate((left + CX - W / 2f).toDouble(), (top + Y0).toDouble(), 20.0)
+        pose.translate((left + CX).toDouble(), (top + Y0).toDouble(), 20.0)
         pose.scale(16f * W / 20f, 16f * H / 40f, -16f)
         BannerRenderer.renderPatterns(
             pose,
