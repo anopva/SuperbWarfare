@@ -1,1 +1,196 @@
-{"variants":{"facing=north,wear=0":{"model":"superbwarfare:block/anti_drone_net","x":0,"y":0},"facing=east,wear=0":{"model":"superbwarfare:block/anti_drone_net","x":0,"y":90},"facing=south,wear=0":{"model":"superbwarfare:block/anti_drone_net","x":0,"y":180},"facing=west,wear=0":{"model":"superbwarfare:block/anti_drone_net","x":0,"y":270},"facing=up,wear=0":{"model":"superbwarfare:block/anti_drone_net","x":270,"y":0},"facing=down,wear=0":{"model":"superbwarfare:block/anti_drone_net","x":90,"y":0},"facing=north,wear=1":{"model":"superbwarfare:block/anti_drone_net_1","x":0,"y":0},"facing=east,wear=1":{"model":"superbwarfare:block/anti_drone_net_1","x":0,"y":90},"facing=south,wear=1":{"model":"superbwarfare:block/anti_drone_net_1","x":0,"y":180},"facing=west,wear=1":{"model":"superbwarfare:block/anti_drone_net_1","x":0,"y":270},"facing=up,wear=1":{"model":"superbwarfare:block/anti_drone_net_1","x":270,"y":0},"facing=down,wear=1":{"model":"superbwarfare:block/anti_drone_net_1","x":90,"y":0},"facing=north,wear=2":{"model":"superbwarfare:block/anti_drone_net_2","x":0,"y":0},"facing=east,wear=2":{"model":"superbwarfare:block/anti_drone_net_2","x":0,"y":90},"facing=south,wear=2":{"model":"superbwarfare:block/anti_drone_net_2","x":0,"y":180},"facing=west,wear=2":{"model":"superbwarfare:block/anti_drone_net_2","x":0,"y":270},"facing=up,wear=2":{"model":"superbwarfare:block/anti_drone_net_2","x":270,"y":0},"facing=down,wear=2":{"model":"superbwarfare:block/anti_drone_net_2","x":90,"y":0},"facing=north,wear=3":{"model":"superbwarfare:block/anti_drone_net_3","x":0,"y":0},"facing=east,wear=3":{"model":"superbwarfare:block/anti_drone_net_3","x":0,"y":90},"facing=south,wear=3":{"model":"superbwarfare:block/anti_drone_net_3","x":0,"y":180},"facing=west,wear=3":{"model":"superbwarfare:block/anti_drone_net_3","x":0,"y":270},"facing=up,wear=3":{"model":"superbwarfare:block/anti_drone_net_3","x":270,"y":0},"facing=down,wear=3":{"model":"superbwarfare:block/anti_drone_net_3","x":90,"y":0}}}
+{
+  "variants": {
+    "axis=x,facing=north,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 0
+    },
+    "axis=z,facing=north,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 90
+    },
+    "axis=x,facing=east,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 0
+    },
+    "axis=z,facing=east,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 90
+    },
+    "axis=x,facing=south,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 0
+    },
+    "axis=z,facing=south,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 90
+    },
+    "axis=x,facing=west,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 0
+    },
+    "axis=z,facing=west,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 90
+    },
+    "axis=x,facing=up,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 0
+    },
+    "axis=z,facing=up,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 90
+    },
+    "axis=x,facing=down,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 0
+    },
+    "axis=z,facing=down,wear=0": {
+      "model": "superbwarfare:block/anti_drone_net",
+      "y": 90
+    },
+    "axis=x,facing=north,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1",
+      "y": 0
+    },
+    "axis=z,facing=north,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_west",
+      "y": 90
+    },
+    "axis=x,facing=east,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_east",
+      "y": 0
+    },
+    "axis=z,facing=east,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1",
+      "y": 90
+    },
+    "axis=x,facing=south,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_south",
+      "y": 0
+    },
+    "axis=z,facing=south,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_east",
+      "y": 90
+    },
+    "axis=x,facing=west,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_west",
+      "y": 0
+    },
+    "axis=z,facing=west,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_south",
+      "y": 90
+    },
+    "axis=x,facing=up,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_up",
+      "y": 0
+    },
+    "axis=z,facing=up,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_up",
+      "y": 90
+    },
+    "axis=x,facing=down,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_down",
+      "y": 0
+    },
+    "axis=z,facing=down,wear=1": {
+      "model": "superbwarfare:block/anti_drone_net_1_down",
+      "y": 90
+    },
+    "axis=x,facing=north,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2",
+      "y": 0
+    },
+    "axis=z,facing=north,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_west",
+      "y": 90
+    },
+    "axis=x,facing=east,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_east",
+      "y": 0
+    },
+    "axis=z,facing=east,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2",
+      "y": 90
+    },
+    "axis=x,facing=south,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_south",
+      "y": 0
+    },
+    "axis=z,facing=south,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_east",
+      "y": 90
+    },
+    "axis=x,facing=west,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_west",
+      "y": 0
+    },
+    "axis=z,facing=west,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_south",
+      "y": 90
+    },
+    "axis=x,facing=up,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_up",
+      "y": 0
+    },
+    "axis=z,facing=up,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_up",
+      "y": 90
+    },
+    "axis=x,facing=down,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_down",
+      "y": 0
+    },
+    "axis=z,facing=down,wear=2": {
+      "model": "superbwarfare:block/anti_drone_net_2_down",
+      "y": 90
+    },
+    "axis=x,facing=north,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3",
+      "y": 0
+    },
+    "axis=z,facing=north,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_west",
+      "y": 90
+    },
+    "axis=x,facing=east,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_east",
+      "y": 0
+    },
+    "axis=z,facing=east,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3",
+      "y": 90
+    },
+    "axis=x,facing=south,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_south",
+      "y": 0
+    },
+    "axis=z,facing=south,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_east",
+      "y": 90
+    },
+    "axis=x,facing=west,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_west",
+      "y": 0
+    },
+    "axis=z,facing=west,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_south",
+      "y": 90
+    },
+    "axis=x,facing=up,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_up",
+      "y": 0
+    },
+    "axis=z,facing=up,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_up",
+      "y": 90
+    },
+    "axis=x,facing=down,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_down",
+      "y": 0
+    },
+    "axis=z,facing=down,wear=3": {
+      "model": "superbwarfare:block/anti_drone_net_3_down",
+      "y": 90
+    }
+  }
+}

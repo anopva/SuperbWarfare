@@ -148,6 +148,9 @@ open class MonitorItem : Item(Properties().stacksTo(1)) {
         val drone = EntityFindUtil.findDrone(entity.level(), itemstack.getOrCreateTag().getString(LINKED_DRONE))
 
         if (drone?.disabledByNet == true) {
+            // Keep only an existing live feed. The server closes it and resets the camera.
+            if (selected && itemstack.tag?.getBoolean(USING) == true && entity is Player &&
+                (world.isClientSide || drone.canKeepNetView(entity, itemstack))) return
             disconnectDisabled(itemstack, entity)
             return
         }

@@ -87,6 +87,26 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     val disabledByNet: Boolean get() = entityData.get(DISABLED_BY_NET)
 
     private var netAnchor: BlockPos? = null
+    // Absolute game time keeps the first deadline across saves, falls and subsequent catches.
+    private var netViewUntil = 0L
+
+    fun canKeepNetView(player: Player, stack: ItemStack): Boolean {
+        val tag = stack.tag ?: return false
+        return disabledByNet && entityData.get(LINKED) && level().gameTime < netViewUntil &&
+            entityData.get(CONTROLLER) == player.stringUUID && player.mainHandItem === stack &&
+            stack.item === ModItems.MONITOR.get() && tag.getBoolean(MonitorItem.USING) &&
+            tag.getBoolean(MonitorItem.LINKED) && tag.getString(MonitorItem.LINKED_DRONE) == stringUUID
+    }
+
+    private fun updateNetView() {
+        if (level().isClientSide || !entityData.get(LINKED)) return
+        val player = getController()
+        if (player != null && canKeepNetView(player, player.mainHandItem)) {
+            if (tickCount % 5 == 0) MonitorItem.getDronePos(player.mainHandItem, position())
+            return
+        }
+        endNetView()
+    }
     val heldByNet: Boolean get() = entityData.get(HELD_BY_NET)
 
     val rotorStart: Int get() = entityData.get(ROTOR_START)
@@ -143,11 +163,18 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
         netAnchor = anchor
         entityData.set(HELD_BY_NET, true)
         entityData.set(DISABLED_BY_NET, true)
-        entityData.set(LINKED, false)
+        if (powered && !restoring) netViewUntil = level().gameTime + NET_VIEW_TICKS
         stopInNet()
         if (!restoring) {
             AntiDroneNetBlock.strain(level(), anchor, face)
         }
+        updateNetView()
+    }
+
+    private fun endNetView() {
+        if (level().isClientSide) return
+        netViewUntil = 0L
+        entityData.set(LINKED, false)
         // Keep the controller UUID for payload attribution, but release only this FPV's monitors.
         val player = getController() ?: return
         val inventory = player.inventory
@@ -251,6 +278,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
         super.addAdditionalSaveData(compound)
         compound.putBoolean("CaughtInNet", heldByNet)
         if (disabledByNet) {
+            compound.putLong("NetViewUntil", netViewUntil)
             compound.putInt("NetFace", netFace.get3DDataValue())
             compound.putBoolean("NetFalling", netFalling)
             if (rotorBraking) compound.putInt("NetRotorStart", rotorStart)
@@ -273,6 +301,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
 
     public override fun readAdditionalSaveData(compound: CompoundTag) {
         super.readAdditionalSaveData(compound)
+        netViewUntil = compound.getLong("NetViewUntil")
         val held = compound.getBoolean("CaughtInNet")
         entityData.set(HELD_BY_NET, held)
         if (held || compound.getBoolean("DisabledByNet")) {
@@ -317,6 +346,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
         pitchO = bodyPitch
         if (disabledByNet) {
             checkSupport()
+            updateNetView()
             power = 0f
             fire = false
             if (heldByNet) stopInNet()
@@ -873,6 +903,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     }
 
     override fun destroy() {
+        if (disabledByNet) endNetView()
         val controller = findPlayer(this.level(), this.entityData.get(CONTROLLER))
         if (controller != null && !disabledByNet) {
             if (controller.mainHandItem.`is`(ModItems.MONITOR.get())) {
@@ -1007,6 +1038,8 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     open fun getController() = findPlayer(this.level(), this.entityData.get(CONTROLLER))
 
     companion object {
+        private const val NET_VIEW_TICKS = 80L
+
         @JvmField
         val NET_FACE = SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.INT)
         private val NET_TIME = SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.INT)

@@ -2,6 +2,7 @@ package com.atsuishio.superbwarfare.block
 
 import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
 import net.minecraft.core.Direction
+import net.minecraft.world.item.context.BlockPlaceContext
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.Mob
 import net.minecraft.world.entity.player.Player
@@ -14,6 +15,7 @@ import net.minecraft.world.level.block.state.properties.IntegerProperty
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.core.BlockPos
 import net.minecraft.world.level.BlockGetter
+import net.minecraft.world.level.EmptyBlockGetter
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockBehaviour
@@ -30,11 +32,17 @@ class AntiDroneNetBlock : Block(
         .isViewBlocking { _, _, _ -> false }
 ) {
     init {
-        registerDefaultState(stateDefinition.any().setValue(WEAR, 0).setValue(FACE, Direction.UP))
+        registerDefaultState(stateDefinition.any().setValue(WEAR, 0).setValue(FACE, Direction.UP).setValue(WIRE_AXIS, Direction.Axis.X))
     }
 
     override fun createBlockStateDefinition(builder: StateDefinition.Builder<Block, BlockState>) {
-        builder.add(WEAR, FACE)
+        builder.add(WEAR, FACE, WIRE_AXIS)
+    }
+
+    override fun getStateForPlacement(context: BlockPlaceContext): BlockState {
+        // The coil runs across the player's view. Impact direction never changes its axis.
+        val axis = if (context.horizontalDirection.axis == Direction.Axis.Z) Direction.Axis.X else Direction.Axis.Z
+        return defaultBlockState().setValue(WIRE_AXIS, axis)
     }
 
     // Keep the solid collision used by vehicles separate from all light and AO queries.
@@ -48,7 +56,10 @@ class AntiDroneNetBlock : Block(
         Shapes.empty()
 
     override fun skipRendering(state: BlockState, adjacent: BlockState, side: Direction): Boolean =
-        adjacent.block === this || super.skipRendering(state, adjacent, side)
+        // Suppress a duplicate end winding only for matching parallel neighbours.
+        (adjacent.block === this && adjacent.getValue(WIRE_AXIS) == state.getValue(WIRE_AXIS)) ||
+            adjacent.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) ||
+            super.skipRendering(state, adjacent, side)
 
     override fun onProjectileHit(level: Level, state: BlockState, hit: BlockHitResult, projectile: Projectile) {
         if (!level.isClientSide) strain(level, hit.blockPos, hit.direction)
@@ -57,6 +68,7 @@ class AntiDroneNetBlock : Block(
     companion object {
         val WEAR: IntegerProperty = IntegerProperty.create("wear", 0, 3)
         val FACE = BlockStateProperties.FACING
+        val WIRE_AXIS = BlockStateProperties.HORIZONTAL_AXIS
 
         fun tear(level: Level, pos: BlockPos) {
             if (level.isClientSide || level.getBlockState(pos).block !is AntiDroneNetBlock) return
