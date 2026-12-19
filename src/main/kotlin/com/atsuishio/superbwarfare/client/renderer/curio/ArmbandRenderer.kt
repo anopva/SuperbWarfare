@@ -52,15 +52,17 @@ class ArmbandRenderer : ICurioRenderer {
         val armored = !entity.getItemBySlot(EquipmentSlot.CHEST).isEmpty
         val slim = (entity as? AbstractClientPlayer)?.modelName == "slim"
 
-        // Кольцо вокруг руки (пиксели модели): внешняя и внутренняя грани по X, половина глубины по Z.
-        // Обычная рука x -3..1, тонкая -2..1, нагрудник -4..2 (z до 3); запас на слой рукава/накладки.
+        // Кольцо вокруг руки (пиксели модели): плоскость кольца по X (наружная и внутренняя) и половина глубины по Z.
+        // Лицевая сторона ткани выступает за плоскость кольца на T, то есть наружу всего на ~0.1 px от слоя рукава/брони.
+        // Обычная рука x -3..1 (рукав -3.25..1.25), тонкая -2..1 (-2.25..1.25), z ±2 (рукав ±2.25).
+        // Броня: рука x -4..2, z ±3, а торс в броне начинается с x = 0, поэтому внутрь, на грудь, повязку не тянем.
         val xo: Float
         val xi: Float
         val zh: Float
         when {
-            armored -> { xo = -4.45f; xi = 2.45f; zh = 3.45f }
-            slim -> { xo = -2.3f; xi = 1.3f; zh = 2.3f }
-            else -> { xo = -3.3f; xi = 1.3f; zh = 2.3f }
+            armored -> { xo = -3.9f; xi = 0.0f; zh = 2.9f }
+            slim -> { xo = -2.15f; xi = 1.1f; zh = 2.15f }
+            else -> { xo = -3.15f; xi = 1.1f; zh = 2.15f }
         }
         val cx = (xo + xi) / 2f
 
@@ -98,8 +100,8 @@ class ArmbandRenderer : ICurioRenderer {
     }
 
     companion object {
-        private const val T = 0.4f      // толщина ткани, пикселей
-        private const val HEIGHT = 6f   // высота повязки, пикселей
+        private const val T = 0.2f      // толщина ткани, пикселей
+        private const val HEIGHT = 3.5f // высота повязки, пикселей
         private const val Y_TOP = 1f    // верхний край ниже плечевого сустава
     }
 }
