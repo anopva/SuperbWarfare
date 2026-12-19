@@ -37,6 +37,7 @@ class ModBlockTagProvider(
             ModBlocks.REFORGING_TABLE.get(),
             ModBlocks.LEAD_BLOCK.get(),
             ModBlocks.STEEL_BLOCK.get(),
+            ModBlocks.CAMOUFLAGE_BLOCK.get(),
             ModBlocks.TUNGSTEN_BLOCK.get(),
             ModBlocks.CEMENTED_CARBIDE_BLOCK.get(),
             ModBlocks.SILVER_ORE.get(),
@@ -60,7 +61,7 @@ class ModBlockTagProvider(
             ModBlocks.RAW_SCHEELITE_BLOCK.get(),
             ModBlocks.RAW_SILVER_BLOCK.get()
         )
-        this.tag(BlockTags.MINEABLE_WITH_SHOVEL).add(ModBlocks.SANDBAG.get())
+        this.tag(BlockTags.MINEABLE_WITH_SHOVEL).add(ModBlocks.SANDBAG.get(), ModBlocks.ANTI_DRONE_NET.get())
 
         this.tag(ModTags.Blocks.SOFT_COLLISION)
             .addTag(BlockTags.LEAVES)

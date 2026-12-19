@@ -15,6 +15,7 @@ import com.atsuishio.superbwarfare.client.WingDroneFlybyClient
 import com.atsuishio.superbwarfare.client.WingDroneStallClient
 import com.atsuishio.superbwarfare.config.server.WingDroneConfig
 import com.atsuishio.superbwarfare.init.ModItems
+import com.atsuishio.superbwarfare.init.ModBlocks
 import com.atsuishio.superbwarfare.init.ModEntities
 import com.atsuishio.superbwarfare.init.ModSounds
 import com.atsuishio.superbwarfare.item.misc.WingDroneMonitorItem
@@ -452,7 +453,11 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
         if (level().isClientSide || isRemoved) return
         flightMove = true
         try {
-            if (railTicks < runTicks) tickRail() else tickFlight()
+            if (railTicks < runTicks) {
+                val start = position()
+                tickRail()
+                findImpact(start, position(), includeBlocks = false, netsOnly = true)
+            } else tickFlight()
         } finally {
             flightMove = false
         }
@@ -1155,18 +1160,20 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
      * При includeBlocks = false блоки не проверяются (первые тики после схода с рельсы), остаются только сущности.
      * Возвращает первое место удара или null.
      */
-    private fun findImpact(from: Vec3, to: Vec3, includeBlocks: Boolean = true): Impact? {
-        val region = AABB(from, to).inflate(COLLISION_RADIUS)
+    private fun findImpact(from: Vec3, to: Vec3, includeBlocks: Boolean = true, netsOnly: Boolean = false): Impact? {
+        // Use the same centre as shapePoints so steep banking or pitching cannot hide the upper wing.
+        val region = AABB(from, to).move(0.0, COLLISION_CENTER_Y, 0.0).inflate(COLLISION_RADIUS)
         val blocks = ArrayList<AABB>()
-        if (includeBlocks) for (shape in collectSolidShapes(level(), this, region)) blocks.addAll(shape.toAabbs())
-        val others = level().getEntities(this, region) { isObstacle(it) }
-        if (blocks.isEmpty() && others.isEmpty()) return null
+        val nets = ArrayList<BlockPos>()
+        for (shape in scanFlightBlocks(level(), this, region, nets, includeBlocks)) blocks.addAll(shape.toAabbs())
+        val others = if (netsOnly) emptyList<Entity>() else level().getEntities(this, region) { isObstacle(it) }
+        if (blocks.isEmpty() && others.isEmpty() && nets.isEmpty()) return null
 
         val own = DoubleArray(COLLISION_POINTS.size)
         var theirs: DoubleArray? = null
         val steps = max(1, Math.ceil(from.distanceTo(to) / COLLISION_STEP).toInt())
         val m = COLLISION_MARGIN
-        for (step in (if (from == to) 0 else 1)..steps) {
+        for (step in (if (from == to || nets.isNotEmpty()) 0 else 1)..steps) {
             val t = step.toDouble() / steps
             val at = Vec3(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, from.z + (to.z - from.z) * t)
             shapePoints(at.add(0.0, COLLISION_CENTER_Y, 0.0), own)
@@ -1174,6 +1181,19 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
             while (i < own.size) {
                 val px = own[i]; val py = own[i + 1]; val pz = own[i + 2]
                 i += 3
+                // Only break cells touched by the current model sample. A net never counts as an impact.
+                for (index in nets.lastIndex downTo 0) {
+                    val net = nets[index]
+                    if (px > net.x - m && px < net.x + 1 + m &&
+                        py > net.y - m && py < net.y + 1 + m &&
+                        pz > net.z - m && pz < net.z + 1 + m) {
+                        nets.removeAt(index)
+                        if (level().getBlockState(net).`is`(ModBlocks.ANTI_DRONE_NET.get())) {
+                            com.atsuishio.superbwarfare.block.AntiDroneNetBlock.tear(level(), net)
+                        }
+                    }
+                }
+                if (step == 0 && from != to) continue
                 for (b in blocks) {
                     if (px > b.minX - m && px < b.maxX + m && py > b.minY - m && py < b.maxY + m && pz > b.minZ - m && pz < b.maxZ + m) {
                         return Impact(at, null)
@@ -2724,7 +2744,12 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
          * Используется и движением аппарата, и проверкой свободного пути пусковой.
          */
         @JvmStatic
-        fun collectSolidShapes(level: Level, entity: Entity, box: AABB): List<VoxelShape> {
+        fun collectSolidShapes(level: Level, entity: Entity, box: AABB): List<VoxelShape> =
+            scanFlightBlocks(level, entity, box, null, true)
+
+        private fun scanFlightBlocks(
+            level: Level, entity: Entity, box: AABB, nets: MutableList<BlockPos>?, includeBlocks: Boolean
+        ): List<VoxelShape> {
             val ignoreLeaves = WingDroneConfig.PASS_THROUGH_LEAVES.get()
             val context = CollisionContext.of(entity)
             val shapes = ArrayList<VoxelShape>()
@@ -2737,7 +2762,11 @@ class WingDroneEntity(type: EntityType<out WingDroneEntity>, level: Level) : Geo
                         pos.set(bx, by, bz)
                         val state = level.getBlockState(pos)
                         if (state.isAir) continue
-                        if (ignoreLeaves && state.`is`(BlockTags.LEAVES)) continue
+                        if (state.`is`(ModBlocks.ANTI_DRONE_NET.get())) {
+                            nets?.add(pos.immutable())
+                            continue
+                        }
+                        if (!includeBlocks || (ignoreLeaves && state.`is`(BlockTags.LEAVES))) continue
                         val shape = state.getCollisionShape(level, pos, context)
                         if (!shape.isEmpty) shapes.add(shape.move(bx.toDouble(), by.toDouble(), bz.toDouble()))
                     }

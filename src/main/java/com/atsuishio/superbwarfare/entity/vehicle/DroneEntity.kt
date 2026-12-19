@@ -28,6 +28,8 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.nbt.NbtUtils
 import net.minecraft.nbt.StringTag
+import net.minecraft.nbt.Tag
+import net.minecraft.nbt.TagParser
 import net.minecraft.network.chat.Component
 import net.minecraft.network.syncher.EntityDataAccessor
 import net.minecraft.network.syncher.EntityDataSerializers
@@ -52,6 +54,10 @@ import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.alchemy.Potion
 import net.minecraft.world.item.alchemy.Potions
 import net.minecraft.world.level.Level
+import com.atsuishio.superbwarfare.init.ModBlocks
+import net.minecraft.core.BlockPos
+import net.minecraft.core.Direction
+import com.atsuishio.superbwarfare.block.AntiDroneNetBlock
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
@@ -78,6 +84,115 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     var holdTickZ: Int = 0
 
     private var ammoCount by AMMO
+    val disabledByNet: Boolean get() = entityData.get(DISABLED_BY_NET)
+
+    private var netAnchor: BlockPos? = null
+    val heldByNet: Boolean get() = entityData.get(HELD_BY_NET)
+
+    val rotorStart: Int get() = entityData.get(ROTOR_START)
+    val netFace: Direction get() = Direction.from3DDataValue(entityData.get(NET_FACE))
+    fun netAge(partial: Float): Float = (level().gameTime.toInt() - entityData.get(NET_TIME)).coerceIn(0, 100000) + partial
+    fun fallAge(partial: Float): Float = (level().gameTime.toInt() - entityData.get(FALL_TIME)).coerceIn(0, 100000) + partial
+    val netFalling: Boolean get() = entityData.get(NET_FALLING)
+    val rotorBraking: Boolean get() = entityData.get(ROTOR_BRAKING)
+
+    private fun checkSupport() {
+        if (level().isClientSide || !heldByNet) return
+        val anchor = netAnchor
+        if (anchor == null) {
+            // Previous saves stored only CaughtInNet. Recover the nearby net once.
+            entityData.set(HELD_BY_NET, false)
+            checkNets(boundingBox, Vec3.ZERO, restoring = true)
+            if (!heldByNet) beginFall()
+            return
+        }
+        if (!level().hasChunkAt(anchor)) return
+        if (level().getBlockState(anchor).`is`(ModBlocks.ANTI_DRONE_NET.get())) return
+        netAnchor = null
+        entityData.set(HELD_BY_NET, false)
+        deltaMovement = Vec3.ZERO
+        beginFall()
+    }
+
+    private fun beginFall() {
+        entityData.set(FALL_TIME, level().gameTime.toInt())
+        entityData.set(NET_FALLING, true)
+        setOnGround(false)
+        collisionCoolDown = 0
+    }
+
+    private fun stopInNet() {
+        deltaMovement = Vec3.ZERO
+        power = 0f
+        fire = false
+        lastTickSpeed = 0.0
+        lastTickVerticalSpeed = 0.0
+        fallDistance = 0f
+    }
+
+    private fun catchInNet(anchor: BlockPos, face: Direction, restoring: Boolean) {
+        val powered = !disabledByNet
+        entityData.set(NET_FACE, face.get3DDataValue())
+        entityData.set(NET_TIME, level().gameTime.toInt() - if (restoring) 80 else 0)
+        entityData.set(NET_FALLING, false)
+        // Later catches restart the swing, but the rotors keep their original timeline.
+        if (powered && !restoring) {
+            entityData.set(ROTOR_START, level().gameTime.toInt())
+            entityData.set(ROTOR_BRAKING, true)
+        }
+        netAnchor = anchor
+        entityData.set(HELD_BY_NET, true)
+        entityData.set(DISABLED_BY_NET, true)
+        entityData.set(LINKED, false)
+        stopInNet()
+        if (!restoring) {
+            AntiDroneNetBlock.strain(level(), anchor, face)
+        }
+        // Keep the controller UUID for payload attribution, but release only this FPV's monitors.
+        val player = getController() ?: return
+        val inventory = player.inventory
+        for (slot in 0 until inventory.containerSize) {
+            val stack = inventory.getItem(slot)
+            if (stack.item === ModItems.MONITOR.get() &&
+                stack.tag?.getString(MonitorItem.LINKED_DRONE) == stringUUID) {
+                val active = stack.getOrCreateTag().getBoolean(MonitorItem.USING)
+                stack.getOrCreateTag().putBoolean(MonitorItem.USING, false)
+                disLink(stack, if (active) player else null)
+            }
+        }
+        inventory.setChanged()
+    }
+
+    // Sweep the centre against expanded cubes along the displacement allowed by solid blocks.
+    private fun checkNets(box: AABB, displacement: Vec3, restoring: Boolean = false) {
+        val start = box.center
+        val end = start.add(displacement)
+        var nearest = Double.POSITIVE_INFINITY
+        var contact: Vec3? = null
+        var anchor: BlockPos? = null
+        val margin = if (displacement == Vec3.ZERO) 0.002 else 0.001
+        val area = box.expandTowards(displacement).inflate(margin)
+        for (pos in BlockPos.betweenClosed(Mth.floor(area.minX), Mth.floor(area.minY), Mth.floor(area.minZ),
+            Mth.floor(area.maxX), Mth.floor(area.maxY), Mth.floor(area.maxZ))) {
+            if (!level().hasChunkAt(pos) || !level().getBlockState(pos).`is`(ModBlocks.ANTI_DRONE_NET.get())) continue
+            val target = AABB(pos).inflate(box.xsize * 0.5 + margin, box.ysize * 0.5 + margin, box.zsize * 0.5 + margin)
+            val hit = if (target.contains(start)) start else target.clip(start, end).orElse(null) ?: continue
+            val distance = hit.distanceToSqr(start)
+            if (distance < nearest) {
+                nearest = distance
+                contact = hit
+                anchor = pos.immutable()
+            }
+        }
+        val point = contact ?: return
+        val offset = point.subtract(end)
+        setPos(x + offset.x, y + offset.y, z + offset.z)
+        val pos = anchor ?: return
+        val relative = point.subtract(Vec3.atCenterOf(pos))
+        val face = Direction.getNearest(relative.x / (0.5 + box.xsize / 2),
+            relative.y / (0.5 + box.ysize / 2), relative.z / (0.5 + box.zsize / 2))
+        catchInNet(pos, face, restoring)
+    }
 
     fun setBodyXRot(rot: Float) {
         this.bodyPitch = rot
@@ -94,6 +209,14 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
         this.entityData.define(DELTA_X_ROT, 0f)
         this.entityData.define(CONTROLLER, "undefined")
         this.entityData.define(LINKED, false)
+        entityData.define(DISABLED_BY_NET, false)
+        entityData.define(HELD_BY_NET, false)
+        entityData.define(NET_FACE, Direction.UP.get3DDataValue())
+        entityData.define(NET_TIME, 0)
+        entityData.define(FALL_TIME, 0)
+        entityData.define(NET_FALLING, false)
+        entityData.define(ROTOR_BRAKING, false)
+        entityData.define(ROTOR_START, 0)
         this.entityData.define(IS_KAMIKAZE, false)
         this.entityData.define(DISPLAY_ENTITY, "")
         this.entityData.define(
@@ -126,13 +249,21 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
 
     override fun addAdditionalSaveData(compound: CompoundTag) {
         super.addAdditionalSaveData(compound)
+        compound.putBoolean("CaughtInNet", heldByNet)
+        if (disabledByNet) {
+            compound.putInt("NetFace", netFace.get3DDataValue())
+            compound.putBoolean("NetFalling", netFalling)
+            if (rotorBraking) compound.putInt("NetRotorStart", rotorStart)
+        }
+        compound.putBoolean("DisabledByNet", disabledByNet)
+        netAnchor?.let { compound.putLong("NetAnchor", it.asLong()) }
         compound.putBoolean("Linked", this.entityData.get(LINKED))
         compound.putString("Controller", this.entityData.get(CONTROLLER))
         compound.putInt("Ammo", this.ammoCount)
         compound.putBoolean("KamikazeMode", this.entityData.get(IS_KAMIKAZE))
         compound.putInt("MaxAmmo", this.entityData.get(MAX_AMMO))
         compound.putString("DisplayEntity", this.entityData.get(DISPLAY_ENTITY))
-        compound.putString("DisplayEntityTag", this.entityData.get(DISPLAY_ENTITY_TAG).toString())
+        compound.put("DisplayEntityTag", entityData.get(DISPLAY_ENTITY_TAG).copy())
         compound.putString("DisplayData", this.entityData.get(DISPLAY_DATA).joinToString(","))
 
         val item = CompoundTag()
@@ -142,6 +273,18 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
 
     public override fun readAdditionalSaveData(compound: CompoundTag) {
         super.readAdditionalSaveData(compound)
+        val held = compound.getBoolean("CaughtInNet")
+        entityData.set(HELD_BY_NET, held)
+        if (held || compound.getBoolean("DisabledByNet")) {
+            entityData.set(NET_FACE, if (compound.contains("NetFace")) compound.getInt("NetFace") else Direction.UP.get3DDataValue())
+            entityData.set(NET_TIME, level().gameTime.toInt() - 80)
+            entityData.set(FALL_TIME, level().gameTime.toInt())
+            entityData.set(NET_FALLING, !held && compound.getBoolean("NetFalling"))
+            entityData.set(ROTOR_START, compound.getInt("NetRotorStart"))
+            entityData.set(ROTOR_BRAKING, compound.contains("NetRotorStart"))
+        }
+        entityData.set(DISABLED_BY_NET, held || compound.getBoolean("DisabledByNet"))
+        netAnchor = if (held && compound.contains("NetAnchor")) BlockPos.of(compound.getLong("NetAnchor")) else null
         if (compound.contains("Linked")) this.entityData.set(LINKED, compound.getBoolean("Linked"))
         if (compound.contains("Controller")) this.entityData.set(CONTROLLER, compound.getString("Controller"))
         if (compound.contains("Ammo")) this.ammoCount = compound.getInt("Ammo")
@@ -152,10 +295,14 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
             DISPLAY_ENTITY,
             compound.getString("DisplayEntity")
         )
-        if (compound.contains("DisplayEntityTag")) this.entityData.set(
-            DISPLAY_ENTITY_TAG,
-            compound.getCompound("DisplayEntityTag")
-        )
+        // Old saves used SNBT strings. Preserve both formats across world reloads.
+        if (compound.contains("DisplayEntityTag")) {
+            val displayTag = if (compound.contains("DisplayEntityTag", Tag.TAG_STRING.toInt())) {
+                runCatching { TagParser.parseTag(compound.getString("DisplayEntityTag")) }
+                    .getOrElse { CompoundTag() }
+            } else compound.getCompound("DisplayEntityTag")
+            entityData.set(DISPLAY_ENTITY_TAG, displayTag)
+        }
         if (compound.contains("DisplayData")) this.entityData.set(
             DISPLAY_DATA,
             compound.getString("DisplayData").split(",").map { it.toFloat() }
@@ -167,11 +314,21 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     }
 
     override fun baseTick() {
-        pitchO = this.bodyPitch
+        pitchO = bodyPitch
+        if (disabledByNet) {
+            checkSupport()
+            power = 0f
+            fire = false
+            if (heldByNet) stopInNet()
+            super.baseTick()
+            if (heldByNet) stopInNet()
+            return
+        }
         setBodyXRot(this.bodyPitch * 0.9f)
 
         super.baseTick()
 
+        if (disabledByNet) return
         setZRot(roll * 0.9f)
 
         lastTickSpeed = this.deltaMovement.length()
@@ -278,6 +435,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     }
 
     override fun interact(player: Player, hand: InteractionHand): InteractionResult {
+        if (disabledByNet) return InteractionResult.FAIL
         val stack = player.mainHandItem
         if (stack.item === ModItems.MONITOR.get()) {
             if (!player.isShiftKeyDown) {
@@ -473,6 +631,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     }
 
     override fun travel() {
+        if (disabledByNet) return
         if (!this.onGround()) {
             // left and right
             if (rightInputDown) {
@@ -657,7 +816,30 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     }
 
     override fun move(movementType: MoverType, movement: Vec3) {
+        if (heldByNet) {
+            stopInNet()
+            return
+        }
+        // VehicleEntity applies gravity before move. Retain the pre-impact speed for crash damage.
+        if (disabledByNet && movementType == MoverType.SELF) {
+            lastTickVerticalSpeed = movement.y
+            lastTickSpeed = movement.length()
+        }
+        val before = boundingBox
+        val origin = position()
         super.move(movementType, movement)
+        if (!level().isClientSide && !isRemoved) {
+            checkNets(before, position().subtract(origin))
+            if (heldByNet) return
+            if (disabledByNet && movementType == MoverType.SELF) {
+                if (verticalCollision && movement.y < 0.0) {
+
+                    entityData.set(NET_FALLING, false)
+                } else if (!netFalling && movement.y < -0.01 && y < origin.y) {
+                    beginFall()
+                }
+            }
+        }
         val controller = findPlayer(this.level(), this.entityData.get(CONTROLLER))
 
         if (lastTickSpeed < 0.2 || collisionCoolDown > 0) return
@@ -692,7 +874,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
 
     override fun destroy() {
         val controller = findPlayer(this.level(), this.entityData.get(CONTROLLER))
-        if (controller != null) {
+        if (controller != null && !disabledByNet) {
             if (controller.mainHandItem.`is`(ModItems.MONITOR.get())) {
                 disLink(controller.mainHandItem, controller)
             }
@@ -722,6 +904,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
         try {
             uuid = UUID.fromString(id)
         } catch (_: IllegalArgumentException) {
+            if (disabledByNet) super.destroy()
             this.discard()
             return
         }
@@ -738,7 +921,7 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
 
     private fun kamikazeExplosion() {
         val attacker = findEntity(this.level(), lastAttackerUUID)
-        if (findPlayer(this.level(), this.entityData.get(CONTROLLER)) == null) return
+        if (!disabledByNet && findPlayer(this.level(), this.entityData.get(CONTROLLER)) == null) return
 
         // 挂载实体的数据
         val attachedEntity = this.entityData.get<String>(DISPLAY_ENTITY)
@@ -824,6 +1007,22 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
     open fun getController() = findPlayer(this.level(), this.entityData.get(CONTROLLER))
 
     companion object {
+        @JvmField
+        val NET_FACE = SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.INT)
+        private val NET_TIME = SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.INT)
+        private val FALL_TIME = SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.INT)
+        private val NET_FALLING = SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.BOOLEAN)
+        private val ROTOR_START = SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.INT)
+        private val ROTOR_BRAKING = SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.BOOLEAN)
+
+        @JvmField
+        val HELD_BY_NET: EntityDataAccessor<Boolean> =
+            SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.BOOLEAN)
+
+        @JvmField
+        val DISABLED_BY_NET: EntityDataAccessor<Boolean> =
+            SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.BOOLEAN)
+
         @JvmField
         val LINKED: EntityDataAccessor<Boolean> =
             SynchedEntityData.defineId(DroneEntity::class.java, EntityDataSerializers.BOOLEAN)

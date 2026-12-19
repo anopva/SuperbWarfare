@@ -62,6 +62,12 @@ class Mod {
         ModSounds.REGISTRY.register(bus)
         ModBlocks.REGISTRY.register(bus)
         ModBlockEntities.REGISTRY.register(bus)
+        ModItems.BLOCKS.register(ModBlocks.ANTI_DRONE_NET.id.path) {
+            net.minecraft.world.item.BlockItem(ModBlocks.ANTI_DRONE_NET.get(), net.minecraft.world.item.Item.Properties().stacksTo(64))
+        }
+        ModItems.BLOCKS.register(ModBlocks.CAMOUFLAGE_BLOCK.id.path) {
+            net.minecraft.world.item.BlockItem(ModBlocks.CAMOUFLAGE_BLOCK.get(), net.minecraft.world.item.Item.Properties().stacksTo(64))
+        }
         ModItems.register(bus)
         ModEntities.REGISTRY.register(bus)
         ModTabs.TABS.register(bus)

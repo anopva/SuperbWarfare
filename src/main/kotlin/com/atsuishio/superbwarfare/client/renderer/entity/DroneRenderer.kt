@@ -38,6 +38,7 @@ class DroneRenderer(renderManager: EntityRendererProvider.Context) :
         packedLightIn: Int
     ) {
         poseStack.pushPose()
+        if (entityIn.disabledByNet) applyNetMotion(entityIn, partialTicks, poseStack)
         poseStack.mulPose(Axis.YP.rotationDegrees(-entityIn.getYaw(partialTicks)))
         poseStack.mulPose(Axis.XP.rotationDegrees(entityIn.getBodyPitch(partialTicks)))
         poseStack.mulPose(Axis.ZP.rotationDegrees(entityIn.getRoll(partialTicks)))
@@ -63,6 +64,34 @@ class DroneRenderer(renderManager: EntityRendererProvider.Context) :
         }
 
         poseStack.popPose()
+    }
+
+    // Visual motion is applied to the frame and payload together. Server collisions stay fixed.
+    private fun applyNetMotion(drone: DroneEntity, partial: Float, poses: PoseStack) {
+        val face = drone.netFace
+        val nx = face.stepX.toFloat()
+        val ny = face.stepY.toFloat()
+        val nz = face.stepZ.toFloat()
+        val sign = if (drone.id % 2 == 0) 1f else -1f
+        val side = if (ny == 0f) 1f else 0f
+        val pitch = 23f * nz + 9f * ny
+        val roll = -23f * nx + 7f * sign * ny
+        poses.translate(0.0, 0.1, 0.0)
+        if (drone.heldByNet) {
+            val t = drone.netAge(partial)
+            val envelope = kotlin.math.exp(-0.078f * t) * (1f - t / 60f).coerceIn(0f, 1f)
+            val swing = kotlin.math.sin(t * 0.39f) * envelope
+            val settle = 1f - kotlin.math.exp(-0.35f * t)
+            val dip = 0.075f * settle + 0.095f * swing
+            poses.translate((-nx * dip).toDouble(), (-ny * dip - side * (0.055f * settle + 0.045f * swing)).toDouble(), (-nz * dip).toDouble())
+            poses.mulPose(Axis.XP.rotationDegrees(pitch * settle + 15f * swing))
+            poses.mulPose(Axis.ZP.rotationDegrees(roll * settle + 12f * swing * sign))
+        } else if (drone.netFalling) {
+            val t = drone.fallAge(partial)
+            poses.mulPose(Axis.XP.rotationDegrees(pitch + t * (4f + 2f * side)))
+            poses.mulPose(Axis.ZP.rotationDegrees(roll + sign * t * 3.5f))
+        }
+        poses.translate(0.0, -0.1, 0.0)
     }
 
     private var entityNameCache = ""

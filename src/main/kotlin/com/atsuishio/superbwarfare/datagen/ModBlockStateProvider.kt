@@ -113,6 +113,7 @@ class ModBlockStateProvider(output: PackOutput, exFileHelper: ExistingFileHelper
         blockWithItem(ModBlocks.DEEPSLATE_SCHEELITE_ORE)
         blockWithItem(ModBlocks.LEAD_BLOCK)
         blockWithItem(ModBlocks.STEEL_BLOCK)
+        blockWithItem(ModBlocks.CAMOUFLAGE_BLOCK)
         blockWithItem(ModBlocks.TUNGSTEN_BLOCK)
         blockWithItem(ModBlocks.CEMENTED_CARBIDE_BLOCK)
         blockWithItem(ModBlocks.SILVER_ORE)

@@ -16,6 +16,9 @@ object ModBlocks {
 
     // @formatter:off
     @JvmField val SANDBAG = registerBlock("sandbag") { Block(BlockBehaviour.Properties.of().instrument(NoteBlockInstrument.SNARE).sound(SoundType.SAND).strength(10f, 20f)) }
+    @JvmField val ANTI_DRONE_NET = registerBlock("anti_drone_net") {
+        AntiDroneNetBlock()
+    }
     @JvmField val BARBED_WIRE = registerBlock("barbed_wire") { BarbedWireBlock() }
     @JvmField val JUMP_PAD = registerBlock("jump_pad") { JumpPadBlock() }
     @JvmField val GALENA_ORE = registerBlock("galena_ore") { Block(BlockBehaviour.Properties.of().instrument(NoteBlockInstrument.BASEDRUM).sound(SoundType.STONE).strength(3f, 5f).requiresCorrectToolForDrops()) }
@@ -32,6 +35,7 @@ object ModBlocks {
     @JvmField val REFORGING_TABLE = registerBlock("reforging_table") { ReforgingTableBlock() }
     @JvmField val LEAD_BLOCK = registerBlock("lead_block") { Block(BlockBehaviour.Properties.of().instrument(NoteBlockInstrument.BASEDRUM).sound(SoundType.METAL).strength(5f, 6f).requiresCorrectToolForDrops()) }
     @JvmField val STEEL_BLOCK = registerBlock("steel_block") { Block(BlockBehaviour.Properties.of().instrument(NoteBlockInstrument.BASEDRUM).sound(SoundType.METAL).strength(5f, 6f).requiresCorrectToolForDrops()) }
+    @JvmField val CAMOUFLAGE_BLOCK = registerBlock("camouflage_block") { Block(BlockBehaviour.Properties.of().instrument(NoteBlockInstrument.BASEDRUM).sound(SoundType.METAL).strength(5f, 6f).requiresCorrectToolForDrops()) }
     @JvmField val TUNGSTEN_BLOCK = registerBlock("tungsten_block") { Block(BlockBehaviour.Properties.of().instrument(NoteBlockInstrument.BASEDRUM).sound(SoundType.METAL).strength(5f, 6f).requiresCorrectToolForDrops()) }
     @JvmField val SILVER_BLOCK = registerBlock("silver_block") { Block(BlockBehaviour.Properties.of().instrument(NoteBlockInstrument.BASEDRUM).sound(SoundType.METAL).strength(5f, 6f).requiresCorrectToolForDrops()) }
     @JvmField val CEMENTED_CARBIDE_BLOCK = registerBlock("cemented_carbide_block") { Block(BlockBehaviour.Properties.of().instrument(NoteBlockInstrument.BASEDRUM).sound(SoundType.METAL).strength(5f, 6f).requiresCorrectToolForDrops()) }

@@ -30,6 +30,7 @@ class ModBlockLootProvider : BlockLootSubProvider(mutableSetOf<Item>(), FeatureF
         this.dropSelf(ModBlocks.REFORGING_TABLE.get())
         this.dropSelf(ModBlocks.LEAD_BLOCK.get())
         this.dropSelf(ModBlocks.STEEL_BLOCK.get())
+        this.dropSelf(ModBlocks.CAMOUFLAGE_BLOCK.get())
         this.dropSelf(ModBlocks.TUNGSTEN_BLOCK.get())
         this.dropSelf(ModBlocks.CEMENTED_CARBIDE_BLOCK.get())
         this.dropSelf(ModBlocks.SILVER_BLOCK.get())
@@ -153,7 +154,9 @@ class ModBlockLootProvider : BlockLootSubProvider(mutableSetOf<Item>(), FeatureF
     }
 
     override fun getKnownBlocks(): Iterable<Block> {
-        return Iterable { ModBlocks.REGISTRY.getEntries().stream().map { it.get() }.iterator() }
+        return Iterable { ModBlocks.REGISTRY.getEntries().stream()
+            .filter { it != ModBlocks.ANTI_DRONE_NET } // The net has a hand-written table in src/main/resources.
+            .map { it.get() }.iterator() }
     }
 
     fun createCopyNBTDrops(pBlock: Block, paths: List<Pair<String, String>>): LootTable.Builder {

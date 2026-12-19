@@ -1,0 +1,86 @@
+package com.atsuishio.superbwarfare.block
+
+import com.atsuishio.superbwarfare.entity.vehicle.WingDroneEntity
+import net.minecraft.core.Direction
+import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.Mob
+import net.minecraft.world.entity.player.Player
+import net.minecraft.world.level.pathfinder.PathComputationType
+import net.minecraft.world.entity.projectile.Projectile
+import net.minecraft.world.level.Level
+import net.minecraft.world.level.block.state.StateDefinition
+import net.minecraft.world.level.block.state.properties.BlockStateProperties
+import net.minecraft.world.level.block.state.properties.IntegerProperty
+import net.minecraft.world.phys.BlockHitResult
+import net.minecraft.core.BlockPos
+import net.minecraft.world.level.BlockGetter
+import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockBehaviour
+import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.phys.shapes.CollisionContext
+import net.minecraft.world.phys.shapes.EntityCollisionContext
+import net.minecraft.world.phys.shapes.Shapes
+import net.minecraft.world.phys.shapes.VoxelShape
+
+class AntiDroneNetBlock : Block(
+    BlockBehaviour.Properties.of().strength(0.5f, 0.6f).sound(Blocks.COBWEB.defaultBlockState().soundType)
+        .noOcclusion().dynamicShape()
+        .isSuffocating { _, _, _ -> false }
+        .isViewBlocking { _, _, _ -> false }
+) {
+    init {
+        registerDefaultState(stateDefinition.any().setValue(WEAR, 0).setValue(FACE, Direction.UP))
+    }
+
+    override fun createBlockStateDefinition(builder: StateDefinition.Builder<Block, BlockState>) {
+        builder.add(WEAR, FACE)
+    }
+
+    override fun skipRendering(state: BlockState, adjacent: BlockState, side: Direction): Boolean =
+        adjacent.block === this || super.skipRendering(state, adjacent, side)
+
+    override fun onProjectileHit(level: Level, state: BlockState, hit: BlockHitResult, projectile: Projectile) {
+        if (!level.isClientSide) strain(level, hit.blockPos, hit.direction)
+    }
+
+    companion object {
+        val WEAR: IntegerProperty = IntegerProperty.create("wear", 0, 3)
+        val FACE = BlockStateProperties.FACING
+
+        fun tear(level: Level, pos: BlockPos) {
+            if (level.isClientSide || level.getBlockState(pos).block !is AntiDroneNetBlock) return
+            level.destroyBlock(pos, false)
+        }
+
+        fun strain(level: Level, pos: BlockPos, face: Direction) {
+            if (level.isClientSide) return
+            val state = level.getBlockState(pos)
+            if (state.block !is AntiDroneNetBlock) return
+            val wear = state.getValue(WEAR)
+            if (wear >= 3) {
+                tear(level, pos)
+            } else {
+                level.setBlock(pos, state.setValue(WEAR, wear + 1).setValue(FACE, face), Block.UPDATE_ALL)
+            }
+        }
+    }
+
+    override fun isPathfindable(
+        state: BlockState, level: BlockGetter, pos: BlockPos, type: PathComputationType
+    ): Boolean = type == PathComputationType.LAND || type == PathComputationType.AIR
+
+    override fun entityInside(state: BlockState, level: Level, pos: BlockPos, entity: Entity) {
+        if (entity is Player || entity is Mob) {
+            // Use vanilla web movement on both client and server, keeping the actual net state.
+            Blocks.COBWEB.entityInside(state, level, pos, entity)
+        }
+    }
+
+    override fun getCollisionShape(
+        state: BlockState, level: BlockGetter, pos: BlockPos, context: CollisionContext
+    ): VoxelShape = when ((context as? EntityCollisionContext)?.entity) {
+        is Player, is Mob, is WingDroneEntity -> Shapes.empty()
+        else -> Shapes.block()
+    }
+}

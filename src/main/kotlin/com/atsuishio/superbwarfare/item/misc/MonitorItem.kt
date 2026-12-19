@@ -31,6 +31,18 @@ import net.minecraftforge.api.distmarker.Dist
 import net.minecraftforge.api.distmarker.OnlyIn
 
 open class MonitorItem : Item(Properties().stacksTo(1)) {
+    private fun disconnectDisabled(stack: ItemStack, holder: Entity) {
+        val active = stack.getOrCreateTag().getBoolean(USING)
+        stack.getOrCreateTag().putBoolean(USING, false)
+        if (holder.level().isClientSide) {
+            if (active && holder === localPlayer) {
+                mc.options.cameraType = ClientEventHandler.lastCameraType ?: CameraType.FIRST_PERSON
+            }
+        } else {
+            disLink(stack, if (active) holder as? Player else null)
+        }
+    }
+
     private fun resetDroneData(drone: DroneEntity?) {
         if (drone == null) return
 
@@ -49,6 +61,12 @@ open class MonitorItem : Item(Properties().stacksTo(1)) {
             return super.use(level, player, hand)
         }
 
+        val drone = EntityFindUtil.findDrone(player.level(), stack.getOrCreateTag().getString(LINKED_DRONE))
+        if (drone?.disabledByNet == true) {
+            disconnectDisabled(stack, player)
+            return super.use(level, player, hand)
+        }
+
         if (stack.getOrCreateTag().getBoolean(USING)) {
             stack.getOrCreateTag().putBoolean(USING, false)
             if (level.isClientSide) {
@@ -64,7 +82,6 @@ open class MonitorItem : Item(Properties().stacksTo(1)) {
             }
         }
 
-        val drone = EntityFindUtil.findDrone(player.level(), stack.getOrCreateTag().getString(LINKED_DRONE))
         this.resetDroneData(drone)
 
         return super.use(level, player, hand)
@@ -130,6 +147,10 @@ open class MonitorItem : Item(Properties().stacksTo(1)) {
         super.inventoryTick(itemstack, world, entity, slot, selected)
         val drone = EntityFindUtil.findDrone(entity.level(), itemstack.getOrCreateTag().getString(LINKED_DRONE))
 
+        if (drone?.disabledByNet == true) {
+            disconnectDisabled(itemstack, entity)
+            return
+        }
         if (!selected) {
             if (itemstack.getOrCreateTag().getBoolean(USING)) {
                 itemstack.getOrCreateTag().putBoolean(USING, false)
