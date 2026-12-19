@@ -51,32 +51,55 @@ class ArmbandRenderer : ICurioRenderer {
         // любой предмет в слоте нагрудника (ваниль, моды, накладки) считается бронёй
         val armored = !entity.getItemBySlot(EquipmentSlot.CHEST).isEmpty
         val slim = (entity as? AbstractClientPlayer)?.modelName == "slim"
-        // внешняя грань руки в пикселях модели (минус = наружу)
-        val outer = when {
-            armored -> -4.45f
-            slim -> -2.25f
-            else -> -3.25f
+
+        // Кольцо вокруг руки (пиксели модели): внешняя и внутренняя грани по X, половина глубины по Z.
+        // Обычная рука x -3..1, тонкая -2..1, нагрудник -4..2 (z до 3); запас на слой рукава/накладки.
+        val xo: Float
+        val xi: Float
+        val zh: Float
+        when {
+            armored -> { xo = -4.45f; xi = 2.45f; zh = 3.45f }
+            slim -> { xo = -2.3f; xi = 1.3f; zh = 2.3f }
+            else -> { xo = -3.3f; xi = 1.3f; zh = 2.3f }
         }
+        val cx = (xo + xi) / 2f
 
         matrixStack.pushPose()
         model.rightArm.translateAndRotate(matrixStack)
-        matrixStack.translate((outer + 0.10f) / 16.0, 0.5 / 16.0, 0.0)
-        // лицевая сторона флага смотрит наружу от плеча
-        matrixStack.mulPose(Axis.YP.rotationDegrees(90f))
-        // флаг 20x40 -> повязка 3x6 пикселей
-        val s = 0.15f / 16f
-        matrixStack.scale(s, s, s)
 
-        BannerRenderer.renderPatterns(
-            matrixStack,
-            renderTypeBuffer,
-            light,
-            OverlayTexture.NO_OVERLAY,
-            flag,
-            ModelBakery.BANNER_BASE,
-            true,
-            patterns
-        )
+        // Одна пластина флага (вершины флага 20x40 уже в блоках: 1.25 x 2.5).
+        // Задняя грань лежит на плоскости кольца, лицевая выступает на T пикселей.
+        fun plate(x: Float, z: Float, deg: Float, width: Float) {
+            matrixStack.pushPose()
+            matrixStack.translate(x / 16.0, Y_TOP / 16.0, z / 16.0)
+            matrixStack.mulPose(Axis.YP.rotationDegrees(deg))
+            matrixStack.translate(0.0, 0.0, T / 16.0)
+            matrixStack.scale(width / 20f, HEIGHT / 40f, T)
+            BannerRenderer.renderPatterns(
+                matrixStack,
+                renderTypeBuffer,
+                light,
+                OverlayTexture.NO_OVERLAY,
+                flag,
+                ModelBakery.BANNER_BASE,
+                true,
+                patterns
+            )
+            matrixStack.popPose()
+        }
+
+        // Четыре пластины замыкают кольцо без зазоров: углы закрывают передняя и задняя
+        plate(xo, 0f, 90f, 2f * zh)                 // наружная сторона
+        plate(xi, 0f, -90f, 2f * zh)                // внутренняя сторона
+        plate(cx, -zh, 0f, (xi - xo) + 2f * T)      // передняя
+        plate(cx, zh, 180f, (xi - xo) + 2f * T)     // задняя
+
         matrixStack.popPose()
+    }
+
+    companion object {
+        private const val T = 0.4f      // толщина ткани, пикселей
+        private const val HEIGHT = 6f   // высота повязки, пикселей
+        private const val Y_TOP = 1f    // верхний край ниже плечевого сустава
     }
 }

@@ -11,7 +11,7 @@ import net.minecraftforge.registries.RegisterEvent
 
 /**
  * Регистрация 16 повязок armband_<цвет>. Работает сама, без правок Mod.kt:
- * предметы добавляются через RegisterEvent, а во вкладку блоков — через BuildCreativeModeTabContentsEvent.
+ * предметы добавляются через RegisterEvent, а во вкладку предметов (в самый конец) — через BuildCreativeModeTabContentsEvent.
  */
 @net.minecraftforge.fml.common.Mod.EventBusSubscriber(
     modid = Mod.MODID,
@@ -35,7 +35,7 @@ object ModArmbands {
 
     @SubscribeEvent
     fun onBuildTab(event: BuildCreativeModeTabContentsEvent) {
-        if (event.tabKey == ModTabs.BLOCK_TAB.key) {
+        if (event.tabKey == ModTabs.ITEM_TAB.key) {
             ITEMS.forEach { event.accept(it) }
         }
     }

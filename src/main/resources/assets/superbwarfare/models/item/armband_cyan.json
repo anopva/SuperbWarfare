@@ -1,6 +1,6 @@
 {
-  "parent": "minecraft:item/template_banner",
+  "parent": "minecraft:item/generated",
   "textures": {
-    "particle": "minecraft:block/cyan_wool"
+    "layer0": "superbwarfare:item/armband"
   }
 }
