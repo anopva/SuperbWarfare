@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/template_banner",
+  "textures": {
+    "particle": "minecraft:block/black_wool"
+  }
+}
