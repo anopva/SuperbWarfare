@@ -26,7 +26,7 @@ import net.minecraft.world.phys.shapes.Shapes
 import net.minecraft.world.phys.shapes.VoxelShape
 
 class AntiDroneNetBlock : Block(
-    BlockBehaviour.Properties.of().strength(0.5f, 0.6f).sound(Blocks.IRON_BARS.defaultBlockState().soundType)
+    BlockBehaviour.Properties.of().strength(0.5f, 2.0f).sound(Blocks.IRON_BARS.defaultBlockState().soundType)
         .noOcclusion().dynamicShape()
         .isSuffocating { _, _, _ -> false }
         .isViewBlocking { _, _, _ -> false }
@@ -40,8 +40,8 @@ class AntiDroneNetBlock : Block(
     }
 
     override fun getStateForPlacement(context: BlockPlaceContext): BlockState {
-        // The coil runs across the player's view. Impact direction never changes its axis.
-        val axis = if (context.horizontalDirection.axis == Direction.Axis.Z) Direction.Axis.X else Direction.Axis.Z
+        // The coil runs along the player's view. Impact direction never changes its axis.
+        val axis = if (context.horizontalDirection.axis == Direction.Axis.Z) Direction.Axis.Z else Direction.Axis.X
         return defaultBlockState().setValue(WIRE_AXIS, axis)
     }
 

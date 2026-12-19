@@ -94,6 +94,7 @@ class Mod {
         }
 
         MinecraftForge.EVENT_BUS.register(this)
+        MinecraftForge.EVENT_BUS.register(com.atsuishio.superbwarfare.block.NetBlastShield)
 
         if (FMLEnvironment.dist == Dist.CLIENT) {
             SoundLimit.init()

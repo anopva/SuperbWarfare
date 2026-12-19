@@ -123,15 +123,46 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
             // Previous saves stored only CaughtInNet. Recover the nearby net once.
             entityData.set(HELD_BY_NET, false)
             checkNets(boundingBox, Vec3.ZERO, restoring = true)
-            if (!heldByNet) beginFall()
+            if (!heldByNet) releaseFromNet()
             return
         }
         if (!level().hasChunkAt(anchor)) return
         if (level().getBlockState(anchor).`is`(ModBlocks.ANTI_DRONE_NET.get())) return
+        releaseFromNet()
+    }
+
+    // The holding net is gone: the FPV becomes an ordinary drone again. It can be linked to a monitor
+    // and flown right away. A live feed that is still within its 80 ticks simply continues.
+    private fun releaseFromNet() {
         netAnchor = null
         entityData.set(HELD_BY_NET, false)
+        entityData.set(DISABLED_BY_NET, false)
+        entityData.set(NET_FALLING, false)
+        entityData.set(ROTOR_BRAKING, false)
+        netViewUntil = 0L
         deltaMovement = Vec3.ZERO
-        beginFall()
+        power = 0f
+        fire = false
+        lastTickSpeed = 0.0
+        lastTickVerticalSpeed = 0.0
+        fallDistance = 0f
+        collisionCoolDown = 4
+        holdTickX = 0
+        holdTickY = 0
+        holdTickZ = 0
+    }
+
+    // travel() is skipped while the FPV hangs in a net, so a body touching it never reached the normal
+    // crash check. Treat the touch like a full-speed impact: an armed FPV blows up as usual.
+    private fun touchBlast() {
+        if (level().isClientSide || !entityData.get(IS_KAMIKAZE) || entityData.get(DISPLAY_ENTITY).isEmpty()) return
+        val area = AABB.ofSize(eyePosition, 0.7, 0.3, 0.7)
+        val target = level().getEntitiesOfClass(Entity::class.java, area) {
+            it !== this && !(it is ItemEntity || it is Projectile || it.type.`is`(ModTags.EntityTypes.DECOY) ||
+                it is AreaEffectCloud || it is C4Entity)
+        }.firstOrNull() ?: return
+        lastTickSpeed = 1.0
+        hitEntityCrash(getController(), target)
     }
 
     private fun beginFall() {
@@ -304,15 +335,16 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
         netViewUntil = compound.getLong("NetViewUntil")
         val held = compound.getBoolean("CaughtInNet")
         entityData.set(HELD_BY_NET, held)
-        if (held || compound.getBoolean("DisabledByNet")) {
+        if (held) {
             entityData.set(NET_FACE, if (compound.contains("NetFace")) compound.getInt("NetFace") else Direction.UP.get3DDataValue())
             entityData.set(NET_TIME, level().gameTime.toInt() - 80)
             entityData.set(FALL_TIME, level().gameTime.toInt())
-            entityData.set(NET_FALLING, !held && compound.getBoolean("NetFalling"))
+            entityData.set(NET_FALLING, false)
             entityData.set(ROTOR_START, compound.getInt("NetRotorStart"))
             entityData.set(ROTOR_BRAKING, compound.contains("NetRotorStart"))
         }
-        entityData.set(DISABLED_BY_NET, held || compound.getBoolean("DisabledByNet"))
+        // A drone saved while falling after its net was broken is free and linkable after loading.
+        entityData.set(DISABLED_BY_NET, held)
         netAnchor = if (held && compound.contains("NetAnchor")) BlockPos.of(compound.getLong("NetAnchor")) else null
         if (compound.contains("Linked")) this.entityData.set(LINKED, compound.getBoolean("Linked"))
         if (compound.contains("Controller")) this.entityData.set(CONTROLLER, compound.getString("Controller"))
@@ -344,14 +376,15 @@ open class DroneEntity(type: EntityType<out DroneEntity>, world: Level) : GeoVeh
 
     override fun baseTick() {
         pitchO = bodyPitch
+        if (disabledByNet) checkSupport()
         if (disabledByNet) {
-            checkSupport()
             updateNetView()
             power = 0f
             fire = false
             if (heldByNet) stopInNet()
             super.baseTick()
             if (heldByNet) stopInNet()
+            if (heldByNet && !isRemoved) touchBlast()
             return
         }
         setBodyXRot(this.bodyPitch * 0.9f)

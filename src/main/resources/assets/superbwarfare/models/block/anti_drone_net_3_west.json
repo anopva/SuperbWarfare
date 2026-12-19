@@ -42,8 +42,7 @@
           "rotation": 90,
           "texture": "#1"
         }
-      },
-      "shade": false
+      }
     },
     {
       "from": [
@@ -86,8 +85,7 @@
           "rotation": 90,
           "texture": "#1"
         }
-      },
-      "shade": false
+      }
     }
   ],
   "display": {
@@ -165,7 +163,6 @@
     }
   },
   "render_type": "minecraft:cutout",
-  "ambientocclusion": false,
   "textures": {
     "1": "superbwarfare:block/anti_drone_net",
     "particle": "superbwarfare:block/anti_drone_net",
