@@ -1,0 +1,68 @@
+package com.atsuishio.superbwarfare.item.armor
+
+import com.atsuishio.superbwarfare.Mod
+import com.atsuishio.superbwarfare.client.renderer.armor.BallisticMaskModel
+import com.atsuishio.superbwarfare.init.ModAttributes
+import com.atsuishio.superbwarfare.tiers.ModArmorMaterial
+import com.google.common.collect.HashMultimap
+import com.google.common.collect.Multimap
+import java.util.UUID
+import java.util.function.Consumer
+import kotlin.math.max
+import net.minecraft.client.model.HumanoidModel
+import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.EquipmentSlot
+import net.minecraft.world.entity.LivingEntity
+import net.minecraft.world.entity.ai.attributes.Attribute
+import net.minecraft.world.entity.ai.attributes.AttributeModifier
+import net.minecraft.world.item.ArmorItem
+import net.minecraft.world.item.ItemStack
+import net.minecraftforge.client.extensions.common.IClientItemExtensions
+
+class BallisticMaskItem : ArmorItem(ModArmorMaterial.CEMENTED_CARBIDE, Type.HELMET, Properties()) {
+    override fun isDamageable(stack: ItemStack): Boolean = false
+
+    override fun getAttributeModifiers(
+        slot: EquipmentSlot,
+        stack: ItemStack
+    ): Multimap<Attribute, AttributeModifier> {
+        var map = super.getDefaultAttributeModifiers(slot)
+        val uuid = UUID(slot.toString().hashCode().toLong(), 0)
+        if (slot == EquipmentSlot.HEAD) {
+            map = HashMultimap.create<Attribute, AttributeModifier>(map)
+            map.put(
+                ModAttributes.BULLET_RESISTANCE.get(), AttributeModifier(
+                    uuid,
+                    Mod.ATTRIBUTE_MODIFIER,
+                    0.2 * max(0.0, 1 - stack.damageValue.toDouble() / stack.maxDamage),
+                    AttributeModifier.Operation.ADDITION
+                )
+            )
+        }
+        return map
+    }
+
+    override fun getArmorTexture(stack: ItemStack, entity: Entity, slot: EquipmentSlot, type: String?): String =
+        TEXTURE
+
+    override fun initializeClient(consumer: Consumer<IClientItemExtensions>) {
+        consumer.accept(object : IClientItemExtensions {
+            private val model by lazy { BallisticMaskModel() }
+
+            override fun getHumanoidArmorModel(
+                livingEntity: LivingEntity,
+                itemStack: ItemStack,
+                equipmentSlot: EquipmentSlot,
+                original: HumanoidModel<*>
+            ): HumanoidModel<*> {
+                model.head.copyFrom(original.head)
+                model.young = original.young
+                return model
+            }
+        })
+    }
+
+    companion object {
+        private val TEXTURE = Mod.loc("textures/bedrock/armor/ballistic_mask.png").toString()
+    }
+}
